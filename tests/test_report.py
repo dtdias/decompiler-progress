@@ -1,0 +1,24 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from progress_decompiler.report import build_inspection_report, write_json_report
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReportTests(unittest.TestCase):
+    def test_report_keeps_metadata_claim_and_provenance(self) -> None:
+        report = build_inspection_report(REPO_ROOT / "referencias", REPO_ROOT / "referencias" / "matador.r")
+
+        self.assertEqual("metadata", report["result_class"])
+        self.assertEqual(12, len(report["procedures"]))
+        self.assertGreaterEqual(report["procedures"][0]["offset"], 0)
+
+    def test_json_report_is_utf8_audit_data_not_reconstructed_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "report.json"
+            write_json_report(output, {"status": "metadados"})
+
+            self.assertEqual('{\n  "status": "metadados"\n}\n', output.read_text(encoding="utf-8"))
