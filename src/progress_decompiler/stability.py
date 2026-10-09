@@ -31,6 +31,44 @@ def _touches(span: ByteSpan, start: int, end: int) -> bool:
     return span.start < end and start < span.end
 
 
+def _stable_region(spans: list[ByteSpan], start: int, end: int) -> bool:
+    return not any(_touches(span, start, end) for span in spans)
+
+
+def _anchor_info(
+    left: bytes,
+    right: bytes,
+    start: int,
+    end: int,
+    left_volatile: list[ByteSpan],
+    right_volatile: list[ByteSpan],
+) -> dict[str, object]:
+    for length in (64, 32, 16, 8, 4):
+        before_start = start - length
+        after_end = end + length
+        if before_start < 0 or after_end > len(left):
+            continue
+        before = left[before_start:start]
+        after = left[end:after_end]
+        if before != right[before_start:start] or after != right[end:after_end]:
+            continue
+        if not _stable_region(left_volatile, before_start, start) or not _stable_region(left_volatile, end, after_end):
+            continue
+        if not _stable_region(right_volatile, before_start, start) or not _stable_region(right_volatile, end, after_end):
+            continue
+        if left.count(before) == 1 and left.count(after) == 1 and right.count(before) == 1 and right.count(after) == 1:
+            return {
+                "status": "unique",
+                "length": length,
+                "before_hex": before.hex(),
+                "after_hex": after.hex(),
+            }
+    return {
+        "status": "unanchored",
+        "reason": "no-unique-stable-anchor-at-64-32-16-8-4-bytes",
+    }
+
+
 def _digest_stable(data: bytes, volatile: list[ByteSpan]) -> str:
     digest = sha256()
     cursor = 0
@@ -145,29 +183,25 @@ def derive_stable_case_deltas(
         }
     left = left_observations[0]
     right = right_observations[0]
+    stable_delta_spans: list[dict[str, object]] = []
     for left_start, left_end, removed, added in all_signatures[0]:
         right_start, right_end = left_start, left_end
-        before = left[max(0, left_start - min_anchor_bytes) : left_start]
-        after = left[left_end : left_end + min_anchor_bytes]
-        if len(before) < min_anchor_bytes or len(after) < min_anchor_bytes:
-            continue
-        if left.count(before) != 1 or left.count(after) != 1 or right.count(before) != 1 or right.count(after) != 1:
-            continue
-        candidates.append(
-            {
-                "operation": "replace",
-                "left_span": {"start": left_start, "end": left_end},
-                "right_span": {"start": right_start, "end": right_end},
-                "removed_hex": removed.hex()[:256],
-                "added_hex": added.hex()[:256],
-                "anchor_before_hex": before.hex(),
-                "anchor_after_hex": after.hex(),
-                "cross_pair_support": len(all_signatures),
-                "required_cross_pair_support": len(all_signatures),
-                "classification": "repeat_stable_case_delta",
-                "interpretation": "unknown",
-            }
-        )
+        anchor = _anchor_info(left, right, left_start, left_end, left_volatile, right_volatile)
+        span = {
+            "operation": "replace",
+            "left_span": {"start": left_start, "end": left_end},
+            "right_span": {"start": right_start, "end": right_end},
+            "removed_hex": removed.hex()[:256],
+            "added_hex": added.hex()[:256],
+            "cross_pair_support": len(all_signatures),
+            "required_cross_pair_support": len(all_signatures),
+            "classification": "anchored_candidate" if anchor["status"] == "unique" else "stable_delta_span",
+            "anchor": anchor,
+            "interpretation": "unknown",
+        }
+        stable_delta_spans.append(span)
+        if anchor["status"] == "unique":
+            candidates.append(span)
     return {
         "classification": "observed" if candidates else "no-surviving-candidate",
         "left_case": left_case,
@@ -177,5 +211,6 @@ def derive_stable_case_deltas(
         "required_cross_pair_support": len(left_observations) * len(right_observations),
         "cross_pair_support": len(all_signatures),
         "candidates": candidates,
+        "stable_delta_spans": stable_delta_spans,
         "interpretation": "unknown",
     }
