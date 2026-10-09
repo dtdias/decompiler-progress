@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
+from .validation import CompilerConfigurationError, validate_controlled_samples
 
 
 def main() -> int:
@@ -17,6 +18,8 @@ def main() -> int:
     parser.add_argument("--write-controlled-samples", type=Path)
     parser.add_argument("--compare-controlled-samples", type=Path)
     parser.add_argument("--compiled-r-code-dir", type=Path)
+    parser.add_argument("--validate-controlled-samples", type=Path)
+    parser.add_argument("--compiler-config", type=Path)
     args = parser.parse_args()
 
     if args.write_controlled_samples:
@@ -29,6 +32,16 @@ def main() -> int:
         results = compare_compiled_samples(args.compare_controlled_samples, args.compiled_r_code_dir)
         write_json_report(args.output, {"result_class": "metadata", "samples": results})
         print(f"Wrote {args.output}: {len(results)} controlled-sample comparisons")
+        return 0
+    if args.validate_controlled_samples:
+        if args.compiler_config is None:
+            parser.error("--compiler-config is required with --validate-controlled-samples")
+        try:
+            results = validate_controlled_samples(args.validate_controlled_samples, args.compiler_config)
+        except CompilerConfigurationError as error:
+            parser.error(str(error))
+        write_json_report(args.output, {"result_class": "metadata", "samples": results})
+        print(f"Wrote {args.output}: {len(results)} isolated compiler validations")
         return 0
 
     report = build_inspection_report(args.corpus, args.r_code)
