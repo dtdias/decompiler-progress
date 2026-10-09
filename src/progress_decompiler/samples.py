@@ -163,15 +163,25 @@ _STABILITY_PREFIX = (
 
 
 STABILITY_CASES = (
-    StabilityCase("return_control", "control", _STABILITY_PREFIX + "  RETURN.\r\nEND PROCEDURE.\r\n"),
     StabilityCase("assign_a_101", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n"),
     StabilityCase("assign_a_102", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 102.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_257", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 257.\r\nEND PROCEDURE.\r\n"),
     StabilityCase("assign_b_101", "target", _STABILITY_PREFIX + "  ASSIGN sampleB = 101.\r\nEND PROCEDURE.\r\n"),
     StabilityCase(
-        "assign_a_101_twice",
-        "instruction_count",
-        _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\n  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n",
+        "assign_b_513",
+        "holdout",
+        _STABILITY_PREFIX + "  ASSIGN sampleB = 513.\r\nEND PROCEDURE.\r\n",
     ),
+)
+
+
+STABILITY_COMPARISONS = (
+    {"comparison_id": "literal_low_step", "left_case": "assign_a_101", "right_case": "assign_a_102", "axis": "literal", "role": "derivation"},
+    {"comparison_id": "literal_boundary", "left_case": "assign_a_101", "right_case": "assign_a_257", "axis": "literal", "role": "derivation"},
+    {"comparison_id": "literal_consistency", "left_case": "assign_a_102", "right_case": "assign_a_257", "axis": "literal", "role": "derivation"},
+    {"comparison_id": "target_a_b", "left_case": "assign_a_101", "right_case": "assign_b_101", "axis": "target", "role": "derivation"},
+    {"comparison_id": "mixed_102_b101", "left_case": "assign_a_102", "right_case": "assign_b_101", "axis": "mixed", "role": "diagnostic"},
+    {"comparison_id": "mixed_257_b101", "left_case": "assign_a_257", "right_case": "assign_b_101", "axis": "mixed", "role": "diagnostic"},
 )
 
 
@@ -254,10 +264,11 @@ def write_stability_experiments(output_directory: Path) -> dict[str, object]:
             }
         )
     manifest = {
-        "format": "controlled-abl-stability-v1",
+        "format": "controlled-abl-stability-v2",
         "source_encoding": "cp850",
         "claim": "Single-axis inputs for volatility analysis; no opcode interpretation.",
         "cases": manifest_cases,
+        "comparisons": [dict(item) for item in STABILITY_COMPARISONS],
     }
     (output_directory / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
