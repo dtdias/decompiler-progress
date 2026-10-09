@@ -4,7 +4,12 @@ import sys
 import tempfile
 import unittest
 
-from progress_decompiler.openedge import OpenEdgeConfig, OpenEdgeConfigurationError, run_openedge_experiments
+from progress_decompiler.openedge import (
+    OpenEdgeConfig,
+    OpenEdgeConfigurationError,
+    run_openedge_experiments,
+    run_stability_experiments,
+)
 
 
 FAKE_COMPILER = (
@@ -64,3 +69,44 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("metadata", report["result_class"])
         self.assertEqual(3, len(report["experiments"]))
         self.assertTrue(all(item["baseline_repeatability"]["deterministic"] for item in report["experiments"]))
+
+    def test_stability_runner_records_batches_without_opcode_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            fake = root / "fake.exe"
+            fake.write_bytes(b"fake")
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10)
+
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
+            original = module._compile_one
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / "program.r"
+                source_bytes = source.read_bytes()
+                value = b"102" if b"102" in source_bytes else b"101"
+                data = b"HEAD" + value + b"\x00PROC StabilityProbe 1,,\x00TAIL"
+                r_code.write_bytes(data)
+                return {
+                    "status": "compiled",
+                    "return_code": 0,
+                    "stdout": "",
+                    "stderr": "",
+                    "source": source.name,
+                    "r_code": r_code,
+                    "r_code_size": len(data),
+                    "r_code_sha256": __import__("hashlib").sha256(data).hexdigest(),
+                    "procedures": ["StabilityProbe"],
+                }
+
+            module._compile_one = fake_compile
+            try:
+                report = run_stability_experiments(root / "samples", config, repeats=3, batches=1)
+            finally:
+                module._compile_one = original
+
+        self.assertEqual("metadata", report["result_class"])
+        self.assertEqual(15, len(report["runs"]))
+        self.assertIn("no opcode", report["claim"])
+        self.assertTrue(all(item["status"] == "observed" for item in report["cases"].values()))
