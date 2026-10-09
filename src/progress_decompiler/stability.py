@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from hashlib import sha256
-from difflib import SequenceMatcher
 
 
 @dataclass(frozen=True)
@@ -79,14 +78,23 @@ def analyze_case(case_id: str, observations: list[bytes]) -> dict[str, object]:
     }
 
 
-def _diff_signature(left: bytes, right: bytes) -> list[tuple[str, int, int, int, int, bytes, bytes]] | None:
+def _diff_signature(
+    left: bytes,
+    right: bytes,
+    left_volatile: list[ByteSpan],
+    right_volatile: list[ByteSpan],
+) -> list[tuple[int, int, bytes, bytes]] | None:
     if len(left) != len(right):
         return None
-    matcher = SequenceMatcher(None, left, right, autojunk=False)
+    changed = [
+        offset
+        for offset in range(len(left))
+        if left[offset] != right[offset]
+        and not any(_touches(span, offset, offset + 1) for span in left_volatile + right_volatile)
+    ]
     return [
-        (tag, left_start, left_end, right_start, right_end, left[left_start:left_end], right[right_start:right_end])
-        for tag, left_start, left_end, right_start, right_end in matcher.get_opcodes()
-        if tag != "equal"
+        (span.start, span.end, left[span.start : span.end], right[span.start : span.end])
+        for span in _coalesce(changed)
     ]
 
 
@@ -100,19 +108,21 @@ def derive_stable_case_deltas(
     *,
     changed_axis: str,
     min_anchor_bytes: int = 4,
+    comparison_id: str | None = None,
 ) -> dict[str, object]:
-    """Keep only identical, volatility-free deltas supported by every cross-pair."""
+    """Keep identical direct-offset deltas supported by every cross-pair."""
     candidates: list[dict[str, object]] = []
-    all_signatures: list[list[tuple[str, int, int, int, int, bytes, bytes]]] = []
+    all_signatures: list[list[tuple[int, int, bytes, bytes]]] = []
     for left in left_observations:
         for right in right_observations:
-            signature = _diff_signature(left, right)
+            signature = _diff_signature(left, right, left_volatile, right_volatile)
             if signature is None:
                 return {
                     "classification": "inconclusive",
                     "reason": "variable-size-output",
                     "left_case": left_case,
                     "right_case": right_case,
+                    "comparison_id": comparison_id,
                     "changed_axis": changed_axis,
                     "required_cross_pair_support": len(left_observations) * len(right_observations),
                     "cross_pair_support": 0,
@@ -126,6 +136,7 @@ def derive_stable_case_deltas(
             "reason": "cross-pair-delta-not-identical",
             "left_case": left_case,
             "right_case": right_case,
+            "comparison_id": comparison_id,
             "changed_axis": changed_axis,
             "required_cross_pair_support": len(left_observations) * len(right_observations),
             "cross_pair_support": len(all_signatures),
@@ -134,11 +145,8 @@ def derive_stable_case_deltas(
         }
     left = left_observations[0]
     right = right_observations[0]
-    for tag, left_start, left_end, right_start, right_end, removed, added in all_signatures[0]:
-        if any(_touches(span, left_start, left_end) for span in left_volatile):
-            continue
-        if any(_touches(span, right_start, right_end) for span in right_volatile):
-            continue
+    for left_start, left_end, removed, added in all_signatures[0]:
+        right_start, right_end = left_start, left_end
         before = left[max(0, left_start - min_anchor_bytes) : left_start]
         after = left[left_end : left_end + min_anchor_bytes]
         if len(before) < min_anchor_bytes or len(after) < min_anchor_bytes:
@@ -147,7 +155,7 @@ def derive_stable_case_deltas(
             continue
         candidates.append(
             {
-                "operation": tag,
+                "operation": "replace",
                 "left_span": {"start": left_start, "end": left_end},
                 "right_span": {"start": right_start, "end": right_end},
                 "removed_hex": removed.hex()[:256],
@@ -164,6 +172,7 @@ def derive_stable_case_deltas(
         "classification": "observed" if candidates else "no-surviving-candidate",
         "left_case": left_case,
         "right_case": right_case,
+        "comparison_id": comparison_id,
         "changed_axis": changed_axis,
         "required_cross_pair_support": len(left_observations) * len(right_observations),
         "cross_pair_support": len(all_signatures),

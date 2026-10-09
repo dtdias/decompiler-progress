@@ -9,8 +9,8 @@
 - `--diff-r-code <left.r> <right.r>` produces bounded byte hunks with offsets, context hex, hashes, size limits, fixed-block acceleration for large files, and PROC overlap names; output explicitly remains metadata, not opcode interpretation.
 - Authorized OpenEdge 12.2.15 experiment runner compiles paired CP850 samples twice in isolated temp directories, records repeatability, compares baseline/variant `.r`, and deletes temporary driver/output files.
 - Authorized local run used `C:\Progress\DLC122\bin\_progres.exe`, `DLC=C:\Progress\DLC122`, `WRKDIR=C:\OpenEdge\WRK122`, and OpenEdge alias `IBM850` for CP850; 12/12 compilations returned `ERROR=no` and produced expected procedure markers.
-- Stability analyzer uses a five-case single-axis ASSIGN matrix, exact-offset volatility masks, bounded stable-span digests, all cross-pair support, and conservative `inconclusive` results for variable-size output.
-- Authorized stability run completed 50/50 compilations: five repeats for each of five cases across two batches. All cases had fixed observed size within the run, but baseline/case deltas were `inconclusive` because their output sizes differed; no opcode candidate survived.
+- Stability analyzer uses explicit same-size ASSIGN comparisons, exact-offset volatility masks, bounded stable-span digests, direct offset deltas, and all cross-pair support. Holdout cases are excluded from derivation.
+- Authorized same-size run completed 40/40 compilations: five repeats for each of four derivation cases across two batches. All four cases produced 2,130-byte outputs and every comparison had 100/100 cross-pair support.
 - `matador.r` yields 12 structural records and 19 parameter records; source declarations validate names/counts only, not body or opcode semantics.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
 - Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
@@ -27,7 +27,7 @@
 - OpenEdge experiment output remains `metadata`; repeatability and changed byte regions do not establish opcode semantics by themselves.
 - First real run was non-deterministic: repeat hashes differed for all three baseline/variant pairs, with 37/42/45 baseline-vs-variant hunks. These hunks remain unclassified until volatile regions are isolated and controlled repetition proves stability.
 - Stability run observed recurring volatile spans, including offsets 4, 189, 1103/1111, 1495/1535, and a trailing span per case. These are observed compiler-output volatility only; they are not assigned semantic meaning.
-- The stability matrix produced no opcode/operand interpretation. Variable-size outputs are rejected rather than aligned heuristically; the opcode-proof gate remains blocked.
+- Same-size direct-offset comparisons produced no surviving candidate in literal or target comparisons. The holdout `assign_b_513` was not compiled; no decoder was frozen. The opcode-proof gate remains blocked.
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.

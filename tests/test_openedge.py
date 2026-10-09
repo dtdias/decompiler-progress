@@ -107,6 +107,8 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 module._compile_one = original
 
         self.assertEqual("metadata", report["result_class"])
-        self.assertEqual(15, len(report["runs"]))
+        self.assertEqual(12, len(report["runs"]))
         self.assertIn("no opcode", report["claim"])
-        self.assertTrue(all(item["status"] == "observed" for item in report["cases"].values()))
+        self.assertEqual("no-observations", report["cases"]["assign_b_513"]["status"])
+        self.assertTrue(all(item["source"] == "program.p" for item in report["runs"]))
+        self.assertTrue(all(item["role"] != "holdout" for item in report["case_deltas"]))
