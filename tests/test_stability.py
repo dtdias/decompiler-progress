@@ -55,9 +55,23 @@ class StabilityTests(unittest.TestCase):
             changed_axis="literal",
         )
 
-        self.assertEqual("inconclusive", report["classification"])
-        self.assertEqual("cross-pair-delta-not-identical", report["reason"])
+        self.assertEqual("no-surviving-candidate", report["classification"])
         self.assertEqual([], report["candidates"])
+
+    def test_volatile_bytes_are_masked_before_stable_delta(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"HEAD----ANCH----TAIL", b"HEADxxxxANCH----TAIL"],
+            "right",
+            [b"HEAD----ANCH++++TAIL", b"HEAD----ANCH++++TAIL"],
+            [ByteSpan(4, 8)],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual("observed", report["classification"])
+        self.assertEqual(1, len(report["candidates"]))
+        self.assertEqual(12, report["candidates"][0]["left_span"]["start"])
 
     def test_cross_pair_disagreement_is_inconclusive(self) -> None:
         report = derive_stable_case_deltas(

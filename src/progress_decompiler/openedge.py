@@ -239,12 +239,19 @@ def run_stability_experiments(
     try:
         with tempfile.TemporaryDirectory(prefix="progress-r-stability-") as temporary_directory:
             outer = Path(temporary_directory)
+            runnable_cases = {
+                item["case_id"]
+                for item in manifest["cases"]
+                if item["changed_axis"] != "holdout"
+            }
             for batch in range(1, batches + 1):
                 batch_root = outer / f"batch-{batch}"
                 for repeat in range(1, repeats + 1):
                     for item in manifest["cases"]:
+                        if item["case_id"] not in runnable_cases:
+                            continue
                         source = output_directory / item["source_file"]
-                        workdir = batch_root / item["case_id"]
+                        workdir = batch_root / "canonical"
                         workdir.mkdir(parents=True, exist_ok=True)
                         (workdir / "temp").mkdir(parents=True, exist_ok=True)
                         canonical_source = workdir / "program.p"
@@ -289,19 +296,26 @@ def run_stability_experiments(
         volatility[case_id] = spans
 
     deltas = []
-    stable_cases = [item for item in manifest["cases"] if item["case_id"] != "return_control"]
-    control = "return_control"
-    for item in stable_cases:
+    case_by_id = {item["case_id"]: item for item in manifest["cases"]}
+    for comparison in manifest["comparisons"]:
+        left_case = comparison["left_case"]
+        right_case = comparison["right_case"]
         deltas.append(
-            derive_stable_case_deltas(
-                control,
-                observations[control],
-                item["case_id"],
-                observations[item["case_id"]],
-                volatility[control],
-                volatility[item["case_id"]],
-                changed_axis=item["changed_axis"],
-            )
+            {
+                **derive_stable_case_deltas(
+                    left_case,
+                    observations[left_case],
+                    right_case,
+                    observations[right_case],
+                    volatility[left_case],
+                    volatility[right_case],
+                    changed_axis=comparison["axis"],
+                    comparison_id=comparison["comparison_id"],
+                ),
+                "role": comparison["role"],
+                "left_source_sha256": case_by_id[left_case]["source_sha256"],
+                "right_source_sha256": case_by_id[right_case]["source_sha256"],
+            }
         )
     return {
         "result_class": "metadata",
