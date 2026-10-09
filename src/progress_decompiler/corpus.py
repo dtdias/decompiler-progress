@@ -7,6 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from .procedure_records import extract_proc_records, source_procedure_parameters
+
 
 SOURCE_SUFFIXES = {".p", ".w"}
 TRACKED_SUFFIXES = SOURCE_SUFFIXES | {".r"}
@@ -159,11 +161,43 @@ def procedure_coverage(root: Path, matching: dict[str, object]) -> dict[str, obj
 def inspect_corpus(root: Path) -> dict[str, object]:
     files = index_corpus(root)
     matching = match_corpus(files)
+    signature_pairs: list[dict[str, object]] = []
+    for pair in matching["pairs"]:
+        records = extract_proc_records(root / pair["r_code"])
+        source_signatures = source_procedure_parameters(root / pair["source"])
+        by_name = {record.name.casefold(): record for record in records}
+        for name, parameters in source_signatures.items():
+            record = by_name.get(name)
+            if record is None:
+                continue
+            signature_pairs.append(
+                {
+                    "r_code": pair["r_code"],
+                    "source_oracle": pair["source"],
+                    "procedure": record.name,
+                    "source_parameter_count": len(parameters),
+                    "r_code_parameter_count": len(record.parameters),
+                    "matched_parameter_count": len(
+                        {
+                            parameter.name.casefold()
+                            for parameter in record.parameters
+                        }
+                        & {parameter["name"].casefold() for parameter in parameters}
+                    ),
+                    "malformed_fields": list(record.malformed_fields),
+                    "r_code_offset": record.offset,
+                }
+            )
     return {
         "root": str(root.resolve()),
         "files": [asdict(file) for file in files],
         "matching": matching,
         "procedure_coverage": procedure_coverage(root, matching),
+        "signature_coverage": {
+            "procedure_count": len(signature_pairs),
+            "parameter_count": sum(item["r_code_parameter_count"] for item in signature_pairs),
+            "pairs": signature_pairs,
+        },
         "r_code_count": sum(file.kind == "r_code" for file in files),
         "source_count": sum(file.kind == "source" for file in files),
     }
