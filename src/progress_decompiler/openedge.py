@@ -152,6 +152,28 @@ def _profile(config: OpenEdgeConfig, driver: Path, manifest: dict[str, object]) 
     }
 
 
+def _span_offsets(delta: dict[str, object]) -> set[int]:
+    offsets: set[int] = set()
+    for span in delta.get("stable_delta_spans", []):
+        left = span["left_span"]
+        offsets.update(range(left["start"], left["end"]))
+    return offsets
+
+
+def _summarize_axes(deltas: list[dict[str, object]]) -> dict[str, object]:
+    literal_sets = [_span_offsets(item) for item in deltas if item.get("changed_axis") == "literal" and item.get("role") == "derivation"]
+    target_sets = [_span_offsets(item) for item in deltas if item.get("changed_axis") == "target" and item.get("role") == "derivation"]
+    literal_union = set().union(*literal_sets) if literal_sets else set()
+    literal_consistent = set.intersection(*literal_sets) if literal_sets else set()
+    target_union = set().union(*target_sets) if target_sets else set()
+    return {
+        "literal_consistent": sorted(literal_consistent),
+        "literal_inconsistent": sorted(literal_union - literal_consistent),
+        "target_only": sorted(target_union - literal_union),
+        "shared_confounded": sorted(target_union & literal_union),
+    }
+
+
 def _summarize_diff(diff: dict[str, object], left_label: str, right_label: str) -> dict[str, object]:
     result = dict(diff)
     result["left"]["path"] = left_label
@@ -327,4 +349,5 @@ def run_stability_experiments(
         "runs": run_records,
         "cases": case_reports,
         "case_deltas": deltas,
+        "axis_summary": _summarize_axes(deltas),
     }

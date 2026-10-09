@@ -27,7 +27,9 @@
 - OpenEdge experiment output remains `metadata`; repeatability and changed byte regions do not establish opcode semantics by themselves.
 - First real run was non-deterministic: repeat hashes differed for all three baseline/variant pairs, with 37/42/45 baseline-vs-variant hunks. These hunks remain unclassified until volatile regions are isolated and controlled repetition proves stability.
 - Stability run observed recurring volatile spans, including offsets 4, 189, 1103/1111, 1495/1535, and a trailing span per case. These are observed compiler-output volatility only; they are not assigned semantic meaning.
-- Same-size direct-offset comparisons produced no surviving candidate in literal or target comparisons. The holdout `assign_b_513` was not compiled; no decoder was frozen. The opcode-proof gate remains blocked.
+- The first same-size direct-offset pass produced no surviving anchored candidate because its anchor filter discarded spans. The holdout `assign_b_513` was not compiled; no decoder was frozen. The opcode-proof gate remains blocked.
+- Stable deltas now remain in reports as `stable_delta_span` when anchors are absent; only spans with unique stable anchors become `anchored_candidate`. Axis summaries distinguish literal-consistent, literal-inconsistent, target-only, and shared-confounded offsets without assigning semantics.
+- Same-size delta audit completed 40/40 compilations with 100/100 support per comparison. It found anchored spans shared across literal and target axes, plus unanchored target spans; these remain possible metadata/constant-pool evidence, not opcode or operand proof.
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.
