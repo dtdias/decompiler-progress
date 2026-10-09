@@ -7,6 +7,8 @@
 - R-code reports include bounded header hex, SHA-256, byte-exact printable ASCII sequences, and source offsets without assuming R-code text encoding.
 - `PROC` records are parsed into auditable signatures: procedure offset, raw record, parameter names, raw numeric codes, and malformed fields. Numeric codes remain unmapped unless source evidence confirms them.
 - `--diff-r-code <left.r> <right.r>` produces bounded byte hunks with offsets, context hex, hashes, size limits, fixed-block acceleration for large files, and PROC overlap names; output explicitly remains metadata, not opcode interpretation.
+- Authorized OpenEdge 12.2.15 experiment runner compiles paired CP850 samples twice in isolated temp directories, records repeatability, compares baseline/variant `.r`, and deletes temporary driver/output files.
+- Authorized local run used `C:\Progress\DLC122\bin\_progres.exe`, `DLC=C:\Progress\DLC122`, `WRKDIR=C:\OpenEdge\WRK122`, and OpenEdge alias `IBM850` for CP850; 12/12 compilations returned `ERROR=no` and produced expected procedure markers.
 - `matador.r` yields 12 structural records and 19 parameter records; source declarations validate names/counts only, not body or opcode semantics.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
 - Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
@@ -20,6 +22,8 @@
 - Inspector recognizes only `NUL + PROC` procedure-name markers; it does not decode procedure bodies, operands, or control flow.
 - Signature records are not opcode interpretation; `direction_code`, `type_code`, and `trailing_code` remain raw evidence.
 - Differential hunks are not opcode interpretation; actual OpenEdge-generated sample pairs remain required for that gate.
+- OpenEdge experiment output remains `metadata`; repeatability and changed byte regions do not establish opcode semantics by themselves.
+- First real run was non-deterministic: repeat hashes differed for all three baseline/variant pairs, with 37/42/45 baseline-vs-variant hunks. These hunks remain unclassified until volatile regions are isolated and controlled repetition proves stability.
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.

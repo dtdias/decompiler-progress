@@ -74,6 +74,79 @@ SAMPLES = (
 )
 
 
+@dataclass(frozen=True)
+class ControlledExperiment:
+    identifier: str
+    construct: str
+    procedure_name: str
+    baseline_source: str
+    variant_source: str
+
+
+EXPERIMENTS = (
+    ControlledExperiment(
+        identifier="assign",
+        construct="ASSIGN",
+        procedure_name="ExperimentAssign",
+        baseline_source=(
+            "/* Controlled baseline: ASSIGN experiment. */\r\n"
+            "DEFINE VARIABLE sampleValue AS CHARACTER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentAssign:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: ASSIGN experiment. */\r\n"
+            "DEFINE VARIABLE sampleValue AS CHARACTER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentAssign:\r\n"
+            "  ASSIGN sampleValue = \"ação\".\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="if_else",
+        construct="IF THEN ELSE",
+        procedure_name="ExperimentIfElse",
+        baseline_source=(
+            "/* Controlled baseline: IF THEN ELSE experiment. */\r\n"
+            "PROCEDURE ExperimentIfElse:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: IF THEN ELSE experiment. */\r\n"
+            "PROCEDURE ExperimentIfElse:\r\n"
+            "  IF TRUE THEN\r\n"
+            "    MESSAGE \"yes\".\r\n"
+            "  ELSE\r\n"
+            "    MESSAGE \"no\".\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="do_loop",
+        construct="DO loop",
+        procedure_name="ExperimentDoLoop",
+        baseline_source=(
+            "/* Controlled baseline: DO loop experiment. */\r\n"
+            "DEFINE VARIABLE sampleIndex AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentDoLoop:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: DO loop experiment. */\r\n"
+            "DEFINE VARIABLE sampleIndex AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentDoLoop:\r\n"
+            "  DO sampleIndex = 1 TO 2:\r\n"
+            "    MESSAGE sampleIndex.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+)
+
+
 def write_controlled_samples(output_directory: Path) -> dict[str, object]:
     """Create CP850 research inputs; compilation remains an explicit external action."""
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -95,6 +168,41 @@ def write_controlled_samples(output_directory: Path) -> dict[str, object]:
         "source_encoding": "cp850",
         "claim": "Inputs for controlled compilation; not recovered output.",
         "samples": manifest_samples,
+    }
+    (output_directory / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def write_controlled_experiments(output_directory: Path) -> dict[str, object]:
+    """Write paired baseline/variant sources; compilation remains opt-in."""
+    baseline_directory = output_directory / "baseline"
+    variant_directory = output_directory / "variant"
+    baseline_directory.mkdir(parents=True, exist_ok=True)
+    variant_directory.mkdir(parents=True, exist_ok=True)
+    experiments: list[dict[str, str]] = []
+    for experiment in EXPERIMENTS:
+        baseline = baseline_directory / f"{experiment.identifier}.p"
+        variant = variant_directory / f"{experiment.identifier}.p"
+        write_reconstructed_source(baseline, experiment.baseline_source)
+        write_reconstructed_source(variant, experiment.variant_source)
+        experiments.append(
+            {
+                "identifier": experiment.identifier,
+                "construct": experiment.construct,
+                "procedure_name": experiment.procedure_name,
+                "baseline_source": f"baseline/{baseline.name}",
+                "variant_source": f"variant/{variant.name}",
+                "baseline_sha256": sha256(baseline.read_bytes()).hexdigest(),
+                "variant_sha256": sha256(variant.read_bytes()).hexdigest(),
+            }
+        )
+    manifest = {
+        "format": "controlled-abl-experiments-v1",
+        "source_encoding": "cp850",
+        "claim": "Paired inputs for controlled compilation; not recovered output.",
+        "experiments": experiments,
     }
     (output_directory / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
