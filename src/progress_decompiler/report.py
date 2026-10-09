@@ -1,0 +1,25 @@
+"""Auditable JSON reports for structural inspection."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+
+from .corpus import extract_procedures, inspect_corpus
+
+
+def build_inspection_report(corpus_root: Path, r_code: Path) -> dict[str, object]:
+    procedures = [asdict(item) for item in extract_procedures(r_code)]
+    return {
+        "result_class": "metadata",
+        "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
+        "corpus": inspect_corpus(corpus_root),
+        "r_code": str(r_code.resolve()),
+        "procedures": procedures,
+    }
+
+
+def write_json_report(path: Path, report: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
