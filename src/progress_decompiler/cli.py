@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .report import build_inspection_report, write_json_report
+from .samples import compare_compiled_samples, write_controlled_samples
 
 
 def main() -> int:
@@ -13,7 +14,22 @@ def main() -> int:
     parser.add_argument("--corpus", type=Path, default=Path("referencias"))
     parser.add_argument("--r-code", type=Path, default=Path("referencias/matador.r"))
     parser.add_argument("--output", type=Path, default=Path("out/matador.relatorio.json"))
+    parser.add_argument("--write-controlled-samples", type=Path)
+    parser.add_argument("--compare-controlled-samples", type=Path)
+    parser.add_argument("--compiled-r-code-dir", type=Path)
     args = parser.parse_args()
+
+    if args.write_controlled_samples:
+        manifest = write_controlled_samples(args.write_controlled_samples)
+        print(f"Wrote {len(manifest['samples'])} CP850 controlled samples to {args.write_controlled_samples}")
+        return 0
+    if args.compare_controlled_samples:
+        if args.compiled_r_code_dir is None:
+            parser.error("--compiled-r-code-dir is required with --compare-controlled-samples")
+        results = compare_compiled_samples(args.compare_controlled_samples, args.compiled_r_code_dir)
+        write_json_report(args.output, {"result_class": "metadata", "samples": results})
+        print(f"Wrote {args.output}: {len(results)} controlled-sample comparisons")
+        return 0
 
     report = build_inspection_report(args.corpus, args.r_code)
     write_json_report(args.output, report)
