@@ -6,12 +6,14 @@
 - `python -m progress_decompiler.cli` reports 12 structural procedure names from `referencias/matador.r`.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
 - Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
+- `--write-controlled-samples <dir>` creates four CP850 single-construct ABL inputs plus hashes; `--compare-controlled-samples <dir> --compiled-r-code-dir <dir>` records only structural marker evidence from explicitly supplied `.r` files.
 - CP850 writer round-trips accented ABL text and rejects unrepresentable characters with position data.
 - `.vscode/launch.json` exposes `F5: Phase 0 Tests` for the same unittest suite.
 
 ## Known Gaps
 
 - Inspector recognizes only `NUL + PROC` procedure-name markers; it does not decode procedure bodies, operands, or control flow.
+- Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no compiler command or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.
 - Source encoding is reported as `unknown` until a validated detector exists.
