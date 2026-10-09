@@ -1,0 +1,131 @@
+"""Controlled ABL samples for evidence-based R-code format research."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from .corpus import extract_procedures
+from .encoding import write_reconstructed_source
+
+
+@dataclass(frozen=True)
+class ControlledSample:
+    identifier: str
+    construct: str
+    procedure_name: str
+    source: str
+
+
+SAMPLES = (
+    ControlledSample(
+        identifier="01_procedure_marker",
+        construct="procedure marker baseline",
+        procedure_name="SampleProcedureMarker",
+        source=(
+            "/* Controlled sample: procedure marker baseline. */\r\n"
+            "PROCEDURE SampleProcedureMarker:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledSample(
+        identifier="02_assign",
+        construct="ASSIGN",
+        procedure_name="SampleAssign",
+        source=(
+            "/* Controlled sample: ASSIGN only. */\r\n"
+            "DEFINE VARIABLE sampleValue AS CHARACTER NO-UNDO.\r\n"
+            "PROCEDURE SampleAssign:\r\n"
+            "  ASSIGN sampleValue = \"ação\".\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledSample(
+        identifier="03_if_else",
+        construct="IF THEN ELSE",
+        procedure_name="SampleIfElse",
+        source=(
+            "/* Controlled sample: IF THEN ELSE only. */\r\n"
+            "PROCEDURE SampleIfElse:\r\n"
+            "  IF TRUE THEN\r\n"
+            "    MESSAGE \"yes\".\r\n"
+            "  ELSE\r\n"
+            "    MESSAGE \"no\".\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledSample(
+        identifier="04_do_loop",
+        construct="DO loop",
+        procedure_name="SampleDoLoop",
+        source=(
+            "/* Controlled sample: DO loop only. */\r\n"
+            "DEFINE VARIABLE sampleIndex AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE SampleDoLoop:\r\n"
+            "  DO sampleIndex = 1 TO 2:\r\n"
+            "    MESSAGE sampleIndex.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+)
+
+
+def write_controlled_samples(output_directory: Path) -> dict[str, object]:
+    """Create CP850 research inputs; compilation remains an explicit external action."""
+    output_directory.mkdir(parents=True, exist_ok=True)
+    manifest_samples: list[dict[str, str]] = []
+    for sample in SAMPLES:
+        source_path = output_directory / f"{sample.identifier}.p"
+        write_reconstructed_source(source_path, sample.source)
+        manifest_samples.append(
+            {
+                "identifier": sample.identifier,
+                "construct": sample.construct,
+                "procedure_name": sample.procedure_name,
+                "source_file": source_path.name,
+                "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+            }
+        )
+    manifest = {
+        "format": "controlled-abl-samples-v1",
+        "source_encoding": "cp850",
+        "claim": "Inputs for controlled compilation; not recovered output.",
+        "samples": manifest_samples,
+    }
+    (output_directory / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def compare_compiled_samples(source_directory: Path, r_code_directory: Path) -> list[dict[str, object]]:
+    """Verify only declared procedure markers in explicitly supplied compiled samples."""
+    manifest_path = source_directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    results: list[dict[str, object]] = []
+    for sample in manifest["samples"]:
+        r_code_path = r_code_directory / Path(sample["source_file"]).with_suffix(".r").name
+        result: dict[str, object] = {
+            "identifier": sample["identifier"],
+            "construct": sample["construct"],
+            "r_code": str(r_code_path),
+        }
+        if not r_code_path.is_file():
+            result["status"] = "missing_r_code"
+        else:
+            procedures = extract_procedures(r_code_path)
+            matching = next(
+                (procedure for procedure in procedures if procedure.name.casefold() == sample["procedure_name"].casefold()),
+                None,
+            )
+            if matching is None:
+                result["status"] = "marker_not_found"
+            else:
+                result["status"] = "structural_marker_verified"
+                result["evidence"] = asdict(matching)
+        results.append(result)
+    return results
