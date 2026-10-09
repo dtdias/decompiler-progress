@@ -43,8 +43,15 @@ class ControlledSampleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             manifest = write_stability_experiments(Path(temporary_directory) / "stability")
 
-        self.assertEqual("controlled-abl-stability-v1", manifest["format"])
+        self.assertEqual("controlled-abl-stability-v2", manifest["format"])
         self.assertEqual(5, len(manifest["cases"]))
-        self.assertEqual({"control", "literal", "target", "instruction_count"}, {
+        self.assertEqual({"literal", "target", "holdout"}, {
             item["changed_axis"] for item in manifest["cases"]
+        })
+        self.assertEqual(6, len(manifest["comparisons"]))
+        self.assertEqual("derivation", next(item for item in manifest["comparisons"] if item["comparison_id"] == "literal_low_step")["role"])
+        self.assertNotIn("assign_b_513", {
+            item["left_case"] for item in manifest["comparisons"]
+        } | {
+            item["right_case"] for item in manifest["comparisons"]
         })
