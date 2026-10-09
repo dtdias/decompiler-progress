@@ -14,6 +14,8 @@ class ReportTests(unittest.TestCase):
 
         self.assertEqual("metadata", report["result_class"])
         self.assertEqual(12, len(report["procedures"]))
+        self.assertEqual(12, len(report["procedure_records"]))
+        self.assertEqual(19, sum(len(record["parameters"]) for record in report["procedure_records"]))
         self.assertGreaterEqual(report["procedures"][0]["offset"], 0)
 
     def test_json_report_is_utf8_audit_data_not_reconstructed_source(self) -> None:

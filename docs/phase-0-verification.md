@@ -5,6 +5,8 @@
 - `PYTHONPATH=src python -m unittest discover -s tests -v` covers corpus pairing, marker extraction, source-oracle coverage, CP850 output, reports, and isolated compiler configuration.
 - `python -m progress_decompiler.cli` reports 12 structural procedure names from `referencias/matador.r`.
 - R-code reports include bounded header hex, SHA-256, byte-exact printable ASCII sequences, and source offsets without assuming R-code text encoding.
+- `PROC` records are parsed into auditable signatures: procedure offset, raw record, parameter names, raw numeric codes, and malformed fields. Numeric codes remain unmapped unless source evidence confirms them.
+- `matador.r` yields 12 structural records and 19 parameter records; source declarations validate names/counts only, not body or opcode semantics.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
 - Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
 - `--write-controlled-samples <dir>` creates four CP850 single-construct ABL inputs plus hashes; `--compare-controlled-samples <dir> --compiled-r-code-dir <dir>` records only structural marker evidence from explicitly supplied `.r` files.
@@ -15,6 +17,7 @@
 ## Known Gaps
 
 - Inspector recognizes only `NUL + PROC` procedure-name markers; it does not decode procedure bodies, operands, or control flow.
+- Signature records are not opcode interpretation; `direction_code`, `type_code`, and `trailing_code` remain raw evidence.
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.
