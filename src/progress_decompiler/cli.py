@@ -9,7 +9,12 @@ from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .validation import CompilerConfigurationError, validate_controlled_samples
 from .binary_diff import diff_r_code
-from .openedge import OpenEdgeConfig, OpenEdgeConfigurationError, run_openedge_experiments
+from .openedge import (
+    OpenEdgeConfig,
+    OpenEdgeConfigurationError,
+    run_openedge_experiments,
+    run_stability_experiments,
+)
 
 
 def main() -> int:
@@ -31,6 +36,10 @@ def main() -> int:
     parser.add_argument("--openedge-dlc", type=Path)
     parser.add_argument("--openedge-wrkdir", type=Path)
     parser.add_argument("--openedge-timeout", type=int, default=120)
+    parser.add_argument("--openedge-version", default="unknown")
+    parser.add_argument("--run-openedge-stability", type=Path)
+    parser.add_argument("--openedge-repeats", type=int, default=5)
+    parser.add_argument("--openedge-batches", type=int, default=2)
     args = parser.parse_args()
 
     if args.write_controlled_samples:
@@ -77,12 +86,35 @@ def main() -> int:
                     dlc=args.openedge_dlc,
                     wrkdir=args.openedge_wrkdir,
                     timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
                 ),
             )
         except OpenEdgeConfigurationError as error:
             parser.error(str(error))
         write_json_report(args.output, report)
         print(f"Wrote {args.output}: {len(report['experiments'])} OpenEdge experiments")
+        return 0
+    if args.run_openedge_stability:
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+        if any(value is None for value in required):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+        try:
+            report = run_stability_experiments(
+                args.run_openedge_stability,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                repeats=args.openedge_repeats,
+                batches=args.openedge_batches,
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report)
+        print(f"Wrote {args.output}: {len(report['runs'])} OpenEdge stability runs")
         return 0
 
     report = build_inspection_report(args.corpus, args.r_code)

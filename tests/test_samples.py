@@ -2,7 +2,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from progress_decompiler.samples import compare_compiled_samples, write_controlled_samples
+from progress_decompiler.samples import (
+    compare_compiled_samples,
+    write_controlled_samples,
+    write_stability_experiments,
+)
 
 
 class ControlledSampleTests(unittest.TestCase):
@@ -34,3 +38,13 @@ class ControlledSampleTests(unittest.TestCase):
         self.assertEqual("structural_marker_verified", results[0]["status"])
         self.assertEqual("nul_proc_marker_v1", results[0]["evidence"]["rule"])
         self.assertEqual("missing_r_code", results[1]["status"])
+
+    def test_stability_matrix_uses_single_axis_cases(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            manifest = write_stability_experiments(Path(temporary_directory) / "stability")
+
+        self.assertEqual("controlled-abl-stability-v1", manifest["format"])
+        self.assertEqual(5, len(manifest["cases"]))
+        self.assertEqual({"control", "literal", "target", "instruction_count"}, {
+            item["changed_axis"] for item in manifest["cases"]
+        })

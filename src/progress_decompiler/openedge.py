@@ -10,10 +10,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import platform
 
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
-from .samples import write_controlled_experiments
+from .samples import write_controlled_experiments, write_stability_experiments
+from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
 
 
 DRIVER_SOURCE = """DEFINE VARIABLE sourcePath AS CHARACTER NO-UNDO.
@@ -45,6 +47,7 @@ class OpenEdgeConfig:
     dlc: Path
     wrkdir: Path
     timeout_seconds: int = 120
+    version: str = "unknown"
 
 
 class OpenEdgeConfigurationError(ValueError):
@@ -64,8 +67,11 @@ def validate_openedge_config(config: OpenEdgeConfig) -> None:
 
 def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Path) -> dict[str, object]:
     output_directory = workdir / "rcode"
-    output_directory.mkdir()
+    output_directory.mkdir(parents=True, exist_ok=True)
+    for old_output in output_directory.glob("*.r"):
+        old_output.unlink()
     status_path = workdir / "compiler.status"
+    status_path.unlink(missing_ok=True)
     command = [
         str(config.executable),
         "-b",
@@ -110,11 +116,15 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
         "source": source.name,
     }
     if not status_path.is_file():
-        result["status"] = "status_missing"
+        result["status_missing"] = True
+        if process.returncode == 0:
+            result["status"] = "status_missing"
     else:
         result["compiler_status"] = status_path.read_text(encoding="cp850", errors="replace")[-4000:]
+        if "ERROR=YES" in str(result["compiler_status"]).upper():
+            result["status"] = "compiler_error"
     r_code = output_directory / f"{source.stem}.r"
-    if process.returncode == 0 and r_code.is_file():
+    if process.returncode == 0 and r_code.is_file() and result["status"] == "compiled":
         data = r_code.read_bytes()
         result.update(
             {
@@ -127,6 +137,19 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
     elif process.returncode == 0:
         result["status"] = "r_code_missing"
     return result
+
+
+def _profile(config: OpenEdgeConfig, driver: Path, manifest: dict[str, object]) -> dict[str, object]:
+    return {
+        "openedge_version": config.version,
+        "executable_sha256": sha256(config.executable.read_bytes()).hexdigest(),
+        "driver_sha256": sha256(driver.read_bytes()).hexdigest(),
+        "flags": ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"],
+        "platform": platform.platform(),
+        "manifest_sha256": sha256(
+            json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
+    }
 
 
 def _summarize_diff(diff: dict[str, object], left_label: str, right_label: str) -> dict[str, object]:
@@ -191,4 +214,103 @@ def run_openedge_experiments(
         },
         "manifest": manifest,
         "experiments": experiments,
+    }
+
+
+def run_stability_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+) -> dict[str, object]:
+    """Measure observed byte volatility and conservative case deltas."""
+    if not 3 <= repeats <= 20:
+        raise ValueError("repeats must be from 3 to 20")
+    if not 1 <= batches <= 5:
+        raise ValueError("batches must be from 1 to 5")
+    validate_openedge_config(config)
+    manifest = write_stability_experiments(output_directory)
+    driver_source = output_directory / "_compile_driver.p"
+    driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
+    profile = _profile(config, driver_source, manifest)
+    observations: dict[str, list[bytes]] = {item["case_id"]: [] for item in manifest["cases"]}
+    run_records: list[dict[str, object]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="progress-r-stability-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                batch_root = outer / f"batch-{batch}"
+                for repeat in range(1, repeats + 1):
+                    for item in manifest["cases"]:
+                        source = output_directory / item["source_file"]
+                        workdir = batch_root / item["case_id"]
+                        workdir.mkdir(parents=True, exist_ok=True)
+                        (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                        canonical_source = workdir / "program.p"
+                        canonical_source.write_bytes(source.read_bytes())
+                        result = _compile_one(canonical_source, driver_source, config, workdir)
+                        record = {
+                            "batch": batch,
+                            "repeat": repeat,
+                            "case_id": item["case_id"],
+                            "source_sha256": item["source_sha256"],
+                            **{key: value for key, value in result.items() if key != "r_code"},
+                        }
+                        if "r_code" in result:
+                            data = result["r_code"].read_bytes()
+                            observations[item["case_id"]].append(data)
+                            record.update({"r_code_size": len(data), "r_code_sha256": sha256(data).hexdigest()})
+                        run_records.append(record)
+    finally:
+        driver_source.unlink(missing_ok=True)
+
+    case_reports: dict[str, dict[str, object]] = {}
+    volatility: dict[str, list] = {}
+    for item in manifest["cases"]:
+        case_id = item["case_id"]
+        report = (
+            analyze_case(case_id, observations[case_id])
+            if observations[case_id]
+            else {
+                "case_id": case_id,
+                "observation_count": 0,
+                "observed_sizes": [],
+                "coordinate_model": "inconclusive",
+                "observed_volatile_spans": [],
+                "observed_stable_byte_count": 0,
+                "stable_span_digest": None,
+                "status": "no-observations",
+            }
+        )
+        case_reports[case_id] = {**report, "changed_axis": item["changed_axis"]}
+    for case_id, data in observations.items():
+        _, spans = observed_volatile_spans(data) if data else ("inconclusive", [])
+        volatility[case_id] = spans
+
+    deltas = []
+    stable_cases = [item for item in manifest["cases"] if item["case_id"] != "return_control"]
+    control = "return_control"
+    for item in stable_cases:
+        deltas.append(
+            derive_stable_case_deltas(
+                control,
+                observations[control],
+                item["case_id"],
+                observations[item["case_id"]],
+                volatility[control],
+                volatility[item["case_id"]],
+                changed_axis=item["changed_axis"],
+            )
+        )
+    return {
+        "result_class": "metadata",
+        "claim": "Observed repeat stability and controlled case deltas only; no opcode semantics, procedure-body recovery, or source reconstruction claimed.",
+        "profile": profile,
+        "repeats_per_batch": repeats,
+        "batches": batches,
+        "manifest": manifest,
+        "runs": run_records,
+        "cases": case_reports,
+        "case_deltas": deltas,
     }
