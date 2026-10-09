@@ -11,6 +11,7 @@ import re
 SOURCE_SUFFIXES = {".p", ".w"}
 TRACKED_SUFFIXES = SOURCE_SUFFIXES | {".r"}
 PROC_MARKER = re.compile(rb"\x00PROC\s+([A-Za-z][A-Za-z0-9_-]*)\s")
+SOURCE_PROCEDURE = re.compile(rb"(?im)^[\t ]*PROCEDURE[\t ]+([A-Za-z][A-Za-z0-9_-]*)\b")
 
 
 @dataclass(frozen=True)
@@ -111,12 +112,58 @@ def extract_procedures(r_code: Path) -> list[ProcedureEvidence]:
     return sorted(found.values(), key=lambda item: item.offset)
 
 
+def extract_source_procedures(source: Path) -> list[str]:
+    """Read only ASCII procedure declarations from a source validation oracle."""
+    found: dict[str, str] = {}
+    for match in SOURCE_PROCEDURE.finditer(source.read_bytes()):
+        name = match.group(1).decode("ascii")
+        found.setdefault(name.casefold(), name)
+    return list(found.values())
+
+
+def procedure_coverage(root: Path, matching: dict[str, object]) -> dict[str, object]:
+    """Compare source declarations with independently extracted R-code markers."""
+    pair_reports: list[dict[str, object]] = []
+    for pair in matching["pairs"]:
+        r_code = root / pair["r_code"]
+        source = root / pair["source"]
+        source_names = extract_source_procedures(source)
+        r_code_names = [item.name for item in extract_procedures(r_code)]
+        source_by_key = {name.casefold(): name for name in source_names}
+        r_code_by_key = {name.casefold(): name for name in r_code_names}
+        pair_reports.append(
+            {
+                "r_code": pair["r_code"],
+                "source_oracle": pair["source"],
+                "source_procedure_count": len(source_names),
+                "r_code_marker_count": len(r_code_names),
+                "confirmed_names": sorted(
+                    source_by_key[key] for key in source_by_key.keys() & r_code_by_key.keys()
+                ),
+                "source_names_without_marker": sorted(
+                    source_by_key[key] for key in source_by_key.keys() - r_code_by_key.keys()
+                ),
+                "marker_names_without_source": sorted(
+                    r_code_by_key[key] for key in r_code_by_key.keys() - source_by_key.keys()
+                ),
+            }
+        )
+    return {
+        "pairs": pair_reports,
+        "source_procedure_count": sum(item["source_procedure_count"] for item in pair_reports),
+        "r_code_marker_count": sum(item["r_code_marker_count"] for item in pair_reports),
+        "confirmed_name_count": sum(len(item["confirmed_names"]) for item in pair_reports),
+    }
+
+
 def inspect_corpus(root: Path) -> dict[str, object]:
     files = index_corpus(root)
+    matching = match_corpus(files)
     return {
         "root": str(root.resolve()),
         "files": [asdict(file) for file in files],
-        "matching": match_corpus(files),
+        "matching": matching,
+        "procedure_coverage": procedure_coverage(root, matching),
         "r_code_count": sum(file.kind == "r_code" for file in files),
         "source_count": sum(file.kind == "source" for file in files),
     }
