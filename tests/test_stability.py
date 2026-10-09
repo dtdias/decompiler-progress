@@ -57,6 +57,7 @@ class StabilityTests(unittest.TestCase):
 
         self.assertEqual("no-surviving-candidate", report["classification"])
         self.assertEqual([], report["candidates"])
+        self.assertEqual([], report["stable_delta_spans"])
 
     def test_volatile_bytes_are_masked_before_stable_delta(self) -> None:
         report = derive_stable_case_deltas(
@@ -72,6 +73,22 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual("observed", report["classification"])
         self.assertEqual(1, len(report["candidates"]))
         self.assertEqual(12, report["candidates"][0]["left_span"]["start"])
+        self.assertEqual("anchored_candidate", report["stable_delta_spans"][0]["classification"])
+
+    def test_unanchored_stable_span_is_preserved(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"ABCD----ABCD----EFGH"] * 2,
+            "right",
+            [b"ABCD++++ABCD----EFGH"] * 2,
+            [],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual("no-surviving-candidate", report["classification"])
+        self.assertEqual("stable_delta_span", report["stable_delta_spans"][0]["classification"])
+        self.assertEqual("unanchored", report["stable_delta_spans"][0]["anchor"]["status"])
 
     def test_cross_pair_disagreement_is_inconclusive(self) -> None:
         report = derive_stable_case_deltas(
