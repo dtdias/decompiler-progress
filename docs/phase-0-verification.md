@@ -4,6 +4,7 @@
 
 - `PYTHONPATH=src python -m unittest discover -s tests -v` covers corpus pairing, marker extraction, source-oracle coverage, CP850 output, reports, and isolated compiler configuration.
 - `python -m progress_decompiler.cli` reports 12 structural procedure names from `referencias/matador.r`.
+- R-code reports include bounded header hex, SHA-256, byte-exact printable ASCII sequences, and source offsets without assuming R-code text encoding.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
 - Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
 - `--write-controlled-samples <dir>` creates four CP850 single-construct ABL inputs plus hashes; `--compare-controlled-samples <dir> --compiled-r-code-dir <dir>` records only structural marker evidence from explicitly supplied `.r` files.
