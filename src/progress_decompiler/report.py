@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .corpus import extract_procedures, inspect_corpus
+from .r_code import inspect_r_code
 
 
 def build_inspection_report(corpus_root: Path, r_code: Path) -> dict[str, object]:
@@ -16,6 +17,7 @@ def build_inspection_report(corpus_root: Path, r_code: Path) -> dict[str, object
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
         "corpus": inspect_corpus(corpus_root),
         "r_code": str(r_code.resolve()),
+        "r_code_metadata": inspect_r_code(r_code),
         "procedures": procedures,
     }
 
