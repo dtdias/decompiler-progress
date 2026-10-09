@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .corpus import extract_procedures, inspect_corpus
+from .procedure_records import records_as_dict, extract_proc_records
 from .r_code import inspect_r_code
 
 
@@ -19,6 +20,7 @@ def build_inspection_report(corpus_root: Path, r_code: Path) -> dict[str, object
         "r_code": str(r_code.resolve()),
         "r_code_metadata": inspect_r_code(r_code),
         "procedures": procedures,
+        "procedure_records": records_as_dict(extract_proc_records(r_code)),
     }
 
 
