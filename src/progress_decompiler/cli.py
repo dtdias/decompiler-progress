@@ -9,6 +9,7 @@ from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .validation import CompilerConfigurationError, validate_controlled_samples
 from .binary_diff import diff_r_code
+from .openedge import OpenEdgeConfig, OpenEdgeConfigurationError, run_openedge_experiments
 
 
 def main() -> int:
@@ -25,6 +26,11 @@ def main() -> int:
     parser.add_argument("--diff-max-bytes", type=int, default=4 * 1024 * 1024)
     parser.add_argument("--diff-max-hunks", type=int, default=200)
     parser.add_argument("--diff-context-bytes", type=int, default=16)
+    parser.add_argument("--run-openedge-experiments", type=Path)
+    parser.add_argument("--openedge-executable", type=Path)
+    parser.add_argument("--openedge-dlc", type=Path)
+    parser.add_argument("--openedge-wrkdir", type=Path)
+    parser.add_argument("--openedge-timeout", type=int, default=120)
     args = parser.parse_args()
 
     if args.write_controlled_samples:
@@ -58,6 +64,25 @@ def main() -> int:
         )
         write_json_report(args.output, report)
         print(f"Wrote {args.output}: {len(report['hunks'])} binary hunks")
+        return 0
+    if args.run_openedge_experiments:
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+        if any(value is None for value in required):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+        try:
+            report = run_openedge_experiments(
+                args.run_openedge_experiments,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                ),
+            )
+        except OpenEdgeConfigurationError as error:
+            parser.error(str(error))
+        write_json_report(args.output, report)
+        print(f"Wrote {args.output}: {len(report['experiments'])} OpenEdge experiments")
         return 0
 
     report = build_inspection_report(args.corpus, args.r_code)
