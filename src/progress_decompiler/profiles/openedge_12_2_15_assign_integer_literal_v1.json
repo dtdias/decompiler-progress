@@ -1,0 +1,125 @@
+{
+  "claim": "Profile-scoped candidate literal-storage encoding only; no instruction operand, opcode, procedure-body recovery, or source reconstruction.",
+  "codec_hypothesis": {
+    "allowed_unseen_predictions": [
+      513
+    ],
+    "kind": "positive_integer_base256_little_endian_v1",
+    "observed_values": [
+      101,
+      102,
+      257
+    ],
+    "octets": [
+      {
+        "index": 0,
+        "operation": "value_mod_256"
+      },
+      {
+        "index": 1,
+        "operation": "floor_value_div_256_mod_256"
+      }
+    ]
+  },
+  "derivation": {
+    "batches": 2,
+    "cases": [
+      {
+        "case_id": "assign_a_101",
+        "field_hex": "6500",
+        "literal_value": 101,
+        "observation_count": 10,
+        "source_sha256": "461e80f57b770b64ee6df7b457837e7903a09cd63fa9d01d702d1b90506a3388",
+        "target": "sampleA"
+      },
+      {
+        "case_id": "assign_a_102",
+        "field_hex": "6600",
+        "literal_value": 102,
+        "observation_count": 10,
+        "source_sha256": "d36f26b8338204e85f80e19f310a31adbb1131db73f988b572b6a41e0a2216d0",
+        "target": "sampleA"
+      },
+      {
+        "case_id": "assign_a_257",
+        "field_hex": "0101",
+        "literal_value": 257,
+        "observation_count": 10,
+        "source_sha256": "085498756a1105d434147103eb8cc8dda881bf479765fd3e62d4f8a90a0aca8b",
+        "target": "sampleA"
+      },
+      {
+        "case_id": "assign_b_101",
+        "field_hex": "6500",
+        "literal_value": 101,
+        "observation_count": 10,
+        "source_sha256": "8960621a5b24d7a0557ef1e2a2e4c37a214720d27194d888ecf7091b4ce5b018",
+        "target": "sampleB"
+      }
+    ],
+    "evidence_report_sha256": "90030a516c163c2ec4f3588324ac8860c67696a25c8d5421ae71f34f23a26f5c",
+    "excluded_case_ids": [
+      "assign_b_513"
+    ],
+    "holdout_r_code_observation_count_at_freeze": 0,
+    "manifest_sha256": "b828ded871782dc0a8eef1ce8cc985a0445550d21bb0ff0189d3f306ec78ee7a",
+    "observed_r_code_size_bytes": 2130,
+    "repeats_per_batch": 5,
+    "required_cross_pair_support": 100,
+    "required_observations_per_case": 10
+  },
+  "format": "progress-r-frozen-literal-hypothesis-v1",
+  "freeze_state": "frozen-pre-holdout",
+  "locator": {
+    "after_hex": "000000000000000000000000000000000000200100000000000000000000a0000000800000000000000000000000c00000000000000000000000000000000000",
+    "after_length_bytes": 64,
+    "before_hex": "00000100000002000000000000000e00000000000000000000000000000000000000000000000000040125000000200010000000000000000000040400000000",
+    "before_length_bytes": 64,
+    "derivation_observed_span": {
+      "end_exclusive": 1369,
+      "start": 1367
+    },
+    "derivation_offset_is_locator": false,
+    "gap_length_bytes": 2,
+    "kind": "unique_stable_anchor_pair_with_fixed_gap_v1",
+    "required_match_count": 1
+  },
+  "preregistered_holdout": {
+    "case_id": "assign_b_513",
+    "expected_hex": "0102",
+    "literal_value": 513,
+    "required_batches": 2,
+    "required_observations": 10,
+    "required_repeats_per_batch": 5,
+    "source_sha256": "0d28c4fc9bd2a1631d4850916736b52120b0d31ce436d7ad72d2a6faeafb8c9a",
+    "target": "sampleB"
+  },
+  "profile": {
+    "driver_sha256": "7dc3894e9c290188f94dacc3d8460797e4a044f2ff835961390c178f87dc4e7c",
+    "executable_sha256": "96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277",
+    "flags": [
+      "-b",
+      "-cpinternal",
+      "IBM850",
+      "-cpstream",
+      "IBM850"
+    ],
+    "manifest_sha256": "b828ded871782dc0a8eef1ce8cc985a0445550d21bb0ff0189d3f306ec78ee7a",
+    "openedge_version": "12.2.15",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "profile_fingerprint_sha256": "1226ca2175ae29ba3a905ec5d3f41dc0f65dfbdb91facb47b2802b0311030748"
+  },
+  "result_class": "metadata",
+  "rule_id": "oe-12.2.15-assign-integer-candidate-literal-field-v1",
+  "scope": {
+    "instruction_boundary": "not_identified",
+    "instruction_operand": "not_identified",
+    "literal_entry_width": "unknown",
+    "observed_value_octet_count": 2,
+    "opcode": "not_identified",
+    "signedness": "unknown",
+    "source_construct": "ASSIGN",
+    "source_literal_type": "INTEGER",
+    "storage_classification": "candidate_literal_pool_value_octets"
+  }
+}

@@ -14,7 +14,8 @@ import platform
 
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
-from .samples import write_controlled_experiments, write_stability_experiments
+from .samples import write_controlled_experiments, write_stability_experiments, write_stability_holdout
+from .literal_hypothesis import file_sha256, locate_candidate, profile_fingerprint, read_frozen_rule
 from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
 
 
@@ -140,7 +141,7 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
 
 
 def _profile(config: OpenEdgeConfig, driver: Path, manifest: dict[str, object]) -> dict[str, object]:
-    return {
+    profile = {
         "openedge_version": config.version,
         "executable_sha256": sha256(config.executable.read_bytes()).hexdigest(),
         "driver_sha256": sha256(driver.read_bytes()).hexdigest(),
@@ -150,6 +151,8 @@ def _profile(config: OpenEdgeConfig, driver: Path, manifest: dict[str, object]) 
             json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest(),
     }
+    profile["profile_fingerprint_sha256"] = profile_fingerprint(profile)
+    return profile
 
 
 def _span_offsets(delta: dict[str, object]) -> set[int]:
@@ -172,6 +175,12 @@ def _summarize_axes(deltas: list[dict[str, object]]) -> dict[str, object]:
         "target_only": sorted(target_union - literal_union),
         "shared_confounded": sorted(target_union & literal_union),
     }
+
+
+def _candidate_literal_offsets(deltas: list[dict[str, object]]) -> set[int]:
+    literal = [_span_offsets(item) for item in deltas if item.get("changed_axis") == "literal" and item.get("role") == "derivation"]
+    target = [_span_offsets(item) for item in deltas if item.get("changed_axis") == "target" and item.get("role") == "derivation"]
+    return set.union(*literal) - set.union(*target) if literal and target else set()
 
 
 def _summarize_diff(diff: dict[str, object], left_label: str, right_label: str) -> dict[str, object]:
@@ -339,6 +348,15 @@ def run_stability_experiments(
                 "right_source_sha256": case_by_id[right_case]["source_sha256"],
             }
         )
+    candidate_offsets = _candidate_literal_offsets(deltas)
+    field_observations: dict[str, list[str]] = {}
+    if len(candidate_offsets) == 2 and candidate_offsets == set(range(min(candidate_offsets), min(candidate_offsets) + 2)):
+        field_start = min(candidate_offsets)
+        field_observations = {
+            case_id: sorted({data[field_start : field_start + 2].hex() for data in values})
+            for case_id, values in observations.items()
+            if values
+        }
     return {
         "result_class": "metadata",
         "claim": "Observed repeat stability and controlled case deltas only; no opcode semantics, procedure-body recovery, or source reconstruction claimed.",
@@ -350,4 +368,98 @@ def run_stability_experiments(
         "cases": case_reports,
         "case_deltas": deltas,
         "axis_summary": _summarize_axes(deltas),
+        "field_observations": field_observations,
+    }
+
+
+def run_literal_holdout(
+    rule_path: Path,
+    rule_sha256: str,
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+) -> dict[str, object]:
+    """Blindly validate a frozen rule; never fit or modify it."""
+    if repeats != 5 or batches != 2:
+        raise ValueError("holdout requires exactly 5 repeats and 2 batches")
+    validate_openedge_config(config)
+    rule = read_frozen_rule(rule_path, rule_sha256)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    holdout = write_stability_holdout(output_directory)
+    if holdout["source_sha256"] != rule["preregistered_holdout"]["source_sha256"]:
+        raise ValueError("holdout source SHA-256 mismatch")
+    driver_source = output_directory / "_compile_driver.p"
+    driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
+    current_profile = _profile(config, driver_source, {"format": "holdout-profile"})
+    if current_profile["profile_fingerprint_sha256"] != rule["profile"]["profile_fingerprint_sha256"]:
+        driver_source.unlink(missing_ok=True)
+        raise ValueError("compiler profile fingerprint mismatch")
+    expected = rule["preregistered_holdout"]["expected_hex"]
+    runs: list[dict[str, object]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="progress-r-literal-holdout-") as temporary_directory:
+            outer = Path(temporary_directory)
+            source = output_directory / holdout["source_file"]
+            for batch in range(1, batches + 1):
+                workdir = outer / f"batch-{batch}" / "canonical"
+                for repeat in range(1, repeats + 1):
+                    workdir.mkdir(parents=True, exist_ok=True)
+                    (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                    canonical_source = workdir / "program.p"
+                    canonical_source.write_bytes(source.read_bytes())
+                    result = _compile_one(canonical_source, driver_source, config, workdir)
+                    record: dict[str, object] = {
+                        "batch": batch,
+                        "repeat": repeat,
+                        "compile_status": result.get("status"),
+                        "return_code": result.get("return_code"),
+                    }
+                    if "r_code" in result:
+                        data = result["r_code"].read_bytes()
+                        matches = locate_candidate(data, rule)
+                        record["locator_match_count"] = len(matches)
+                        if len(matches) == 1:
+                            start, actual = matches[0]
+                            record.update({
+                                "field_start": start,
+                                "field_end_exclusive": start + len(actual),
+                                "expected_hex": expected,
+                                "actual_hex": actual.hex(),
+                                "outcome": "matched" if actual.hex() == expected else "mismatch",
+                            })
+                        else:
+                            record["outcome"] = "inconclusive_locator"
+                    else:
+                        record["outcome"] = "inconclusive_compilation"
+                    runs.append(record)
+    finally:
+        driver_source.unlink(missing_ok=True)
+    matched = sum(item.get("outcome") == "matched" for item in runs)
+    status = "holdout_prediction_supported" if matched == len(runs) == 10 else (
+        "hypothesis_refuted" if all(item.get("outcome") == "mismatch" for item in runs) else "inconclusive_locator"
+    )
+    return {
+        "format": "progress-r-literal-holdout-result-v1",
+        "result_class": "metadata",
+        "claim": "Blind test of a frozen profile-scoped candidate literal-storage prediction; no opcode or instruction-operand interpretation.",
+        "frozen_rule": {"rule_id": rule["rule_id"], "sha256": rule_sha256},
+        "profile_match": True,
+        "source_hash_match": True,
+        "runs": runs,
+        "summary": {
+            "required_observations": 10,
+            "successful_observations": sum(item.get("compile_status") == "compiled" for item in runs),
+            "matched_observations": matched,
+            "status": status,
+        },
+        "not_claimed": [
+            "confirmed literal-pool boundaries",
+            "instruction operand decoding",
+            "opcode decoding",
+            "ASSIGN reconstruction",
+            "functional decompilation",
+        ],
+        "rule_sha256_after_run": file_sha256(rule_path),
     }

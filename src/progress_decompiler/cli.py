@@ -40,11 +40,26 @@ def main() -> int:
     parser.add_argument("--run-openedge-stability", type=Path)
     parser.add_argument("--openedge-repeats", type=int, default=5)
     parser.add_argument("--openedge-batches", type=int, default=2)
+    parser.add_argument("--freeze-literal-hypothesis", type=Path)
+    parser.add_argument("--stability-report", type=Path)
+    parser.add_argument("--literal-rule-output", type=Path)
+    parser.add_argument("--validate-literal-holdout", type=Path)
+    parser.add_argument("--literal-rule", type=Path)
+    parser.add_argument("--literal-rule-sha256")
     args = parser.parse_args()
 
     if args.write_controlled_samples:
         manifest = write_controlled_samples(args.write_controlled_samples)
         print(f"Wrote {len(manifest['samples'])} CP850 controlled samples to {args.write_controlled_samples}")
+        return 0
+    if args.freeze_literal_hypothesis:
+        if args.stability_report is None or args.literal_rule_output is None:
+            parser.error("--stability-report and --literal-rule-output are required with --freeze-literal-hypothesis")
+        from .literal_hypothesis import build_frozen_rule, file_sha256, write_rule
+        report = __import__("json").loads(args.stability_report.read_text(encoding="utf-8"))
+        rule = build_frozen_rule(report, file_sha256(args.stability_report))
+        digest = write_rule(args.literal_rule_output, rule)
+        print(f"Wrote frozen literal rule {args.literal_rule_output}: {digest}")
         return 0
     if args.compare_controlled_samples:
         if args.compiled_r_code_dir is None:
@@ -115,6 +130,29 @@ def main() -> int:
             parser.error(str(error))
         write_json_report(args.output, report)
         print(f"Wrote {args.output}: {len(report['runs'])} OpenEdge stability runs")
+        return 0
+    if args.validate_literal_holdout:
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir, args.literal_rule, args.literal_rule_sha256)
+        if any(value is None for value in required):
+            parser.error("OpenEdge paths, --literal-rule, and --literal-rule-sha256 are required")
+        try:
+            from .openedge import run_literal_holdout
+            report = run_literal_holdout(
+                args.literal_rule,
+                args.literal_rule_sha256,
+                args.validate_literal_holdout,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report)
+        print(f"Wrote {args.output}: {report['summary']['status']}")
         return 0
 
     report = build_inspection_report(args.corpus, args.r_code)
