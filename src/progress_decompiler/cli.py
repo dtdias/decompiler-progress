@@ -8,6 +8,7 @@ from pathlib import Path
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .validation import CompilerConfigurationError, validate_controlled_samples
+from .binary_diff import diff_r_code
 
 
 def main() -> int:
@@ -20,6 +21,10 @@ def main() -> int:
     parser.add_argument("--compiled-r-code-dir", type=Path)
     parser.add_argument("--validate-controlled-samples", type=Path)
     parser.add_argument("--compiler-config", type=Path)
+    parser.add_argument("--diff-r-code", nargs=2, type=Path, metavar=("LEFT", "RIGHT"))
+    parser.add_argument("--diff-max-bytes", type=int, default=4 * 1024 * 1024)
+    parser.add_argument("--diff-max-hunks", type=int, default=200)
+    parser.add_argument("--diff-context-bytes", type=int, default=16)
     args = parser.parse_args()
 
     if args.write_controlled_samples:
@@ -42,6 +47,17 @@ def main() -> int:
             parser.error(str(error))
         write_json_report(args.output, {"result_class": "metadata", "samples": results})
         print(f"Wrote {args.output}: {len(results)} isolated compiler validations")
+        return 0
+    if args.diff_r_code:
+        report = diff_r_code(
+            args.diff_r_code[0],
+            args.diff_r_code[1],
+            max_bytes=args.diff_max_bytes,
+            max_hunks=args.diff_max_hunks,
+            context_bytes=args.diff_context_bytes,
+        )
+        write_json_report(args.output, report)
+        print(f"Wrote {args.output}: {len(report['hunks'])} binary hunks")
         return 0
 
     report = build_inspection_report(args.corpus, args.r_code)
