@@ -9,7 +9,10 @@ from progress_decompiler.openedge import (
     OpenEdgeConfigurationError,
     run_openedge_experiments,
     run_stability_experiments,
+    run_literal_holdout,
 )
+from progress_decompiler.literal_hypothesis import profile_fingerprint, write_rule
+from progress_decompiler.samples import write_stability_holdout
 
 
 FAKE_COMPILER = (
@@ -112,3 +115,47 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("no-observations", report["cases"]["assign_b_513"]["status"])
         self.assertTrue(all(item["source"] == "program.p" for item in report["runs"]))
         self.assertTrue(all(item["role"] != "holdout" for item in report["case_deltas"]))
+
+    def test_holdout_runner_uses_frozen_rule_without_fitting(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10, version="test")
+            holdout = write_stability_holdout(root / "holdout")
+            profile = {
+                "openedge_version": "test",
+                "executable_sha256": "a" * 64,
+                "driver_sha256": "b" * 64,
+                "flags": ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"],
+                "platform": "test",
+                "profile_fingerprint_sha256": "",
+            }
+            profile["profile_fingerprint_sha256"] = profile_fingerprint(profile)
+            rule = {
+                "format": "progress-r-frozen-literal-hypothesis-v1",
+                "rule_id": "test-rule",
+                "freeze_state": "frozen-pre-holdout",
+                "profile": profile,
+                "locator": {"before_hex": "48454144", "after_hex": "5441494c", "gap_length_bytes": 2},
+                "preregistered_holdout": {"case_id": "assign_b_513", "source_sha256": holdout["source_sha256"], "expected_hex": "0102"},
+            }
+            rule_path = root / "rule.json"
+            rule_sha = write_rule(rule_path, rule)
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
+            original_compile, original_profile = module._compile_one, module._profile
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / "program.r"
+                r_code.write_bytes(b"HEAD\x01\x02TAIL")
+                return {"status": "compiled", "return_code": 0, "source": source.name, "r_code": r_code}
+
+            module._compile_one = fake_compile
+            module._profile = lambda config, driver, manifest: profile
+            try:
+                report = run_literal_holdout(rule_path, rule_sha, root / "run", config)
+            finally:
+                module._compile_one, module._profile = original_compile, original_profile
+
+        self.assertEqual("holdout_prediction_supported", report["summary"]["status"])
+        self.assertEqual(10, report["summary"]["matched_observations"])
