@@ -147,6 +147,34 @@ EXPERIMENTS = (
 )
 
 
+@dataclass(frozen=True)
+class StabilityCase:
+    case_id: str
+    changed_axis: str
+    source: str
+
+
+_STABILITY_PREFIX = (
+    "DEFINE VARIABLE sampleA AS INTEGER NO-UNDO.\r\n"
+    "DEFINE VARIABLE sampleB AS INTEGER NO-UNDO.\r\n"
+    "PROCEDURE StabilityProbe:\r\n"
+    ""
+)
+
+
+STABILITY_CASES = (
+    StabilityCase("return_control", "control", _STABILITY_PREFIX + "  RETURN.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_101", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_102", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 102.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_b_101", "target", _STABILITY_PREFIX + "  ASSIGN sampleB = 101.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase(
+        "assign_a_101_twice",
+        "instruction_count",
+        _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\n  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n",
+    ),
+)
+
+
 def write_controlled_samples(output_directory: Path) -> dict[str, object]:
     """Create CP850 research inputs; compilation remains an explicit external action."""
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -203,6 +231,33 @@ def write_controlled_experiments(output_directory: Path) -> dict[str, object]:
         "source_encoding": "cp850",
         "claim": "Paired inputs for controlled compilation; not recovered output.",
         "experiments": experiments,
+    }
+    (output_directory / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def write_stability_experiments(output_directory: Path) -> dict[str, object]:
+    """Write single-axis ASSIGN cases for repeat-volatility analysis."""
+    output_directory.mkdir(parents=True, exist_ok=True)
+    manifest_cases: list[dict[str, str]] = []
+    for case in STABILITY_CASES:
+        source_path = output_directory / f"{case.case_id}.p"
+        write_reconstructed_source(source_path, case.source)
+        manifest_cases.append(
+            {
+                "case_id": case.case_id,
+                "changed_axis": case.changed_axis,
+                "source_file": source_path.name,
+                "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+            }
+        )
+    manifest = {
+        "format": "controlled-abl-stability-v1",
+        "source_encoding": "cp850",
+        "claim": "Single-axis inputs for volatility analysis; no opcode interpretation.",
+        "cases": manifest_cases,
     }
     (output_directory / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
