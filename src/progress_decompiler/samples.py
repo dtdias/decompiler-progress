@@ -151,6 +151,8 @@ EXPERIMENTS = (
 class StabilityCase:
     case_id: str
     changed_axis: str
+    target: str
+    literal_value: int
     source: str
 
 
@@ -163,13 +165,15 @@ _STABILITY_PREFIX = (
 
 
 STABILITY_CASES = (
-    StabilityCase("assign_a_101", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n"),
-    StabilityCase("assign_a_102", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 102.\r\nEND PROCEDURE.\r\n"),
-    StabilityCase("assign_a_257", "literal", _STABILITY_PREFIX + "  ASSIGN sampleA = 257.\r\nEND PROCEDURE.\r\n"),
-    StabilityCase("assign_b_101", "target", _STABILITY_PREFIX + "  ASSIGN sampleB = 101.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_101", "literal", "sampleA", 101, _STABILITY_PREFIX + "  ASSIGN sampleA = 101.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_102", "literal", "sampleA", 102, _STABILITY_PREFIX + "  ASSIGN sampleA = 102.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_a_257", "literal", "sampleA", 257, _STABILITY_PREFIX + "  ASSIGN sampleA = 257.\r\nEND PROCEDURE.\r\n"),
+    StabilityCase("assign_b_101", "target", "sampleB", 101, _STABILITY_PREFIX + "  ASSIGN sampleB = 101.\r\nEND PROCEDURE.\r\n"),
     StabilityCase(
         "assign_b_513",
         "holdout",
+        "sampleB",
+        513,
         _STABILITY_PREFIX + "  ASSIGN sampleB = 513.\r\nEND PROCEDURE.\r\n",
     ),
 )
@@ -259,6 +263,9 @@ def write_stability_experiments(output_directory: Path) -> dict[str, object]:
             {
                 "case_id": case.case_id,
                 "changed_axis": case.changed_axis,
+                "role": "holdout" if case.changed_axis == "holdout" else "derivation",
+                "target": case.target,
+                "literal_value": case.literal_value,
                 "source_file": source_path.name,
                 "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
             }
@@ -274,6 +281,23 @@ def write_stability_experiments(output_directory: Path) -> dict[str, object]:
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     return manifest
+
+
+def write_stability_holdout(output_directory: Path) -> dict[str, str]:
+    """Write only sealed holdout input; derivation cases are not emitted."""
+    case = next(item for item in STABILITY_CASES if item.changed_axis == "holdout")
+    output_directory.mkdir(parents=True, exist_ok=True)
+    source_path = output_directory / f"{case.case_id}.p"
+    write_reconstructed_source(source_path, case.source)
+    return {
+        "format": "controlled-abl-stability-holdout-v1",
+        "case_id": case.case_id,
+        "target": case.target,
+        "literal_value": case.literal_value,
+        "source_file": source_path.name,
+        "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+        "source_encoding": "cp850",
+    }
 
 
 def compare_compiled_samples(source_directory: Path, r_code_directory: Path) -> list[dict[str, object]]:

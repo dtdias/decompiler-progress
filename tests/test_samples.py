@@ -49,6 +49,8 @@ class ControlledSampleTests(unittest.TestCase):
             item["changed_axis"] for item in manifest["cases"]
         })
         self.assertEqual(6, len(manifest["comparisons"]))
+        self.assertEqual("sampleA", next(item for item in manifest["cases"] if item["case_id"] == "assign_a_101")["target"])
+        self.assertEqual(101, next(item for item in manifest["cases"] if item["case_id"] == "assign_a_101")["literal_value"])
         self.assertEqual("derivation", next(item for item in manifest["comparisons"] if item["comparison_id"] == "literal_low_step")["role"])
         self.assertNotIn("assign_b_513", {
             item["left_case"] for item in manifest["comparisons"]
