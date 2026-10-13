@@ -15,6 +15,14 @@ class Cp850EncodingError(ValueError):
         return f"Character {self.character!r} at position {self.position} is not representable in CP850"
 
 
+def assert_safe_output_file(path: Path) -> None:
+    """Reject symlink and multiply-linked destinations before writing."""
+    if path.is_symlink():
+        raise ValueError(f"output file must not be a symlink: {path}")
+    if path.exists() and path.is_file() and path.stat().st_nlink > 1:
+        raise ValueError(f"output file must not be hard-linked: {path}")
+
+
 def encode_cp850(text: str) -> bytes:
     try:
         return text.encode("cp850", errors="strict")
@@ -27,5 +35,6 @@ def write_reconstructed_source(path: Path, text: str) -> None:
     encoded = encode_cp850(text)
     if encoded.decode("cp850") != text:
         raise ValueError("CP850 round-trip validation failed")
+    assert_safe_output_file(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(encoded)

@@ -6,6 +6,8 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from .encoding import assert_safe_output_file
+from .samples import assert_safe_output_directory
 
 RULE_FORMAT = "progress-r-frozen-literal-hypothesis-v1"
 RULE_ID = "oe-12.2.15-assign-integer-candidate-literal-field-v1"
@@ -156,7 +158,14 @@ def build_frozen_rule(report: dict[str, object], evidence_report_sha256: str) ->
     }
 
 
-def write_rule(path: Path, rule: dict[str, object]) -> str:
+def write_rule(
+    path: Path,
+    rule: dict[str, object],
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> str:
+    assert_safe_output_directory(path.parent, corpus_directory)
+    assert_safe_output_file(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_canonical(rule))
     return file_sha256(path)

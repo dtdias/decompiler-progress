@@ -4,6 +4,8 @@ import unittest
 
 from progress_decompiler.samples import (
     compare_compiled_samples,
+    write_assign_operand_experiments,
+    write_assign_operand_holdouts,
     write_controlled_samples,
     write_stability_experiments,
 )
@@ -57,3 +59,48 @@ class ControlledSampleTests(unittest.TestCase):
         } | {
             item["right_case"] for item in manifest["comparisons"]
         })
+
+    def test_assign_operand_matrix_keeps_seed_and_holdouts_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            manifest = write_assign_operand_experiments(root / "derivation")
+            holdouts = write_assign_operand_holdouts(root / "holdout")
+
+            derivation_source = (root / "derivation" / "assign_operand_d1_a101.p").read_text(encoding="cp850")
+
+        self.assertEqual("controlled-abl-assign-operand-v1", manifest["format"])
+        self.assertEqual(8, len(manifest["cases"]))
+        self.assertEqual(9, len(manifest["comparisons"]))
+        self.assertEqual("audit-only", manifest["oracle_policy"]["use"])
+        self.assertEqual("r-code-only", manifest["oracle_policy"]["parser_input"])
+        self.assertIn("seedA = 101", derivation_source)
+        self.assertIn("ASSIGN sampleA = 101", derivation_source)
+        self.assertEqual("controlled-abl-assign-operand-holdout-v1", holdouts["format"])
+        self.assertEqual(2, len(holdouts["cases"]))
+        self.assertEqual(
+            set(item["case_id"] for item in holdouts["cases"]),
+            {"assign_operand_h1_c513", "assign_operand_h2_d769"},
+        )
+
+    def test_generated_output_cannot_enter_reference_corpus(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            corpus = Path("referencias")
+            try:
+                corpus.mkdir(exist_ok=True)
+                with self.assertRaises(ValueError):
+                    write_assign_operand_experiments(corpus / "generated-by-test")
+            finally:
+                if corpus.exists() and not any(corpus.iterdir()):
+                    corpus.rmdir()
+
+    def test_output_guard_uses_selected_corpus_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            corpus = root / "selected-corpus"
+
+            with self.assertRaises(ValueError):
+                write_assign_operand_experiments(
+                    corpus / "generated",
+                    corpus_directory=corpus,
+                )

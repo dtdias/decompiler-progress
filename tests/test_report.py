@@ -24,3 +24,7 @@ class ReportTests(unittest.TestCase):
             write_json_report(output, {"status": "metadados"})
 
             self.assertEqual('{\n  "status": "metadados"\n}\n', output.read_text(encoding="utf-8"))
+
+    def test_json_report_cannot_overwrite_reference_corpus(self) -> None:
+        with self.assertRaises(ValueError):
+            write_json_report(REPO_ROOT / "referencias" / "generated-report.json", {})

@@ -42,8 +42,11 @@ def _anchor_info(
     end: int,
     left_volatile: list[ByteSpan],
     right_volatile: list[ByteSpan],
+    min_anchor_bytes: int,
 ) -> dict[str, object]:
     for length in (64, 32, 16, 8, 4):
+        if length < min_anchor_bytes:
+            continue
         before_start = start - length
         after_end = end + length
         if before_start < 0 or after_end > len(left):
@@ -59,13 +62,34 @@ def _anchor_info(
         if left.count(before) == 1 and left.count(after) == 1 and right.count(before) == 1 and right.count(after) == 1:
             return {
                 "status": "unique",
+                "match_mode": "independent",
+                "length": length,
+                "before_hex": before.hex(),
+                "after_hex": after.hex(),
+            }
+        left_pair_count = sum(
+            1
+            for position in range(0, len(left) - len(before) - (end - start) - len(after) + 1)
+            if left[position : position + len(before)] == before
+            and left[position + len(before) + (end - start) : position + len(before) + (end - start) + len(after)] == after
+        )
+        right_pair_count = sum(
+            1
+            for position in range(0, len(right) - len(before) - (end - start) - len(after) + 1)
+            if right[position : position + len(before)] == before
+            and right[position + len(before) + (end - start) : position + len(before) + (end - start) + len(after)] == after
+        )
+        if left_pair_count == 1 and right_pair_count == 1:
+            return {
+                "status": "unique_pair",
+                "match_mode": "paired",
                 "length": length,
                 "before_hex": before.hex(),
                 "after_hex": after.hex(),
             }
     return {
         "status": "unanchored",
-        "reason": "no-unique-stable-anchor-at-64-32-16-8-4-bytes",
+        "reason": f"no-unique-stable-anchor-at-or-above-{min_anchor_bytes}-bytes",
     }
 
 
@@ -149,6 +173,8 @@ def derive_stable_case_deltas(
     comparison_id: str | None = None,
 ) -> dict[str, object]:
     """Keep identical direct-offset deltas supported by every cross-pair."""
+    if min_anchor_bytes < 1:
+        raise ValueError("min_anchor_bytes must be positive")
     candidates: list[dict[str, object]] = []
     all_signatures: list[list[tuple[int, int, bytes, bytes]]] = []
     for left in left_observations:
@@ -186,7 +212,15 @@ def derive_stable_case_deltas(
     stable_delta_spans: list[dict[str, object]] = []
     for left_start, left_end, removed, added in all_signatures[0]:
         right_start, right_end = left_start, left_end
-        anchor = _anchor_info(left, right, left_start, left_end, left_volatile, right_volatile)
+        anchor = _anchor_info(
+            left,
+            right,
+            left_start,
+            left_end,
+            left_volatile,
+            right_volatile,
+            min_anchor_bytes,
+        )
         span = {
             "operation": "replace",
             "left_span": {"start": left_start, "end": left_end},
