@@ -7,6 +7,10 @@ import unittest
 from progress_decompiler.openedge import (
     OpenEdgeConfig,
     OpenEdgeConfigurationError,
+    _decode_process_output,
+    _profile,
+    _status_value,
+    run_assign_instruction_experiments,
     run_openedge_experiments,
     run_stability_experiments,
     run_literal_holdout,
@@ -26,6 +30,13 @@ FAKE_COMPILER = (
 
 
 class OpenEdgeExperimentTests(unittest.TestCase):
+    def test_compiler_status_fields_are_parsed_independently(self) -> None:
+        status = "ERROR=NO\nORACLE_ERROR=YES\n"
+
+        self.assertEqual("NO", _status_value(status, "ERROR"))
+        self.assertEqual("YES", _status_value(status, "ORACLE_ERROR"))
+        self.assertIn("ação", _decode_process_output("ação".encode("cp850")))
+
     def test_config_rejects_missing_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -34,6 +45,31 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                     root / "samples",
                     OpenEdgeConfig(root / "missing.exe", root, root),
                 )
+
+    def test_frame_profile_changes_when_toolchain_dependency_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            executable = root / "progres.exe"
+            executable.write_bytes(b"compiler")
+            dlc = root / "dlc"
+            (dlc / "bin").mkdir(parents=True)
+            (dlc / "bin" / "dependency.dll").write_bytes(b"v1")
+            wrkdir = root / "wrkdir"
+            wrkdir.mkdir()
+            driver = root / "driver.p"
+            driver.write_bytes(b"driver")
+            config = OpenEdgeConfig(executable, dlc, wrkdir, version="test")
+            manifest = {"format": "test", "cases": []}
+
+            first = _profile(config, driver, manifest, compile_mode="normal")
+            (dlc / "bin" / "dependency.dll").write_bytes(b"v2")
+            second = _profile(config, driver, manifest, compile_mode="normal")
+
+        self.assertNotEqual(
+            first["toolchain"]["dlc_bin_content_sha256"],
+            second["toolchain"]["dlc_bin_content_sha256"],
+        )
+        self.assertNotEqual(first["profile_fingerprint_sha256"], second["profile_fingerprint_sha256"])
 
     def test_fake_compiler_runs_pairs_twice_and_keeps_metadata_claim(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -115,6 +151,42 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("no-observations", report["cases"]["assign_b_513"]["status"])
         self.assertTrue(all(item["source"] == "program.p" for item in report["runs"]))
         self.assertTrue(all(item["role"] != "holdout" for item in report["case_deltas"]))
+
+    def test_instruction_frame_runner_records_both_modes_without_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10, version="test")
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one_with_oracles"])
+            original = module._compile_one_with_oracles
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / "program.r"
+                data = b"FIXED-R-CODE-FRAME"
+                r_code.write_bytes(data)
+                return {
+                    "status": "compiled",
+                    "return_code": 0,
+                    "source": source.name,
+                    "r_code": r_code,
+                    "r_code_size": len(data),
+                    "r_code_sha256": __import__("hashlib").sha256(data).hexdigest(),
+                    "oracle_files": {},
+                }
+
+            module._compile_one_with_oracles = fake_compile
+            try:
+                report = run_assign_instruction_experiments(root / "samples", config)
+            finally:
+                module._compile_one_with_oracles = original
+
+        self.assertEqual("metadata", report["result_class"])
+        self.assertEqual(160, len(report["runs"]))
+        self.assertEqual({"normal", "min-size"}, set(report["profiles"]))
+        self.assertEqual("min-size", report["profiles"]["min-size"]["compile_mode"])
+        self.assertEqual("inconclusive", report["instruction_evidence"]["status"])
+        self.assertTrue(all(item["status"] == "compiled" for item in report["runs"]))
 
     def test_holdout_runner_uses_frozen_rule_without_fitting(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

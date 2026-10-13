@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import tempfile
 
 
 @dataclass(frozen=True)
@@ -30,11 +32,33 @@ def encode_cp850(text: str) -> bytes:
         raise Cp850EncodingError(text[error.start], error.start) from error
 
 
+def write_bytes_atomically(path: Path, data: bytes) -> None:
+    """Write destination by replacement; avoid following raced links."""
+    assert_safe_output_file(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(data)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, path)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def write_reconstructed_source(path: Path, text: str) -> None:
     """Write only verified CP850 bytes; never substitute unrepresentable text."""
     encoded = encode_cp850(text)
     if encoded.decode("cp850") != text:
         raise ValueError("CP850 round-trip validation failed")
-    assert_safe_output_file(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(encoded)
+    write_bytes_atomically(path, encoded)

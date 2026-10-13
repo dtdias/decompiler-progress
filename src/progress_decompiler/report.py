@@ -9,7 +9,7 @@ from pathlib import Path
 from .corpus import extract_procedures, inspect_corpus
 from .procedure_records import records_as_dict, extract_proc_records
 from .r_code import inspect_r_code
-from .encoding import assert_safe_output_file
+from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
 
@@ -33,6 +33,7 @@ def write_json_report(
     corpus_directory: Path = Path("referencias"),
 ) -> None:
     assert_safe_output_directory(path.parent, corpus_directory)
-    assert_safe_output_file(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_bytes_atomically(
+        path,
+        (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+    )
