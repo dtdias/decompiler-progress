@@ -23,6 +23,57 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual("inconclusive", report["coordinate_model"])
         self.assertEqual([], report["observed_volatile_spans"])
 
+    def test_variable_size_output_uses_unique_sequence_anchor(self) -> None:
+        report = analyze_case(
+            "case",
+            [b"HEADER----TAIL", b"HEADERX----TAIL", b"HEADER----TAIL"],
+        )
+
+        self.assertEqual("aligned", report["coordinate_model"])
+        self.assertEqual("observed", report["status"])
+        self.assertEqual(3, report["observation_count"])
+        self.assertGreaterEqual(report["alignment"]["minimum_unique_anchor_bytes"], 4)
+
+    def test_repeated_variable_anchor_is_inconclusive(self) -> None:
+        model, spans = observed_volatile_spans([b"ABCDABCD", b"ABCDXABCD"])
+
+        self.assertEqual("inconclusive", model)
+        self.assertEqual([], spans)
+
+    def test_variable_size_delta_keeps_independent_left_and_right_gaps(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"AAAA\x01\x02\x03\x04BBBB", b"AAAA\x01\x02\x03\x04BBBBX"],
+            "right",
+            [b"AAAA\x10\x20\x30\x40\x50BBBB", b"AAAA\x10\x20\x30\x40\x50BBBBX"],
+            [],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual("observed", report["classification"])
+        self.assertEqual("aligned", report["coordinate_model"])
+        self.assertEqual(4, report["cross_pair_support"])
+        self.assertEqual(1, len(report["candidates"]))
+        self.assertNotEqual(
+            report["candidates"][0]["left_span"],
+            report["candidates"][0]["right_span"],
+        )
+
+    def test_candidate_anchor_must_be_unique_in_every_observation(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"AAAA----BBBB", b"AAAA----BBBB"],
+            "right",
+            [b"AAAA++++BBBB", b"AAAA++++AAAABBBB"],
+            [],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual("no-surviving-candidate", report["classification"])
+        self.assertEqual("ambiguous", report["stable_delta_spans"][0]["anchor"]["status"])
+
     def test_stable_delta_requires_all_cross_pairs_and_unique_anchors(self) -> None:
         left = [b"HEAD----TAIL", b"HEAD----TAIL", b"HEAD----TAIL"]
         right = [b"HEAD++++TAIL", b"HEAD++++TAIL", b"HEAD++++TAIL"]
