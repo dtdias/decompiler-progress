@@ -75,7 +75,7 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual(12, report["candidates"][0]["left_span"]["start"])
         self.assertEqual("anchored_candidate", report["stable_delta_spans"][0]["classification"])
 
-    def test_unanchored_stable_span_is_preserved(self) -> None:
+    def test_repeated_individual_anchors_can_form_unique_pair(self) -> None:
         report = derive_stable_case_deltas(
             "left",
             [b"ABCD----ABCD----EFGH"] * 2,
@@ -88,7 +88,8 @@ class StabilityTests(unittest.TestCase):
 
         self.assertEqual("no-surviving-candidate", report["classification"])
         self.assertEqual("stable_delta_span", report["stable_delta_spans"][0]["classification"])
-        self.assertEqual("unanchored", report["stable_delta_spans"][0]["anchor"]["status"])
+        self.assertEqual("unique_pair", report["stable_delta_spans"][0]["anchor"]["status"])
+        self.assertEqual("paired", report["stable_delta_spans"][0]["anchor"]["match_mode"])
 
     def test_cross_pair_disagreement_is_inconclusive(self) -> None:
         report = derive_stable_case_deltas(
@@ -103,3 +104,18 @@ class StabilityTests(unittest.TestCase):
 
         self.assertEqual("inconclusive", report["classification"])
         self.assertEqual("cross-pair-delta-not-identical", report["reason"])
+
+    def test_min_anchor_bytes_is_enforced(self) -> None:
+        report = derive_stable_case_deltas(
+            "control",
+            [b"HEAD----TAIL", b"HEAD----TAIL"],
+            "literal",
+            [b"HEAD++++TAIL", b"HEAD++++TAIL"],
+            [],
+            [],
+            changed_axis="literal",
+            min_anchor_bytes=64,
+        )
+
+        self.assertEqual("no-surviving-candidate", report["classification"])
+        self.assertEqual("unanchored", report["stable_delta_spans"][0]["anchor"]["status"])
