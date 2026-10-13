@@ -7,20 +7,27 @@ import json
 from pathlib import Path
 
 from .corpus import extract_procedures, inspect_corpus
+from .detector import detect_r_code
 from .procedure_records import records_as_dict, extract_proc_records
 from .r_code import inspect_r_code
 from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
 
-def build_inspection_report(corpus_root: Path, r_code: Path) -> dict[str, object]:
+def build_inspection_report(
+    corpus_root: Path,
+    r_code: Path,
+    *,
+    corpus_snapshot: dict[str, object] | None = None,
+) -> dict[str, object]:
     procedures = [asdict(item) for item in extract_procedures(r_code)]
     return {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
-        "corpus": inspect_corpus(corpus_root),
+        "corpus": corpus_snapshot if corpus_snapshot is not None else inspect_corpus(corpus_root),
         "r_code": str(r_code.resolve()),
         "r_code_metadata": inspect_r_code(r_code),
+        "r_code_detection": detect_r_code(r_code).as_dict(),
         "procedures": procedures,
         "procedure_records": records_as_dict(extract_proc_records(r_code)),
     }

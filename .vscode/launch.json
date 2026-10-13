@@ -23,6 +23,30 @@
         "PYTHONPATH": "${workspaceFolder}/src"
       },
       "console": "integratedTerminal"
+    },
+    {
+      "name": "F5: Phase 1 Desktop",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "progress_decompiler.app",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "F5: Phase 1 Tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "unittest",
+      "args": ["discover", "-s", "tests", "-p", "test_*.py", "-v"],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src",
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "console": "integratedTerminal"
     }
   ]
 }
