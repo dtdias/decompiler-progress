@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .config import load_config
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .validation import CompilerConfigurationError, validate_controlled_samples
@@ -23,9 +24,10 @@ from .openedge import (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Inspect Progress/OpenEdge R-code without executing it.")
-    parser.add_argument("--corpus", type=Path, default=Path("referencias"))
-    parser.add_argument("--r-code", type=Path, default=Path("referencias/matador.r"))
-    parser.add_argument("--output", type=Path, default=Path("out/matador.relatorio.json"))
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--r-code", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--write-controlled-samples", type=Path)
     parser.add_argument("--compare-controlled-samples", type=Path)
     parser.add_argument("--compiled-r-code-dir", type=Path)
@@ -69,6 +71,10 @@ def main() -> int:
     parser.add_argument("--assign-instruction-rule", type=Path)
     parser.add_argument("--assign-instruction-rule-sha256")
     args = parser.parse_args()
+    settings = load_config(args.config, persist_missing=False).settings
+    args.corpus = args.corpus or settings.references_directory
+    args.r_code = args.r_code or args.corpus / "matador.r"
+    args.output = args.output or settings.output_directory / "matador.relatorio.json"
 
     if args.write_controlled_samples:
         manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=args.corpus)

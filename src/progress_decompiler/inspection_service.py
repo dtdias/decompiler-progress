@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from threading import Event
 
+from .config import get_installation_directory
 from .corpus import inspect_corpus
 from .models import (
     ConflictPolicy,
@@ -91,7 +92,9 @@ class InspectionService:
             self._raise_if_cancelled(cancel_event)
             input_path = request.input_path.expanduser().resolve()
             self._validate_input(input_path)
-            corpus_directory = request.corpus_directory.expanduser().resolve()
+            corpus_directory = (
+                request.corpus_directory or get_installation_directory() / "referencias"
+            ).expanduser().resolve()
             self._raise_if_cancelled(cancel_event)
             corpus = self._corpus_cache.get(corpus_directory)
             if corpus is None:
@@ -171,7 +174,7 @@ class InspectionService:
         self,
         paths: Iterable[Path],
         *,
-        corpus_directory: Path = Path("referencias"),
+        corpus_directory: Path | None = None,
         output_directory: Path | None = None,
         recursive: bool = True,
         write_report: bool = True,
@@ -181,10 +184,11 @@ class InspectionService:
     ) -> tuple[InputCollection, list[InspectionResult]]:
         """Collect paths, then inspect accepted files without aborting rejected ones."""
         collection = collect_r_code_inputs(paths, recursive=recursive)
+        configured_corpus = corpus_directory or get_installation_directory() / "referencias"
         requests = [
             InspectionRequest(
                 input_path=path,
-                corpus_directory=corpus_directory,
+                corpus_directory=configured_corpus,
                 output_directory=output_directory,
                 write_report=write_report,
                 conflict_policy=conflict_policy,
