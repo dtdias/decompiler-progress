@@ -1,0 +1,52 @@
+[CmdletBinding()]
+param(
+    [string]$Python = "python",
+    [string]$Iscc = "iscc",
+    [string]$Version = "0.1.0"
+)
+
+$ErrorActionPreference = "Stop"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$Dist = Join-Path $Root "dist"
+$Build = Join-Path $Root "build"
+$Installer = Join-Path $Root "packaging\installer.iss"
+
+if (-not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
+    throw "Installer script missing: $Installer"
+}
+
+& $Python -m PyInstaller --noconfirm --clean `
+    --distpath $Dist `
+    --workpath $Build `
+    (Join-Path $Root "packaging\progress_r_inspector.spec")
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller failed with exit code $LASTEXITCODE"
+}
+
+$resolvedIscc = $null
+$isccCommand = Get-Command $Iscc -ErrorAction SilentlyContinue
+if ($isccCommand) {
+    $resolvedIscc = $isccCommand.Source
+}
+if (-not $resolvedIscc) {
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $resolvedIscc = $candidate
+            break
+        }
+    }
+}
+if (-not $resolvedIscc) {
+    throw "Inno Setup compiler not found; pass -Iscc or add ISCC.exe to PATH"
+}
+& $resolvedIscc "/DMyAppVersion=$Version" $Installer
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup failed with exit code $LASTEXITCODE"
+}
+
+Write-Output "Release built: $Dist\progress-r-inspector.exe"
+Write-Output "Installer built under: $(Join-Path $Root 'installer-output')"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QUrl, Qt
@@ -24,22 +25,28 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QCheckBox,
     QComboBox,
+    QDialog,
     QProgressBar,
     QAbstractItemView,
 )
 
+from ..config import AppConfig, ConfigLoadResult, load_config, save_config
 from ..inspection_service import collect_r_code_inputs
 from ..models import InputCollection, InspectionProgress, InspectionResult
 from ..report import write_json_report
 from .input_model import InputListModel
+from .settings_dialog import SettingsDialog
 from .workers import InspectionWorker
 
 
 class MainWindow(QMainWindow):
     """Responsive-enough MVP window; heavy work stays in worker thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, config_result: ConfigLoadResult | None = None) -> None:
         super().__init__()
+        self._config_result = config_result or load_config()
+        self._settings = self._config_result.settings
+        self._config_path = self._config_result.path
         self.setWindowTitle("Progress R Inspector")
         self.resize(1120, 760)
         self.setAcceptDrops(True)
@@ -48,6 +55,8 @@ class MainWindow(QMainWindow):
         self._worker: InspectionWorker | None = None
         self._results: dict[Path, InspectionResult] = {}
         self._build_ui()
+        for diagnostic in self._config_result.diagnostics:
+            self._log(f"Configuração: {diagnostic}")
 
     def _build_ui(self) -> None:
         root = QWidget(self)
@@ -67,6 +76,8 @@ class MainWindow(QMainWindow):
         for button in (self.add_files_button, self.add_folder_button, self.remove_button, self.clear_button):
             input_actions.addWidget(button)
         input_actions.addStretch(1)
+        self.settings_button = QPushButton("Configurações...")
+        input_actions.addWidget(self.settings_button)
         layout.addLayout(input_actions)
 
         self.input_table = QTableView()
@@ -80,15 +91,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.input_table, 2)
 
         settings = QFormLayout()
-        self.output_edit = QLineEdit(str(Path("out").resolve()))
-        self.corpus_edit = QLineEdit(str(Path("referencias").resolve()))
+        self.output_edit = QLineEdit(str(self._settings.output_directory))
         self.recursive_check = QCheckBox("Incluir subpastas")
-        self.recursive_check.setChecked(True)
+        self.recursive_check.setChecked(self._settings.recursive_scan)
         self.conflict_combo = QComboBox()
         self.conflict_combo.addItem("Recusar sobrescrita", "fail")
         self.conflict_combo.addItem("Adicionar sufixo", "suffix")
+        conflict_index = self.conflict_combo.findData(self._settings.conflict_policy)
+        if conflict_index >= 0:
+            self.conflict_combo.setCurrentIndex(conflict_index)
         settings.addRow("Saída", self.output_edit)
-        settings.addRow("Corpus de referência", self.corpus_edit)
         settings.addRow("Recursão", self.recursive_check)
         settings.addRow("Conflitos", self.conflict_combo)
         layout.addLayout(settings)
@@ -134,6 +146,7 @@ class MainWindow(QMainWindow):
         self.add_folder_button.clicked.connect(self._add_folder)
         self.remove_button.clicked.connect(self._remove_selected)
         self.clear_button.clicked.connect(self._clear_inputs)
+        self.settings_button.clicked.connect(self._open_settings)
         self.analyze_button.clicked.connect(self._start_analysis)
         self.cancel_button.clicked.connect(self._cancel_analysis)
         self.open_output_button.clicked.connect(self._open_output)
@@ -148,6 +161,16 @@ class MainWindow(QMainWindow):
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Adicionar R-code", "", "R-code (*.r *.R)")
         self._add_candidates([Path(path) for path in paths])
+
+    def _open_settings(self) -> None:
+        dialog = SettingsDialog(self._settings, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._settings = dialog.settings()
+        try:
+            save_config(self._settings, self._config_path)
+        except (OSError, ValueError) as error:
+            self._log(f"Configuração não salva: {error}")
 
     def _add_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Adicionar pasta")
@@ -183,9 +206,10 @@ class MainWindow(QMainWindow):
         if not paths:
             self._log("Nenhum arquivo .r na fila.")
             return
-        output = Path(self.output_edit.text().strip() or "out").expanduser()
-        corpus = Path(self.corpus_edit.text().strip() or "referencias").expanduser()
-        policy = self.conflict_combo.currentData()
+        self._save_settings()
+        output = self._settings.output_directory
+        corpus = self._settings.references_directory
+        policy = self._settings.conflict_policy
         self._results.clear()
         self.progress_bar.setRange(0, len(paths))
         self.progress_bar.setValue(0)
@@ -268,6 +292,7 @@ class MainWindow(QMainWindow):
             self.add_folder_button,
             self.remove_button,
             self.clear_button,
+            self.settings_button,
             self.analyze_button,
         ):
             widget.setEnabled(not running)
@@ -300,6 +325,25 @@ class MainWindow(QMainWindow):
         self.open_output_button.setEnabled(False)
         self.export_button.setEnabled(False)
 
+    def _current_settings(self) -> AppConfig:
+        output_text = self.output_edit.text().strip()
+        return replace(
+            self._settings,
+            output_directory=Path(output_text) if output_text else self._settings.output_directory,
+            recursive_scan=self.recursive_check.isChecked(),
+            conflict_policy=str(self.conflict_combo.currentData() or self._settings.conflict_policy),
+        )
+
+    def _save_settings(self) -> bool:
+        try:
+            settings = self._current_settings()
+            save_config(settings, self._config_path)
+            self._settings = settings
+            return True
+        except (OSError, ValueError) as error:
+            self._log(f"Configuração não salva: {error}")
+            return False
+
     def _open_output(self) -> None:
         result = self._selected_result()
         if result is None or result.report_path is None:
@@ -314,7 +358,7 @@ class MainWindow(QMainWindow):
         if not target:
             return
         try:
-            write_json_report(Path(target), result.report, corpus_directory=Path(self.corpus_edit.text()))
+            write_json_report(Path(target), result.report, corpus_directory=self._settings.references_directory)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Falha ao exportar", str(error))
             return
@@ -342,6 +386,7 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def closeEvent(self, event) -> None:
+        self._save_settings()
         if self._thread is not None:
             self._cancel_analysis()
             self._thread.quit()

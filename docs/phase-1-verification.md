@@ -12,19 +12,25 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Corpus inspection cache for one service batch.
 - Conservative family/version/codepage detector returning `unknown` when no verified rule exists.
 - PySide6 queue, drag/drop, metadata tabs, logs, progress, cancel, output selection, and report export.
+- Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default and installation-relative `referencias` default.
+- CLI and desktop entrypoints consume config defaults without assuming `./referencias`.
+- Main page keeps output, recursion, and conflict controls; `referencias` path is edited in `Configurações...`.
 - CP850 writer remains strict; metadata-only inspections never emit `.p` source.
 - Python module entrypoint: `python -m progress_decompiler`.
 - Desktop console entrypoint: `progress-r-desktop`.
 - PyInstaller spec at `packaging/progress_r_inspector.spec`.
+- Inno Setup script at `packaging/installer.iss` and release script at `packaging/build_release.ps1`.
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 70 tests passed.
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 74 tests passed.
 - `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed.
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
-- Built Windows executable started successfully for a two-second smoke run and was then terminated by the test harness.
+- Built Windows executable started successfully for an eight-second smoke run, created the default user config, and was then terminated by the test harness.
+- `powershell.exe -ExecutionPolicy Bypass -File packaging\build_release.ps1`: passed with Inno Setup 6.5.4; generated the executable and installer.
 - `git diff --check`: passed.
+- Release outputs use ignored `dist/`, `build/`, and `installer-output/` paths; installer source includes only the built executable and an empty installation-local `referencias` directory.
 
 ## Known Gaps
 
@@ -33,4 +39,5 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Cancellation is checked between service phases; large single-file reads are not interruptible.
 - UI currently shows metadata, symbols, references, and errors; advanced hexdump/diff views remain future work.
 - Packaging was smoke-tested on the current Windows host, not on a clean Windows image.
+- The installer was compiled but not executed; clean-machine installation remains a release-environment check.
 - Instruction-frame evidence remains inconclusive; Phase 2 reconstruction gate remains closed.

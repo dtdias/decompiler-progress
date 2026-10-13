@@ -44,7 +44,7 @@ class InspectionRequest:
     """One read-only R-code inspection request."""
 
     input_path: Path
-    corpus_directory: Path = Path("referencias")
+    corpus_directory: Path | None = None
     output_directory: Path | None = None
     write_report: bool = True
     conflict_policy: ConflictPolicy = "fail"
