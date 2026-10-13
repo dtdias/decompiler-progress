@@ -14,8 +14,21 @@ import platform
 
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
-from .samples import write_controlled_experiments, write_stability_experiments, write_stability_holdout
+from .samples import (
+    write_assign_operand_experiments,
+    write_assign_operand_holdouts,
+    write_controlled_experiments,
+    write_stability_experiments,
+    write_stability_holdout,
+)
 from .literal_hypothesis import file_sha256, locate_candidate, profile_fingerprint, read_frozen_rule
+from .assign_operand_hypothesis import (
+    analyze_assign_operand_report,
+    expected_holdout_fields,
+    file_sha256 as assign_file_sha256,
+    locate_field,
+    read_frozen_rule as read_frozen_assign_rule,
+)
 from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
 
 
@@ -37,6 +50,70 @@ PUT UNFORMATTED "MESSAGE_COUNT=" ERROR-STATUS:NUM-MESSAGES SKIP.
 DO messageIndex = 1 TO ERROR-STATUS:NUM-MESSAGES:
   PUT UNFORMATTED ERROR-STATUS:GET-MESSAGE(messageIndex) SKIP.
 END.
+OUTPUT CLOSE.
+QUIT.
+"""
+
+
+ASSIGN_COMPILER_FLAGS = ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"]
+
+
+ASSIGN_DRIVER_SOURCE = """DEFINE VARIABLE sourcePath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE outputDirectory AS CHARACTER NO-UNDO.
+DEFINE VARIABLE statusPath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE listingPath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE xrefPath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE debugListPath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE rcodePath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE rcodeInfoPath AS CHARACTER NO-UNDO.
+DEFINE VARIABLE messageIndex AS INTEGER NO-UNDO.
+DEFINE VARIABLE saveError AS LOGICAL NO-UNDO.
+DEFINE VARIABLE saveMessageCount AS INTEGER NO-UNDO.
+DEFINE VARIABLE oracleError AS LOGICAL NO-UNDO.
+DEFINE VARIABLE oracleMessageCount AS INTEGER NO-UNDO.
+
+ASSIGN
+  sourcePath = ENTRY(1, SESSION:PARAMETER, "|")
+  outputDirectory = ENTRY(2, SESSION:PARAMETER, "|")
+  statusPath = ENTRY(3, SESSION:PARAMETER, "|")
+  listingPath = ENTRY(4, SESSION:PARAMETER, "|")
+  xrefPath = ENTRY(5, SESSION:PARAMETER, "|")
+  debugListPath = ENTRY(6, SESSION:PARAMETER, "|")
+  rcodePath = ENTRY(7, SESSION:PARAMETER, "|")
+  rcodeInfoPath = ENTRY(8, SESSION:PARAMETER, "|").
+
+COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) NO-ERROR.
+ASSIGN
+  saveError = ERROR-STATUS:ERROR
+  saveMessageCount = ERROR-STATUS:NUM-MESSAGES.
+
+COMPILE VALUE(sourcePath)
+  LISTING VALUE(listingPath)
+  XREF VALUE(xrefPath)
+  DEBUG-LIST VALUE(debugListPath)
+  NO-ERROR.
+ASSIGN
+  oracleError = ERROR-STATUS:ERROR
+  oracleMessageCount = ERROR-STATUS:NUM-MESSAGES.
+
+OUTPUT TO VALUE(statusPath).
+PUT UNFORMATTED "ERROR=" saveError SKIP.
+PUT UNFORMATTED "MESSAGE_COUNT=" saveMessageCount SKIP.
+PUT UNFORMATTED "ORACLE_ERROR=" oracleError SKIP.
+PUT UNFORMATTED "ORACLE_MESSAGE_COUNT=" oracleMessageCount SKIP.
+DO messageIndex = 1 TO saveMessageCount:
+  PUT UNFORMATTED ERROR-STATUS:GET-MESSAGE(messageIndex) SKIP.
+END.
+OUTPUT CLOSE.
+
+RCODE-INFO:FILE-NAME = rcodePath.
+OUTPUT TO VALUE(rcodeInfoPath).
+PUT UNFORMATTED "FILE-NAME=" RCODE-INFO:FILE-NAME SKIP.
+PUT UNFORMATTED "CRC-VALUE=" RCODE-INFO:CRC-VALUE SKIP.
+PUT UNFORMATTED "MD5-VALUE=" RCODE-INFO:MD5-VALUE SKIP.
+PUT UNFORMATTED "CODEPAGE=" RCODE-INFO:CODEPAGE SKIP.
+PUT UNFORMATTED "LANGUAGES=" RCODE-INFO:LANGUAGES SKIP.
+PUT UNFORMATTED "DISPLAY-TYPE=" RCODE-INFO:DISPLAY-TYPE SKIP.
 OUTPUT CLOSE.
 QUIT.
 """
@@ -140,12 +217,140 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
     return result
 
 
-def _profile(config: OpenEdgeConfig, driver: Path, manifest: dict[str, object]) -> dict[str, object]:
+def _oracle_file(path: Path, kind: str) -> dict[str, object]:
+    if not path.is_file():
+        return {"kind": kind, "file": path.name, "exists": False}
+    data = path.read_bytes()
+    return {
+        "kind": kind,
+        "file": path.name,
+        "exists": True,
+        "size": len(data),
+        "sha256": sha256(data).hexdigest(),
+    }
+
+
+def _compile_one_with_oracles(
+    source: Path,
+    driver: Path,
+    config: OpenEdgeConfig,
+    workdir: Path,
+) -> dict[str, object]:
+    """Compile ASSIGN case; sidecars remain audit-only and never enter parsing."""
+    output_directory = workdir / "rcode"
+    output_directory.mkdir(parents=True, exist_ok=True)
+    for old_output in output_directory.glob("*.r"):
+        old_output.unlink()
+    oracle_directory = workdir / "oracles"
+    oracle_directory.mkdir(parents=True, exist_ok=True)
+    status_path = workdir / "compiler.status"
+    rcode_info_path = oracle_directory / "rcode-info.txt"
+    listing_path = oracle_directory / "program.listing"
+    xref_path = oracle_directory / "program.xref"
+    debug_list_path = oracle_directory / "program.debug-list"
+    status_path.unlink(missing_ok=True)
+    rcode_info_path.unlink(missing_ok=True)
+    for path in (listing_path, xref_path, debug_list_path):
+        path.unlink(missing_ok=True)
+    rcode_path = output_directory / f"{source.stem}.r"
+    command = [
+        str(config.executable),
+        *ASSIGN_COMPILER_FLAGS,
+        "-p",
+        str(driver),
+        "-param",
+        "|".join(
+            (
+                str(source),
+                str(output_directory),
+                str(status_path),
+                str(listing_path),
+                str(xref_path),
+                str(debug_list_path),
+                str(rcode_path),
+                str(rcode_info_path),
+            )
+        ),
+        "-T",
+        str(workdir / "temp"),
+        "-cpinternal",
+        "IBM850",
+        "-cpstream",
+        "IBM850",
+    ]
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "DLC": str(config.dlc),
+            "WRKDIR": str(config.wrkdir),
+            "PATH": str(config.dlc / "bin") + os.pathsep + environment.get("PATH", ""),
+            "PROPATH": str(source.parent),
+        }
+    )
+    try:
+        process = subprocess.run(
+            command,
+            cwd=workdir,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=config.timeout_seconds,
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "compiler_timeout", "source": source.name}
+    result: dict[str, object] = {
+        "status": "runtime_failed" if process.returncode else "compiled",
+        "return_code": process.returncode,
+        "stdout": process.stdout[-4000:],
+        "stderr": process.stderr[-4000:],
+        "source": source.name,
+        "oracle_files": {
+            "rcode_info": _oracle_file(rcode_info_path, "RCODE-INFO"),
+            "listing": _oracle_file(listing_path, "LISTING"),
+            "xref": _oracle_file(xref_path, "XREF"),
+            "debug_list": _oracle_file(debug_list_path, "DEBUG-LIST"),
+        },
+    }
+    if status_path.is_file():
+        result["compiler_status"] = status_path.read_text(encoding="cp850", errors="replace")[-4000:]
+        if "ERROR=YES" in str(result["compiler_status"]).upper():
+            result["status"] = "compiler_error"
+    else:
+        result["status_missing"] = True
+        if process.returncode == 0:
+            result["status"] = "status_missing"
+    if rcode_info_path.is_file():
+        result["rcode_info_text"] = rcode_info_path.read_text(encoding="cp850", errors="replace")[-4000:]
+    if process.returncode == 0 and rcode_path.is_file() and result["status"] == "compiled":
+        data = rcode_path.read_bytes()
+        result.update(
+            {
+                "r_code": rcode_path,
+                "r_code_size": len(data),
+                "r_code_sha256": sha256(data).hexdigest(),
+                "procedures": [item.name for item in extract_procedures(rcode_path)],
+            }
+        )
+    elif process.returncode == 0:
+        result["status"] = "r_code_missing"
+    return result
+
+
+def _profile(
+    config: OpenEdgeConfig,
+    driver: Path,
+    manifest: dict[str, object],
+    *,
+    flags: list[str] | None = None,
+) -> dict[str, object]:
+    selected_flags = flags or ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"]
     profile = {
         "openedge_version": config.version,
         "executable_sha256": sha256(config.executable.read_bytes()).hexdigest(),
         "driver_sha256": sha256(driver.read_bytes()).hexdigest(),
-        "flags": ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"],
+        "flags": selected_flags,
         "platform": platform.platform(),
         "manifest_sha256": sha256(
             json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -193,10 +398,12 @@ def _summarize_diff(diff: dict[str, object], left_label: str, right_label: str) 
 def run_openedge_experiments(
     output_directory: Path,
     config: OpenEdgeConfig,
+    *,
+    corpus_directory: Path = Path("referencias"),
 ) -> dict[str, object]:
     """Compile paired sources twice, compare outputs, then delete temporary R-code."""
     validate_openedge_config(config)
-    manifest = write_controlled_experiments(output_directory)
+    manifest = write_controlled_experiments(output_directory, corpus_directory=corpus_directory)
     driver_source = output_directory / "_compile_driver.p"
     driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
     experiments: list[dict[str, object]] = []
@@ -254,6 +461,7 @@ def run_stability_experiments(
     *,
     repeats: int = 5,
     batches: int = 2,
+    corpus_directory: Path = Path("referencias"),
 ) -> dict[str, object]:
     """Measure observed byte volatility and conservative case deltas."""
     if not 3 <= repeats <= 20:
@@ -261,7 +469,7 @@ def run_stability_experiments(
     if not 1 <= batches <= 5:
         raise ValueError("batches must be from 1 to 5")
     validate_openedge_config(config)
-    manifest = write_stability_experiments(output_directory)
+    manifest = write_stability_experiments(output_directory, corpus_directory=corpus_directory)
     driver_source = output_directory / "_compile_driver.p"
     driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
     profile = _profile(config, driver_source, manifest)
@@ -372,6 +580,254 @@ def run_stability_experiments(
     }
 
 
+def run_assign_operand_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Run fixed-seed ASSIGN operand derivation matrix; do not consume holdouts."""
+    if repeats != 5 or batches != 2:
+        raise ValueError("ASSIGN operand derivation requires exactly 5 repeats and 2 batches")
+    validate_openedge_config(config)
+    manifest = write_assign_operand_experiments(output_directory, corpus_directory=corpus_directory)
+    driver_source = output_directory / "_assign_operand_compile_driver.p"
+    driver_source.write_bytes(ASSIGN_DRIVER_SOURCE.encode("cp850"))
+    observations: dict[str, list[bytes]] = {item["case_id"]: [] for item in manifest["cases"]}
+    run_records: list[dict[str, object]] = []
+    try:
+        profile = _profile(config, driver_source, manifest, flags=ASSIGN_COMPILER_FLAGS)
+        with tempfile.TemporaryDirectory(prefix="progress-r-assign-operand-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    for item in manifest["cases"]:
+                        source = output_directory / item["source_file"]
+                        workdir = outer / f"batch-{batch}" / item["case_id"] / f"repeat-{repeat}"
+                        workdir.mkdir(parents=True, exist_ok=True)
+                        (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                        canonical_source = workdir / "program.p"
+                        canonical_source.write_bytes(source.read_bytes())
+                        result = _compile_one_with_oracles(canonical_source, driver_source, config, workdir)
+                        record = {
+                            "batch": batch,
+                            "repeat": repeat,
+                            "case_id": item["case_id"],
+                            "source_sha256": item["source_sha256"],
+                            **{key: value for key, value in result.items() if key != "r_code"},
+                        }
+                        if "r_code" in result:
+                            data = result["r_code"].read_bytes()
+                            observations[item["case_id"]].append(data)
+                            record.update({"r_code_size": len(data), "r_code_sha256": sha256(data).hexdigest()})
+                        run_records.append(record)
+    finally:
+        driver_source.unlink(missing_ok=True)
+
+    case_reports: dict[str, dict[str, object]] = {}
+    volatility: dict[str, list] = {}
+    for item in manifest["cases"]:
+        case_id = item["case_id"]
+        values = observations[case_id]
+        report = (
+            analyze_case(case_id, values)
+            if values
+            else {
+                "case_id": case_id,
+                "observation_count": 0,
+                "observed_sizes": [],
+                "coordinate_model": "inconclusive",
+                "observed_volatile_spans": [],
+                "observed_stable_byte_count": 0,
+                "stable_span_digest": None,
+                "status": "no-observations",
+            }
+        )
+        case_reports[case_id] = {**report, "axis": item["axis"]}
+        volatility[case_id] = observed_volatile_spans(values)[1] if values else []
+
+    case_by_id = {item["case_id"]: item for item in manifest["cases"]}
+    deltas: list[dict[str, object]] = []
+    for comparison in manifest["comparisons"]:
+        left_case = comparison["left_case"]
+        right_case = comparison["right_case"]
+        deltas.append(
+            {
+                **derive_stable_case_deltas(
+                    left_case,
+                    observations[left_case],
+                    right_case,
+                    observations[right_case],
+                    volatility[left_case],
+                    volatility[right_case],
+                    changed_axis=comparison["axis"],
+                    comparison_id=comparison["comparison_id"],
+                ),
+                "role": comparison["role"],
+                "left_source_sha256": case_by_id[left_case]["source_sha256"],
+                "right_source_sha256": case_by_id[right_case]["source_sha256"],
+            }
+        )
+
+    report: dict[str, object] = {
+        "format": "progress-r-assign-operand-experiment-result-v1",
+        "result_class": "metadata",
+        "claim": "Controlled ASSIGN byte differentials and stable candidate references only; no opcode or source reconstruction claimed.",
+        "oracle_policy": manifest["oracle_policy"],
+        "profile": profile,
+        "repeats_per_batch": repeats,
+        "batches": batches,
+        "manifest": manifest,
+        "runs": run_records,
+        "cases": case_reports,
+        "case_deltas": deltas,
+    }
+    report["operand_evidence"] = analyze_assign_operand_report(report, observations)
+    return report
+
+
+def run_assign_operand_holdouts(
+    rule_path: Path,
+    rule_sha256: str,
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Blindly validate frozen ASSIGN operand mappings; never fit or modify rule."""
+    if repeats != 5 or batches != 2:
+        raise ValueError("ASSIGN operand holdout requires exactly 5 repeats and 2 batches")
+    validate_openedge_config(config)
+    rule = read_frozen_assign_rule(rule_path, rule_sha256)
+    manifest = write_assign_operand_holdouts(output_directory, corpus_directory=corpus_directory)
+    rule_holdouts = {item["case_id"]: item for item in rule["preregistered_holdouts"]}
+    for item in manifest["cases"]:
+        frozen = rule_holdouts.get(item["case_id"])
+        if frozen is None or frozen["source_sha256"] != item["source_sha256"]:
+            raise ValueError(f"holdout source SHA-256 mismatch: {item['case_id']}")
+    driver_source = output_directory / "_assign_operand_compile_driver.p"
+    driver_source.write_bytes(ASSIGN_DRIVER_SOURCE.encode("cp850"))
+    current_profile = _profile(config, driver_source, manifest, flags=ASSIGN_COMPILER_FLAGS)
+    try:
+        if current_profile["profile_fingerprint_sha256"] != rule["profile"]["profile_fingerprint_sha256"]:
+            raise ValueError("compiler profile fingerprint mismatch")
+        runs: list[dict[str, object]] = []
+        with tempfile.TemporaryDirectory(prefix="progress-r-assign-operand-holdout-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    for item in manifest["cases"]:
+                        frozen = rule_holdouts[item["case_id"]]
+                        expected = expected_holdout_fields(rule, item["target"], item["literal_value"])
+                        source = output_directory / item["source_file"]
+                        workdir = outer / f"batch-{batch}" / item["case_id"] / f"repeat-{repeat}"
+                        workdir.mkdir(parents=True, exist_ok=True)
+                        (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                        canonical_source = workdir / "program.p"
+                        canonical_source.write_bytes(source.read_bytes())
+                        result = _compile_one_with_oracles(canonical_source, driver_source, config, workdir)
+                        record: dict[str, object] = {
+                            "batch": batch,
+                            "repeat": repeat,
+                            "case_id": item["case_id"],
+                            "source_sha256": item["source_sha256"],
+                            "compile_status": result.get("status"),
+                            "return_code": result.get("return_code"),
+                            "oracle_files": result.get("oracle_files", {}),
+                        }
+                        if "r_code" not in result:
+                            record["outcome"] = "inconclusive_compilation"
+                        else:
+                            data = result["r_code"].read_bytes()
+                            field_outcomes: dict[str, str] = {}
+                            target_index = 0
+                            for field_index, field in enumerate(rule["candidate_fields"]):
+                                kind = str(field["kind"])
+                                field_key = f"{kind}[{field_index}]"
+                                matches = locate_field(data, field)
+                                record[f"{field_key}_locator_match_count"] = len(matches)
+                                if len(matches) != 1:
+                                    field_outcomes[field_key] = "inconclusive_locator"
+                                    continue
+                                start, actual = matches[0]
+                                actual_hex = actual.hex()
+                                expected_hex = field["mapping"][
+                                    item["target"]
+                                    if kind == "target_operand_reference"
+                                    else str(item["literal_value"])
+                                ]
+                                declared_expected = (
+                                    expected["target"][target_index]
+                                    if kind == "target_operand_reference"
+                                    else expected["literal"]
+                                )
+                                if kind == "target_operand_reference":
+                                    target_index += 1
+                                record[field_key] = {
+                                    "field_index": field_index,
+                                    "field_start": start,
+                                    "field_end_exclusive": start + len(actual),
+                                    "expected_hex": expected_hex,
+                                    "actual_hex": actual_hex,
+                                }
+                                field_outcomes[field_key] = (
+                                    "matched"
+                                    if actual_hex == expected_hex == declared_expected
+                                    else "mismatch"
+                                )
+                            record["outcome"] = (
+                                "matched"
+                                if field_outcomes and all(value == "matched" for value in field_outcomes.values())
+                                else "prediction_mismatch"
+                                if any(value == "mismatch" for value in field_outcomes.values())
+                                else "inconclusive_locator"
+                            )
+                        runs.append(record)
+    finally:
+        driver_source.unlink(missing_ok=True)
+
+    outcomes = {item.get("outcome") for item in runs}
+    matched = sum(item.get("outcome") == "matched" for item in runs)
+    if len(runs) == 20 and matched == 20:
+        status = "holdout_prediction_supported"
+    elif "inconclusive_compilation" in outcomes:
+        status = "inconclusive_compilation"
+    elif "inconclusive_locator" in outcomes:
+        status = "inconclusive_locator"
+    elif outcomes == {"prediction_mismatch"}:
+        status = "hypothesis_refuted"
+    else:
+        status = "mixed_prediction_results"
+    return {
+        "format": "progress-r-assign-operand-holdout-result-v1",
+        "result_class": "metadata",
+        "claim": "Blind test of frozen profile-scoped candidate ASSIGN operand-reference mappings; no opcode or source reconstruction.",
+        "oracle_policy": rule["oracle_policy"],
+        "frozen_rule": {"rule_id": rule["rule_id"], "sha256": rule_sha256},
+        "profile_match": True,
+        "source_hash_match": True,
+        "runs": runs,
+        "summary": {
+            "required_observations": 20,
+            "successful_observations": sum(item.get("compile_status") == "compiled" for item in runs),
+            "matched_observations": matched,
+            "status": status,
+        },
+        "not_claimed": [
+            "literal-pool boundaries",
+            "instruction boundaries",
+            "opcode decoding",
+            "procedure-body recovery",
+            "functional decompilation",
+        ],
+        "rule_sha256_after_run": assign_file_sha256(rule_path),
+    }
+
+
 def run_literal_holdout(
     rule_path: Path,
     rule_sha256: str,
@@ -380,14 +836,14 @@ def run_literal_holdout(
     *,
     repeats: int = 5,
     batches: int = 2,
+    corpus_directory: Path = Path("referencias"),
 ) -> dict[str, object]:
     """Blindly validate a frozen rule; never fit or modify it."""
     if repeats != 5 or batches != 2:
         raise ValueError("holdout requires exactly 5 repeats and 2 batches")
     validate_openedge_config(config)
     rule = read_frozen_rule(rule_path, rule_sha256)
-    output_directory.mkdir(parents=True, exist_ok=True)
-    holdout = write_stability_holdout(output_directory)
+    holdout = write_stability_holdout(output_directory, corpus_directory=corpus_directory)
     if holdout["source_sha256"] != rule["preregistered_holdout"]["source_sha256"]:
         raise ValueError("holdout source SHA-256 mismatch")
     driver_source = output_directory / "_compile_driver.p"
