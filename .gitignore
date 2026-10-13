@@ -184,5 +184,6 @@ cython_debug/
 /graphify-out
 /referencias
 PRD.md
+!PRD.md
 AGENTS.md
 AGENTS.md
