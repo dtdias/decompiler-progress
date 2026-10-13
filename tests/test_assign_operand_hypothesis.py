@@ -23,7 +23,7 @@ class AssignOperandHypothesisTests(unittest.TestCase):
 
         rule = read_frozen_rule(
             path,
-            "5259ada16e14050f504bfddcc727af3237c4b7f5a3c992e0045c6320c54741d6",
+            "a02f0f49a98a08d5f44bf8e1307a6134ae8e42ab58c43f38703a9dbb761677ca",
         )
 
         self.assertEqual("frozen-pre-holdout", rule["freeze_state"])

@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from .corpus import extract_procedures
-from .encoding import write_reconstructed_source
+from .encoding import encode_cp850, write_bytes_atomically, write_reconstructed_source
 
 
 def assert_safe_output_directory(
@@ -20,6 +20,18 @@ def assert_safe_output_directory(
     corpus = corpus_directory.resolve()
     if output == corpus or corpus in output.parents:
         raise ValueError("output directory must not be inside referencias")
+
+
+def _write_manifest(output_directory: Path, manifest: dict[str, object]) -> None:
+    path = output_directory / "manifest.json"
+    write_bytes_atomically(
+        path,
+        (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+    )
+
+
+def _source_sha256(source: str) -> str:
+    return sha256(encode_cp850(source)).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -210,6 +222,19 @@ class AssignOperandCase:
     source: str
 
 
+@dataclass(frozen=True)
+class AssignInstructionCase:
+    case_id: str
+    role: str
+    axis: str
+    alpha_name: str
+    beta_name: str
+    declaration_order: tuple[str, ...]
+    alpha_operations: tuple[tuple[str, int], ...]
+    beta_operations: tuple[tuple[str, int], ...]
+    source: str
+
+
 _ASSIGN_OPERAND_PREFIX = (
     "DEFINE VARIABLE sampleA AS INTEGER NO-UNDO.\r\n"
     "DEFINE VARIABLE sampleB AS INTEGER NO-UNDO.\r\n"
@@ -281,6 +306,172 @@ ASSIGN_OPERAND_COMPARISONS = (
 )
 
 
+_INSTRUCTION_VARIABLES = ("sampleA", "sampleB", "sampleC", "sampleD")
+
+
+def _instruction_source(
+    *,
+    alpha_name: str,
+    beta_name: str,
+    declaration_order: tuple[str, ...],
+    alpha_operations: tuple[tuple[str, int], ...],
+    beta_operations: tuple[tuple[str, int], ...],
+) -> str:
+    declarations = "".join(
+        f"DEFINE VARIABLE {name} AS INTEGER NO-UNDO.\r\n"
+        for name in declaration_order
+    )
+
+    def procedure(name: str, operations: tuple[tuple[str, int], ...]) -> str:
+        body = "".join(f"  ASSIGN {target} = {value}.\r\n" for target, value in operations)
+        if not body:
+            body = "  RETURN.\r\n"
+        return f"PROCEDURE {name}:\r\n{body}END PROCEDURE.\r\n"
+
+    return declarations + procedure(alpha_name, alpha_operations) + procedure(beta_name, beta_operations)
+
+
+def _assign_instruction_case(
+    case_id: str,
+    role: str,
+    axis: str,
+    *,
+    alpha_name: str = "FrameAlpha",
+    beta_name: str = "FrameBeta",
+    declaration_order: tuple[str, ...] = _INSTRUCTION_VARIABLES,
+    alpha_operations: tuple[tuple[str, int], ...] = (),
+    beta_operations: tuple[tuple[str, int], ...] = (),
+) -> AssignInstructionCase:
+    return AssignInstructionCase(
+        case_id=case_id,
+        role=role,
+        axis=axis,
+        alpha_name=alpha_name,
+        beta_name=beta_name,
+        declaration_order=declaration_order,
+        alpha_operations=alpha_operations,
+        beta_operations=beta_operations,
+        source=_instruction_source(
+            alpha_name=alpha_name,
+            beta_name=beta_name,
+            declaration_order=declaration_order,
+            alpha_operations=alpha_operations,
+            beta_operations=beta_operations,
+        ),
+    )
+
+
+ASSIGN_INSTRUCTION_DERIVATION_CASES = (
+    _assign_instruction_case("assign_instruction_none", "derivation", "presence"),
+    _assign_instruction_case(
+        "assign_instruction_one_alpha",
+        "derivation",
+        "presence",
+        alpha_operations=(("sampleA", 101),),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_one_beta",
+        "derivation",
+        "procedure",
+        beta_operations=(("sampleA", 101),),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_two_ab",
+        "derivation",
+        "order",
+        alpha_operations=(("sampleA", 101), ("sampleB", 257)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_two_ba",
+        "derivation",
+        "order",
+        alpha_operations=(("sampleB", 257), ("sampleA", 101)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_two_swap",
+        "derivation",
+        "operand",
+        alpha_operations=(("sampleA", 257), ("sampleB", 101)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_two_decl_reordered",
+        "derivation",
+        "declaration",
+        declaration_order=("sampleD", "sampleC", "sampleB", "sampleA"),
+        alpha_operations=(("sampleA", 101), ("sampleB", 257)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_one_renamed",
+        "derivation",
+        "procedure_name",
+        alpha_name="FrameGamma",
+        alpha_operations=(("sampleA", 101),),
+    ),
+)
+
+
+ASSIGN_INSTRUCTION_COMPARISONS = (
+    {
+        "comparison_id": "presence_none_one",
+        "left_case": "assign_instruction_none",
+        "right_case": "assign_instruction_one_alpha",
+        "axis": "presence",
+        "role": "derivation",
+    },
+    {
+        "comparison_id": "procedure_alpha_beta",
+        "left_case": "assign_instruction_one_alpha",
+        "right_case": "assign_instruction_one_beta",
+        "axis": "procedure",
+        "role": "derivation",
+    },
+    {
+        "comparison_id": "order_ab_ba",
+        "left_case": "assign_instruction_two_ab",
+        "right_case": "assign_instruction_two_ba",
+        "axis": "order",
+        "role": "derivation",
+    },
+    {
+        "comparison_id": "operand_ab_swap",
+        "left_case": "assign_instruction_two_ab",
+        "right_case": "assign_instruction_two_swap",
+        "axis": "operand",
+        "role": "derivation",
+    },
+    {
+        "comparison_id": "declaration_ab_reordered",
+        "left_case": "assign_instruction_two_ab",
+        "right_case": "assign_instruction_two_decl_reordered",
+        "axis": "declaration",
+        "role": "diagnostic",
+    },
+    {
+        "comparison_id": "procedure_name_alpha_gamma",
+        "left_case": "assign_instruction_one_alpha",
+        "right_case": "assign_instruction_one_renamed",
+        "axis": "procedure_name",
+        "role": "diagnostic",
+    },
+)
+
+
+ASSIGN_INSTRUCTION_HOLDOUT_CASES = (
+    _assign_instruction_case(
+        "assign_instruction_h1_beta_cd",
+        "holdout",
+        "holdout",
+        beta_operations=(("sampleC", 513), ("sampleD", 769)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_h2_alpha_dc",
+        "holdout",
+        "holdout",
+        alpha_operations=(("sampleD", 513), ("sampleC", 769)),
+    ),
+)
+
+
 def write_controlled_samples(
     output_directory: Path,
     *,
@@ -299,7 +490,7 @@ def write_controlled_samples(
                 "construct": sample.construct,
                 "procedure_name": sample.procedure_name,
                 "source_file": source_path.name,
-                "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+                "source_sha256": _source_sha256(sample.source),
             }
         )
     manifest = {
@@ -308,9 +499,7 @@ def write_controlled_samples(
         "claim": "Inputs for controlled compilation; not recovered output.",
         "samples": manifest_samples,
     }
-    (output_directory / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_manifest(output_directory, manifest)
     return manifest
 
 
@@ -338,8 +527,8 @@ def write_controlled_experiments(
                 "procedure_name": experiment.procedure_name,
                 "baseline_source": f"baseline/{baseline.name}",
                 "variant_source": f"variant/{variant.name}",
-                "baseline_sha256": sha256(baseline.read_bytes()).hexdigest(),
-                "variant_sha256": sha256(variant.read_bytes()).hexdigest(),
+                "baseline_sha256": _source_sha256(experiment.baseline_source),
+                "variant_sha256": _source_sha256(experiment.variant_source),
             }
         )
     manifest = {
@@ -348,9 +537,7 @@ def write_controlled_experiments(
         "claim": "Paired inputs for controlled compilation; not recovered output.",
         "experiments": experiments,
     }
-    (output_directory / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_manifest(output_directory, manifest)
     return manifest
 
 
@@ -374,7 +561,7 @@ def write_stability_experiments(
                 "target": case.target,
                 "literal_value": case.literal_value,
                 "source_file": source_path.name,
-                "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+                "source_sha256": _source_sha256(case.source),
             }
         )
     manifest = {
@@ -384,9 +571,7 @@ def write_stability_experiments(
         "cases": manifest_cases,
         "comparisons": [dict(item) for item in STABILITY_COMPARISONS],
     }
-    (output_directory / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_manifest(output_directory, manifest)
     return manifest
 
 
@@ -407,7 +592,7 @@ def write_stability_holdout(
         "target": case.target,
         "literal_value": case.literal_value,
         "source_file": source_path.name,
-        "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+        "source_sha256": _source_sha256(case.source),
         "source_encoding": "cp850",
     }
 
@@ -420,7 +605,7 @@ def _assign_operand_manifest_case(case: AssignOperandCase, source_path: Path) ->
         "target": case.target,
         "literal_value": case.literal_value,
         "source_file": source_path.name,
-        "source_sha256": sha256(source_path.read_bytes()).hexdigest(),
+        "source_sha256": _source_sha256(case.source),
     }
 
 
@@ -449,9 +634,7 @@ def write_assign_operand_experiments(
         "cases": cases,
         "comparisons": [dict(item) for item in ASSIGN_OPERAND_COMPARISONS],
     }
-    (output_directory / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_manifest(output_directory, manifest)
     return manifest
 
 
@@ -479,9 +662,90 @@ def write_assign_operand_holdouts(
         },
         "cases": cases,
     }
-    (output_directory / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_manifest(output_directory, manifest)
+    return manifest
+
+
+def _assign_instruction_manifest_case(
+    case: AssignInstructionCase,
+    source_path: Path,
+) -> dict[str, object]:
+    return {
+        "case_id": case.case_id,
+        "role": case.role,
+        "axis": case.axis,
+        "alpha_name": case.alpha_name,
+        "beta_name": case.beta_name,
+        "declaration_order": list(case.declaration_order),
+        "alpha_operations": [
+            {"target": target, "literal_value": value}
+            for target, value in case.alpha_operations
+        ],
+        "beta_operations": [
+            {"target": target, "literal_value": value}
+            for target, value in case.beta_operations
+        ],
+        "source_file": source_path.name,
+        "source_sha256": _source_sha256(case.source),
+    }
+
+
+def write_assign_instruction_experiments(
+    output_directory: Path,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Write fixed-inventory ASSIGN instruction-frame derivation cases."""
+    assert_safe_output_directory(output_directory, corpus_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    cases = []
+    for case in ASSIGN_INSTRUCTION_DERIVATION_CASES:
+        source_path = output_directory / f"{case.case_id}.p"
+        write_reconstructed_source(source_path, case.source)
+        cases.append(_assign_instruction_manifest_case(case, source_path))
+    manifest = {
+        "format": "controlled-abl-assign-instruction-frame-v1",
+        "source_encoding": "cp850",
+        "claim": "Fixed-inventory ASSIGN frame inputs; sources are not recovered output.",
+        "oracle_policy": {
+            "sidecars": ["RCODE-INFO", "LISTING", "XREF", "DEBUG-LIST"],
+            "use": "audit-only",
+            "parser_input": "r-code-only",
+        },
+        "cases": cases,
+        "comparisons": [dict(item) for item in ASSIGN_INSTRUCTION_COMPARISONS],
+        "compile_modes": ["normal", "min-size"],
+    }
+    _write_manifest(output_directory, manifest)
+    return manifest
+
+
+def write_assign_instruction_holdouts(
+    output_directory: Path,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Write sealed ASSIGN frame holdouts only; no derivation cases."""
+    assert_safe_output_directory(output_directory, corpus_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    cases = []
+    for case in ASSIGN_INSTRUCTION_HOLDOUT_CASES:
+        source_path = output_directory / f"{case.case_id}.p"
+        write_reconstructed_source(source_path, case.source)
+        cases.append(_assign_instruction_manifest_case(case, source_path))
+    manifest = {
+        "format": "controlled-abl-assign-instruction-frame-holdout-v1",
+        "source_encoding": "cp850",
+        "claim": "Blind ASSIGN frame inputs; sources are not recovered output.",
+        "oracle_policy": {
+            "sidecars": ["RCODE-INFO", "LISTING", "XREF", "DEBUG-LIST"],
+            "use": "audit-only",
+            "parser_input": "r-code-only",
+        },
+        "cases": cases,
+        "compile_modes": ["normal", "min-size"],
+    }
+    _write_manifest(output_directory, manifest)
     return manifest
 
 

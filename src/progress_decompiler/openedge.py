@@ -15,6 +15,8 @@ import platform
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
 from .samples import (
+    write_assign_instruction_experiments,
+    write_assign_instruction_holdouts,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
     write_controlled_experiments,
@@ -28,6 +30,12 @@ from .assign_operand_hypothesis import (
     file_sha256 as assign_file_sha256,
     locate_field,
     read_frozen_rule as read_frozen_assign_rule,
+)
+from .assign_instruction_hypothesis import (
+    analyze_assign_instruction_report,
+    file_sha256 as instruction_file_sha256,
+    locate_frame,
+    read_frozen_rule as read_frozen_instruction_rule,
 )
 from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
 
@@ -119,6 +127,27 @@ QUIT.
 """
 
 
+def assign_instruction_driver_source(compile_mode: str) -> str:
+    """Return sidecar driver with explicit normal or MIN-SIZE compilation."""
+    if compile_mode not in {"normal", "min-size"}:
+        raise ValueError("compile_mode must be normal or min-size")
+    if compile_mode == "normal":
+        return ASSIGN_DRIVER_SOURCE
+    source = ASSIGN_DRIVER_SOURCE.replace(
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) NO-ERROR.",
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) MIN-SIZE = TRUE NO-ERROR.",
+        1,
+    )
+    source = source.replace(
+        "COMPILE VALUE(sourcePath)\n  LISTING",
+        "COMPILE VALUE(sourcePath) MIN-SIZE = TRUE\n  LISTING",
+        1,
+    )
+    if "MIN-SIZE = TRUE" not in source:
+        raise ValueError("failed to construct MIN-SIZE driver")
+    return source
+
+
 @dataclass(frozen=True)
 class OpenEdgeConfig:
     executable: Path
@@ -141,6 +170,27 @@ def validate_openedge_config(config: OpenEdgeConfig) -> None:
         raise OpenEdgeConfigurationError(f"OpenEdge WRKDIR not found: {config.wrkdir}")
     if not 1 <= config.timeout_seconds <= 3600:
         raise OpenEdgeConfigurationError("timeout_seconds must be from 1 to 3600")
+
+
+def _decode_process_output(value: bytes | str | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("cp850", errors="replace")[-4000:]
+    return str(value)[-4000:]
+
+
+def _status_value(text: str, key: str) -> str | None:
+    prefix = f"{key}="
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix) :].strip().upper()
+    return None
+
+
+def _read_status(path: Path) -> tuple[str, str | None]:
+    text = path.read_text(encoding="cp850", errors="replace")
+    return text, _status_value(text, "ERROR")
 
 
 def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Path) -> dict[str, object]:
@@ -179,7 +229,7 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
             cwd=workdir,
             env=environment,
             capture_output=True,
-            text=True,
+            text=False,
             timeout=config.timeout_seconds,
             shell=False,
             check=False,
@@ -189,8 +239,8 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
     result: dict[str, object] = {
         "status": "runtime_failed" if process.returncode else "compiled",
         "return_code": process.returncode,
-        "stdout": process.stdout[-4000:],
-        "stderr": process.stderr[-4000:],
+        "stdout": _decode_process_output(process.stdout),
+        "stderr": _decode_process_output(process.stderr),
         "source": source.name,
     }
     if not status_path.is_file():
@@ -198,9 +248,13 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
         if process.returncode == 0:
             result["status"] = "status_missing"
     else:
-        result["compiler_status"] = status_path.read_text(encoding="cp850", errors="replace")[-4000:]
-        if "ERROR=YES" in str(result["compiler_status"]).upper():
+        status_text, error_value = _read_status(status_path)
+        result["compiler_status"] = status_text[-4000:]
+        result["compiler_error_value"] = error_value
+        if error_value == "YES":
             result["status"] = "compiler_error"
+        elif error_value != "NO":
+            result["status"] = "compiler_status_invalid"
     r_code = output_directory / f"{source.stem}.r"
     if process.returncode == 0 and r_code.is_file() and result["status"] == "compiled":
         data = r_code.read_bytes()
@@ -293,7 +347,7 @@ def _compile_one_with_oracles(
             cwd=workdir,
             env=environment,
             capture_output=True,
-            text=True,
+            text=False,
             timeout=config.timeout_seconds,
             shell=False,
             check=False,
@@ -303,8 +357,8 @@ def _compile_one_with_oracles(
     result: dict[str, object] = {
         "status": "runtime_failed" if process.returncode else "compiled",
         "return_code": process.returncode,
-        "stdout": process.stdout[-4000:],
-        "stderr": process.stderr[-4000:],
+        "stdout": _decode_process_output(process.stdout),
+        "stderr": _decode_process_output(process.stderr),
         "source": source.name,
         "oracle_files": {
             "rcode_info": _oracle_file(rcode_info_path, "RCODE-INFO"),
@@ -314,9 +368,19 @@ def _compile_one_with_oracles(
         },
     }
     if status_path.is_file():
-        result["compiler_status"] = status_path.read_text(encoding="cp850", errors="replace")[-4000:]
-        if "ERROR=YES" in str(result["compiler_status"]).upper():
+        status_text, save_error_value = _read_status(status_path)
+        result["compiler_status"] = status_text[-4000:]
+        oracle_error_value = _status_value(status_text, "ORACLE_ERROR")
+        result["compiler_error_value"] = save_error_value
+        result["oracle_error_value"] = oracle_error_value
+        if save_error_value == "YES":
             result["status"] = "compiler_error"
+        elif save_error_value != "NO":
+            result["status"] = "compiler_status_invalid"
+        elif oracle_error_value == "YES":
+            result["oracle_status"] = "oracle_error"
+        elif oracle_error_value != "NO":
+            result["oracle_status"] = "oracle_status_invalid"
     else:
         result["status_missing"] = True
         if process.returncode == 0:
@@ -338,12 +402,43 @@ def _compile_one_with_oracles(
     return result
 
 
+def _directory_fingerprint(path: Path, *, hash_files: bool) -> str:
+    if not path.is_dir():
+        return "missing"
+    entries: list[list[object]] = []
+    for root, directories, files in os.walk(path, followlinks=False):
+        directories.sort()
+        files.sort()
+        for name in (*directories, *files):
+            entry_path = Path(root) / name
+            try:
+                stat_result = entry_path.lstat()
+            except OSError as error:
+                raise OpenEdgeConfigurationError(
+                    f"cannot fingerprint toolchain entry: {entry_path}"
+                ) from error
+            relative = entry_path.relative_to(path).as_posix()
+            if entry_path.is_symlink():
+                entry: list[object] = [relative, "symlink", os.readlink(entry_path)]
+            elif entry_path.is_dir():
+                entry = [relative, "directory", stat_result.st_mtime_ns]
+            elif entry_path.is_file():
+                entry = [relative, "file", stat_result.st_size, stat_result.st_mtime_ns]
+                if hash_files:
+                    entry.append(sha256(entry_path.read_bytes()).hexdigest())
+            else:
+                entry = [relative, "other", stat_result.st_mode]
+            entries.append(entry)
+    return sha256(json.dumps(entries, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _profile(
     config: OpenEdgeConfig,
     driver: Path,
     manifest: dict[str, object],
     *,
     flags: list[str] | None = None,
+    compile_mode: str | None = None,
 ) -> dict[str, object]:
     selected_flags = flags or ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"]
     profile = {
@@ -356,6 +451,17 @@ def _profile(
             json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest(),
     }
+    if compile_mode is not None:
+        profile["compile_mode"] = compile_mode
+        profile["toolchain"] = {
+            "executable_path": str(config.executable.resolve()),
+            "dlc_path": str(config.dlc.resolve()),
+            "wrkdir_path": str(config.wrkdir.resolve()),
+            "dlc_tree_metadata_sha256": _directory_fingerprint(config.dlc, hash_files=False),
+            "dlc_bin_content_sha256": _directory_fingerprint(config.dlc / "bin", hash_files=True),
+            "wrkdir_content_sha256": _directory_fingerprint(config.wrkdir, hash_files=True),
+            "version_source": "operator-config",
+        }
     profile["profile_fingerprint_sha256"] = profile_fingerprint(profile)
     return profile
 
@@ -825,6 +931,291 @@ def run_assign_operand_holdouts(
             "functional decompilation",
         ],
         "rule_sha256_after_run": assign_file_sha256(rule_path),
+    }
+
+
+def _instruction_case_report(
+    manifest: dict[str, object],
+    observations: dict[str, list[bytes]],
+) -> tuple[dict[str, dict[str, object]], list[dict[str, object]]]:
+    case_reports: dict[str, dict[str, object]] = {}
+    volatility: dict[str, list] = {}
+    for item in manifest["cases"]:
+        case_id = item["case_id"]
+        values = observations[case_id]
+        case_reports[case_id] = {
+            **(
+                analyze_case(case_id, values)
+                if values
+                else {
+                    "case_id": case_id,
+                    "observation_count": 0,
+                    "observed_sizes": [],
+                    "coordinate_model": "inconclusive",
+                    "observed_volatile_spans": [],
+                    "observed_stable_byte_count": 0,
+                    "stable_span_digest": None,
+                    "status": "no-observations",
+                }
+            ),
+            "axis": item["axis"],
+        }
+        volatility[case_id] = observed_volatile_spans(values)[1] if values else []
+
+    case_by_id = {item["case_id"]: item for item in manifest["cases"]}
+    deltas: list[dict[str, object]] = []
+    for comparison in manifest["comparisons"]:
+        left_case = comparison["left_case"]
+        right_case = comparison["right_case"]
+        deltas.append(
+            {
+                **derive_stable_case_deltas(
+                    left_case,
+                    observations[left_case],
+                    right_case,
+                    observations[right_case],
+                    volatility[left_case],
+                    volatility[right_case],
+                    changed_axis=comparison["axis"],
+                    comparison_id=comparison["comparison_id"],
+                ),
+                "role": comparison["role"],
+                "left_source_sha256": case_by_id[left_case]["source_sha256"],
+                "right_source_sha256": case_by_id[right_case]["source_sha256"],
+            }
+        )
+    return case_reports, deltas
+
+
+def run_assign_instruction_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+    modes: tuple[str, ...] = ("normal", "min-size"),
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Run fixed-inventory ASSIGN frame derivation in both compiler modes."""
+    if repeats != 5 or batches != 2:
+        raise ValueError("ASSIGN instruction derivation requires exactly 5 repeats and 2 batches")
+    if tuple(modes) != ("normal", "min-size"):
+        raise ValueError("ASSIGN instruction derivation requires normal and min-size modes")
+    validate_openedge_config(config)
+    manifest = write_assign_instruction_experiments(output_directory, corpus_directory=corpus_directory)
+    drivers: dict[str, Path] = {}
+    profiles: dict[str, dict[str, object]] = {}
+    observations: dict[str, dict[str, list[bytes]]] = {
+        mode: {item["case_id"]: [] for item in manifest["cases"]}
+        for mode in modes
+    }
+    run_records: list[dict[str, object]] = []
+    driver_temporary = tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-driver-")
+    driver_root = Path(driver_temporary.name)
+    try:
+        for mode in modes:
+            driver = driver_root / f"assign_instruction_{mode}_driver.p"
+            driver.write_bytes(assign_instruction_driver_source(mode).encode("cp850"))
+            drivers[mode] = driver
+            profiles[mode] = _profile(
+                config,
+                driver,
+                manifest,
+                flags=ASSIGN_COMPILER_FLAGS,
+                compile_mode=mode,
+            )
+        with tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-frame-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    for mode in modes:
+                        for item in manifest["cases"]:
+                            source = output_directory / item["source_file"]
+                            source_data = source.read_bytes()
+                            if sha256(source_data).hexdigest() != item["source_sha256"]:
+                                raise ValueError(f"source SHA-256 changed during run: {item['case_id']}")
+                            workdir = outer / mode / f"batch-{batch}" / item["case_id"] / f"repeat-{repeat}"
+                            workdir.mkdir(parents=True, exist_ok=True)
+                            (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                            canonical_source = workdir / "program.p"
+                            canonical_source.write_bytes(source_data)
+                            result = _compile_one_with_oracles(
+                                canonical_source,
+                                drivers[mode],
+                                config,
+                                workdir,
+                            )
+                            record = {
+                                "batch": batch,
+                                "repeat": repeat,
+                                "mode": mode,
+                                "case_id": item["case_id"],
+                                "source_sha256": item["source_sha256"],
+                                **{key: value for key, value in result.items() if key != "r_code"},
+                            }
+                            if "r_code" in result:
+                                data = result["r_code"].read_bytes()
+                                observations[mode][item["case_id"]].append(data)
+                                record.update(
+                                    {
+                                        "r_code_size": len(data),
+                                        "r_code_sha256": sha256(data).hexdigest(),
+                                    }
+                                )
+                            run_records.append(record)
+    finally:
+        driver_temporary.cleanup()
+
+    mode_reports: dict[str, dict[str, object]] = {}
+    for mode in modes:
+        cases, deltas = _instruction_case_report(manifest, observations[mode])
+        mode_reports[mode] = {
+            "profile": profiles[mode],
+            "cases": cases,
+            "case_deltas": deltas,
+        }
+    report: dict[str, object] = {
+        "format": "progress-r-assign-instruction-frame-experiment-result-v1",
+        "result_class": "metadata",
+        "claim": "Controlled ASSIGN frame differentials only; no opcode or source reconstruction claimed.",
+        "oracle_policy": manifest["oracle_policy"],
+        "profiles": profiles,
+        "modes": list(modes),
+        "repeats_per_batch": repeats,
+        "batches": batches,
+        "manifest": manifest,
+        "runs": run_records,
+        "mode_reports": mode_reports,
+    }
+    report["instruction_evidence"] = analyze_assign_instruction_report(report)
+    return report
+
+
+def run_assign_instruction_holdouts(
+    rule_path: Path,
+    rule_sha256: str,
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Blindly validate frozen frame locators in both compiler modes."""
+    if repeats != 5 or batches != 2:
+        raise ValueError("ASSIGN instruction holdout requires exactly 5 repeats and 2 batches")
+    validate_openedge_config(config)
+    rule = read_frozen_instruction_rule(rule_path, rule_sha256)
+    manifest = write_assign_instruction_holdouts(output_directory, corpus_directory=corpus_directory)
+    rule_holdouts = {item["case_id"]: item for item in rule["preregistered_holdouts"]}
+    for item in manifest["cases"]:
+        frozen = rule_holdouts.get(item["case_id"])
+        if frozen is None or frozen["source_sha256"] != item["source_sha256"]:
+            raise ValueError(f"holdout source SHA-256 mismatch: {item['case_id']}")
+
+    drivers: dict[str, Path] = {}
+    profile_matches: dict[str, bool] = {}
+    runs: list[dict[str, object]] = []
+    driver_temporary = tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-holdout-driver-")
+    driver_root = Path(driver_temporary.name)
+    try:
+        for mode in COMPILE_MODES:
+            driver = driver_root / f"assign_instruction_{mode}_driver.p"
+            driver.write_bytes(assign_instruction_driver_source(mode).encode("cp850"))
+            drivers[mode] = driver
+            current_profile = _profile(
+                config,
+                driver,
+                manifest,
+                flags=ASSIGN_COMPILER_FLAGS,
+                compile_mode=mode,
+            )
+            expected_profile = rule["profiles"][mode]
+            profile_matches[mode] = (
+                current_profile["profile_fingerprint_sha256"]
+                == expected_profile["profile_fingerprint_sha256"]
+            )
+            if not profile_matches[mode]:
+                raise ValueError(f"compiler profile fingerprint mismatch: {mode}")
+        with tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-holdout-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    for mode in COMPILE_MODES:
+                        for item in manifest["cases"]:
+                            workdir = outer / mode / f"batch-{batch}" / item["case_id"] / f"repeat-{repeat}"
+                            workdir.mkdir(parents=True, exist_ok=True)
+                            (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                            source = output_directory / item["source_file"]
+                            source_data = source.read_bytes()
+                            if sha256(source_data).hexdigest() != item["source_sha256"]:
+                                raise ValueError(f"source SHA-256 changed during holdout: {item['case_id']}")
+                            canonical_source = workdir / "program.p"
+                            canonical_source.write_bytes(source_data)
+                            result = _compile_one_with_oracles(
+                                canonical_source,
+                                drivers[mode],
+                                config,
+                                workdir,
+                            )
+                            record: dict[str, object] = {
+                                "batch": batch,
+                                "repeat": repeat,
+                                "mode": mode,
+                                "case_id": item["case_id"],
+                                "source_sha256": item["source_sha256"],
+                                "compile_status": result.get("status"),
+                                "return_code": result.get("return_code"),
+                                "oracle_files": result.get("oracle_files", {}),
+                            }
+                            if "r_code" not in result:
+                                record["outcome"] = "inconclusive_compilation"
+                            else:
+                                data = result["r_code"].read_bytes()
+                                locator_counts = []
+                                for index, field in enumerate(rule["candidate_fields"]):
+                                    matches = locate_frame(data, field)
+                                    locator_counts.append(len(matches))
+                                    record[f"frame[{index}]_locator_match_count"] = len(matches)
+                                record["outcome"] = (
+                                    "matched" if locator_counts and all(count == 1 for count in locator_counts)
+                                    else "inconclusive_locator"
+                                )
+                            runs.append(record)
+    finally:
+        driver_temporary.cleanup()
+
+    outcomes = {item.get("outcome") for item in runs}
+    matched = sum(item.get("outcome") == "matched" for item in runs)
+    if len(runs) == 40 and matched == 40:
+        status = "holdout_frame_supported"
+    elif "inconclusive_compilation" in outcomes:
+        status = "inconclusive_compilation"
+    elif "inconclusive_locator" in outcomes:
+        status = "inconclusive_locator"
+    else:
+        status = "mixed_holdout_results"
+    return {
+        "format": "progress-r-assign-instruction-frame-holdout-result-v1",
+        "result_class": "metadata",
+        "claim": "Blind test of frozen frame locators only; no opcode or source reconstruction.",
+        "oracle_policy": rule["oracle_policy"],
+        "frozen_rule": {"rule_id": rule["rule_id"], "sha256": rule_sha256},
+        "profile_matches": profile_matches,
+        "runs": runs,
+        "summary": {
+            "required_observations": 40,
+            "successful_observations": sum(item.get("compile_status") == "compiled" for item in runs),
+            "matched_observations": matched,
+            "status": status,
+        },
+        "not_claimed": [
+            "opcode decoding",
+            "instruction semantic decoding",
+            "procedure-body recovery",
+            "functional decompilation",
+        ],
+        "rule_sha256_after_run": instruction_file_sha256(rule_path),
     }
 
 
