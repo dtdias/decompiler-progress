@@ -1,0 +1,349 @@
+"""Portuguese PySide6 window for metadata-only R-code inspection."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import QThread, QUrl, Qt
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+    QLineEdit,
+    QCheckBox,
+    QComboBox,
+    QProgressBar,
+    QAbstractItemView,
+)
+
+from ..inspection_service import collect_r_code_inputs
+from ..models import InputCollection, InspectionProgress, InspectionResult
+from ..report import write_json_report
+from .input_model import InputListModel
+from .workers import InspectionWorker
+
+
+class MainWindow(QMainWindow):
+    """Responsive-enough MVP window; heavy work stays in worker thread."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Progress R Inspector")
+        self.resize(1120, 760)
+        self.setAcceptDrops(True)
+        self._model = InputListModel(self)
+        self._thread: QThread | None = None
+        self._worker: InspectionWorker | None = None
+        self._results: dict[Path, InspectionResult] = {}
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        root = QWidget(self)
+        layout = QVBoxLayout(root)
+
+        title = QLabel("Progress R Inspector")
+        title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        subtitle = QLabel("Inspeção estrutural somente leitura. Resultado atual: metadata.")
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        input_actions = QHBoxLayout()
+        self.add_files_button = QPushButton("Adicionar .r")
+        self.add_folder_button = QPushButton("Adicionar pasta")
+        self.remove_button = QPushButton("Remover")
+        self.clear_button = QPushButton("Limpar")
+        for button in (self.add_files_button, self.add_folder_button, self.remove_button, self.clear_button):
+            input_actions.addWidget(button)
+        input_actions.addStretch(1)
+        layout.addLayout(input_actions)
+
+        self.input_table = QTableView()
+        self.input_table.setModel(self._model)
+        self.input_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.input_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.input_table.setAlternatingRowColors(True)
+        self.input_table.horizontalHeader().setStretchLastSection(True)
+        self.input_table.doubleClicked.connect(self._show_selected_details)
+        self.input_table.selectionModel().selectionChanged.connect(self._show_selected_details)
+        layout.addWidget(self.input_table, 2)
+
+        settings = QFormLayout()
+        self.output_edit = QLineEdit(str(Path("out").resolve()))
+        self.corpus_edit = QLineEdit(str(Path("referencias").resolve()))
+        self.recursive_check = QCheckBox("Incluir subpastas")
+        self.recursive_check.setChecked(True)
+        self.conflict_combo = QComboBox()
+        self.conflict_combo.addItem("Recusar sobrescrita", "fail")
+        self.conflict_combo.addItem("Adicionar sufixo", "suffix")
+        settings.addRow("Saída", self.output_edit)
+        settings.addRow("Corpus de referência", self.corpus_edit)
+        settings.addRow("Recursão", self.recursive_check)
+        settings.addRow("Conflitos", self.conflict_combo)
+        layout.addLayout(settings)
+
+        actions = QHBoxLayout()
+        self.analyze_button = QPushButton("Analisar (metadata)")
+        self.cancel_button = QPushButton("Cancelar")
+        self.open_output_button = QPushButton("Abrir saída")
+        self.export_button = QPushButton("Exportar relatório")
+        self.cancel_button.setEnabled(False)
+        self.open_output_button.setEnabled(False)
+        self.export_button.setEnabled(False)
+        for button in (self.analyze_button, self.cancel_button, self.open_output_button, self.export_button):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 1)
+        self.progress_bar.setValue(0)
+        layout.addWidget(self.progress_bar)
+
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        self.details = QTabWidget()
+        self.metadata_view = self._read_only_text()
+        self.symbols_view = self._read_only_text()
+        self.references_view = self._read_only_text()
+        self.errors_view = self._read_only_text()
+        self.details.addTab(self.metadata_view, "Metadados")
+        self.details.addTab(self.symbols_view, "Símbolos")
+        self.details.addTab(self.references_view, "Referências")
+        self.details.addTab(self.errors_view, "Erros")
+        splitter.addWidget(self.details)
+        self.log_view = self._read_only_text()
+        splitter.addWidget(self.log_view)
+        layout.addWidget(splitter, 1)
+
+        self.status_label = QLabel("Pronto")
+        layout.addWidget(self.status_label)
+        self.setCentralWidget(root)
+
+        self.add_files_button.clicked.connect(self._add_files)
+        self.add_folder_button.clicked.connect(self._add_folder)
+        self.remove_button.clicked.connect(self._remove_selected)
+        self.clear_button.clicked.connect(self._clear_inputs)
+        self.analyze_button.clicked.connect(self._start_analysis)
+        self.cancel_button.clicked.connect(self._cancel_analysis)
+        self.open_output_button.clicked.connect(self._open_output)
+        self.export_button.clicked.connect(self._export_report)
+
+    @staticmethod
+    def _read_only_text() -> QPlainTextEdit:
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        return view
+
+    def _add_files(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Adicionar R-code", "", "R-code (*.r *.R)")
+        self._add_candidates([Path(path) for path in paths])
+
+    def _add_folder(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Adicionar pasta")
+        if path:
+            self._add_candidates([Path(path)])
+
+    def _add_candidates(self, paths: list[Path]) -> None:
+        collection = collect_r_code_inputs(paths, recursive=self.recursive_check.isChecked())
+        added = self._model.add_paths(list(collection.files))
+        if added:
+            self._log(f"{added} arquivo(s) adicionado(s).")
+        if collection.duplicate_count:
+            self._log(f"{collection.duplicate_count} entrada(s) duplicada(s) ignorada(s).")
+        for item in collection.rejected:
+            self._log(f"Ignorado: {item.path} — {item.reason}")
+        self.status_label.setText(f"{self._model.rowCount()} arquivo(s) na fila")
+
+    def _remove_selected(self) -> None:
+        rows = [index.row() for index in self.input_table.selectionModel().selectedRows()]
+        self._model.remove_rows(rows)
+        self.status_label.setText(f"{self._model.rowCount()} arquivo(s) na fila")
+
+    def _clear_inputs(self) -> None:
+        self._model.clear()
+        self._results.clear()
+        self._clear_details()
+        self.status_label.setText("Fila vazia")
+
+    def _start_analysis(self) -> None:
+        if self._thread is not None:
+            return
+        paths = self._model.paths()
+        if not paths:
+            self._log("Nenhum arquivo .r na fila.")
+            return
+        output = Path(self.output_edit.text().strip() or "out").expanduser()
+        corpus = Path(self.corpus_edit.text().strip() or "referencias").expanduser()
+        policy = self.conflict_combo.currentData()
+        self._results.clear()
+        self.progress_bar.setRange(0, len(paths))
+        self.progress_bar.setValue(0)
+        self._set_running(True)
+        self._log(f"Iniciando {len(paths)} inspeção(ões).")
+
+        thread = QThread(self)
+        worker = InspectionWorker(
+            paths,
+            corpus,
+            output,
+            self.recursive_check.isChecked(),
+            policy,
+        )
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_progress)
+        worker.completed.connect(self._on_completed)
+        worker.failed.connect(self._on_worker_failed)
+        worker.completed.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._on_thread_finished)
+        self._thread = thread
+        self._worker = worker
+        thread.start()
+
+    def _cancel_analysis(self) -> None:
+        if self._worker is not None:
+            self._worker.cancel()
+            self.cancel_button.setEnabled(False)
+            self._log("Cancelamento solicitado; aguardando worker.")
+
+    def _on_progress(self, progress: InspectionProgress) -> None:
+        self.progress_bar.setValue(progress.completed)
+        if progress.current_path is not None:
+            status = {
+                "started": "analisando",
+                "completed": "concluído",
+                "failed": "falhou",
+                "cancelled": "cancelado",
+            }.get(progress.stage, progress.stage)
+            self._model.set_status(progress.current_path, status, progress.message if progress.stage == "failed" else None)
+            self.status_label.setText(f"{progress.completed}/{progress.total}: {status}")
+        if progress.stage in {"completed", "failed", "cancelled"}:
+            self._log(f"{progress.current_path}: {progress.message}")
+
+    def _on_completed(self, collection: InputCollection, results: list[InspectionResult]) -> None:
+        del collection
+        self._results = {result.input_path.resolve(): result for result in results}
+        for result in results:
+            status = {
+                "completed": "concluído",
+                "failed": "falhou",
+                "cancelled": "cancelado",
+            }[result.status]
+            self._model.set_status(result.input_path, status, result.error)
+            if result.report_path:
+                self._log(f"Relatório: {result.report_path}")
+        self._log(
+            f"Lote finalizado: {sum(item.status == 'completed' for item in results)} concluído(s), "
+            f"{sum(item.status == 'failed' for item in results)} falha(s), "
+            f"{sum(item.status == 'cancelled' for item in results)} cancelado(s)."
+        )
+        self._show_selected_details()
+
+    def _on_worker_failed(self, message: str) -> None:
+        self._log(f"Falha do worker: {message}")
+        self.errors_view.setPlainText(message)
+
+    def _on_thread_finished(self) -> None:
+        self._thread = None
+        self._worker = None
+        self._set_running(False)
+        self.status_label.setText("Pronto")
+
+    def _set_running(self, running: bool) -> None:
+        for widget in (
+            self.add_files_button,
+            self.add_folder_button,
+            self.remove_button,
+            self.clear_button,
+            self.analyze_button,
+        ):
+            widget.setEnabled(not running)
+        self.cancel_button.setEnabled(running)
+
+    def _show_selected_details(self, *_args) -> None:
+        selected = self.input_table.selectionModel().selectedRows()
+        if not selected:
+            return
+        row = self._model.row(selected[0].row())
+        if row is None:
+            return
+        result = self._results.get(row.path.resolve())
+        if result is None:
+            self._clear_details()
+            self.metadata_view.setPlainText(str(row.path))
+            return
+        report = result.report or {}
+        self.metadata_view.setPlainText(json.dumps(report.get("r_code_metadata", {}), indent=2, ensure_ascii=False))
+        procedures = report.get("procedures", [])
+        self.symbols_view.setPlainText(json.dumps(procedures, indent=2, ensure_ascii=False))
+        self.references_view.setPlainText(json.dumps(report.get("corpus", {}), indent=2, ensure_ascii=False))
+        self.errors_view.setPlainText(result.error or "Nenhum erro.")
+        self.open_output_button.setEnabled(result.report_path is not None)
+        self.export_button.setEnabled(result.report is not None)
+
+    def _clear_details(self) -> None:
+        for view in (self.metadata_view, self.symbols_view, self.references_view, self.errors_view):
+            view.clear()
+        self.open_output_button.setEnabled(False)
+        self.export_button.setEnabled(False)
+
+    def _open_output(self) -> None:
+        result = self._selected_result()
+        if result is None or result.report_path is None:
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.report_path.parent)))
+
+    def _export_report(self) -> None:
+        result = self._selected_result()
+        if result is None or result.report is None:
+            return
+        target, _ = QFileDialog.getSaveFileName(self, "Exportar relatório", "relatorio.json", "JSON (*.json)")
+        if not target:
+            return
+        try:
+            write_json_report(Path(target), result.report, corpus_directory=Path(self.corpus_edit.text()))
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Falha ao exportar", str(error))
+            return
+        self._log(f"Relatório exportado: {target}")
+
+    def _selected_result(self) -> InspectionResult | None:
+        selected = self.input_table.selectionModel().selectedRows()
+        if not selected:
+            return None
+        row = self._model.row(selected[0].row())
+        return self._results.get(row.path.resolve()) if row else None
+
+    def _log(self, message: str) -> None:
+        self.log_view.appendPlainText(message)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        self._add_candidates(paths)
+        event.acceptProposedAction()
+
+    def closeEvent(self, event) -> None:
+        if self._thread is not None:
+            self._cancel_analysis()
+            self._thread.quit()
+            self._thread.wait(3000)
+        event.accept()
