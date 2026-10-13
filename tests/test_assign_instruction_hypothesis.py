@@ -82,6 +82,64 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
 
         self.assertEqual("inconclusive", _survival_status(normal, minimum)["status"])
 
+    def test_partial_report_exposes_supported_axes_without_upgrading_gate(self) -> None:
+        comparisons = [
+            {
+                "comparison_id": comparison_id,
+                "left_case": left_case,
+                "right_case": right_case,
+                "axis": axis,
+                "role": role,
+            }
+            for comparison_id, (left_case, right_case, axis, role) in EXPECTED_COMPARISONS.items()
+        ]
+        span = {
+            "classification": "anchored_candidate",
+            "left_span": {"start": 10, "end": 12},
+            "removed_hex": "0102",
+            "added_hex": "0304",
+            "anchor": {
+                "status": "unique",
+                "match_mode": "independent",
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "length": 2,
+            },
+        }
+        normal_deltas = [
+            {
+                "comparison_id": comparison["comparison_id"],
+                "classification": "observed" if comparison["axis"] == "procedure" else "inconclusive",
+                "cross_pair_support": 100 if comparison["axis"] == "procedure" else 0,
+                "required_cross_pair_support": 100,
+                "stable_delta_spans": [span] if comparison["axis"] == "procedure" else [],
+            }
+            for comparison in comparisons
+        ]
+        minimum_deltas = [
+            {
+                **delta,
+                "min_size_marker": True,
+            }
+            for delta in normal_deltas
+        ]
+
+        evidence = analyze_assign_instruction_report(
+            {
+                "manifest": {"comparisons": comparisons},
+                "mode_reports": {
+                    "normal": {"case_deltas": normal_deltas},
+                    "min-size": {"case_deltas": minimum_deltas},
+                },
+            }
+        )
+
+        self.assertEqual("inconclusive", evidence["status"])
+        self.assertEqual(["procedure"], evidence["supported_axes"])
+        self.assertEqual(["procedure"], evidence["normal_supported_axes"])
+        self.assertEqual(1, len(evidence["supported_candidate_fields"]))
+        self.assertEqual("not_identified", evidence["opcode"])
+
     def test_controls_require_anchored_evidence_in_both_modes(self) -> None:
         comparisons = [
             {
