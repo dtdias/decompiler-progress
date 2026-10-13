@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 
+from .config import load_config
+
 
 def main(argv: list[str] | None = None) -> int:
     try:
@@ -14,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     from .gui.main_window import MainWindow
 
     application = QApplication(argv if argv is not None else sys.argv)
-    window = MainWindow()
+    window = MainWindow(load_config())
     window.show()
     return application.exec()
 
