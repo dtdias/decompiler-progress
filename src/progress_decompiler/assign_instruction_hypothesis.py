@@ -142,25 +142,36 @@ def _survival_status(
 
 def _candidate_field(mode: str, comparison: dict[str, object], span: dict[str, object]) -> dict[str, object]:
     left = span["left_span"]
+    right = span.get("right_span", left)
     anchor = span["anchor"]
-    width = int(left["end"]) - int(left["start"])
+    left_width = int(left["end"]) - int(left["start"])
+    right_width = int(right["end"]) - int(right["start"])
+    locator = {
+        "kind": "unique_stable_anchor_pair_with_independent_gaps_v1",
+        "match_mode": anchor.get("match_mode", "independent"),
+        "before_hex": anchor["before_hex"],
+        "before_length_bytes": anchor["length"],
+        "left_gap_length_bytes": left_width,
+        "right_gap_length_bytes": right_width,
+        "after_hex": anchor["after_hex"],
+        "after_length_bytes": anchor["length"],
+        "required_match_count": 1,
+    }
+    if left_width == right_width:
+        locator["gap_length_bytes"] = left_width
     return {
         "mode": mode,
         "axis": comparison["axis"],
         "comparison_id": comparison["comparison_id"],
-        "width_bytes": width,
+        "width_bytes": left_width,
+        "right_width_bytes": right_width,
         "locator": {
-            "kind": "unique_stable_anchor_pair_with_fixed_gap_v1",
-            "match_mode": anchor.get("match_mode", "independent"),
-            "before_hex": anchor["before_hex"],
-            "before_length_bytes": anchor["length"],
-            "gap_length_bytes": width,
-            "after_hex": anchor["after_hex"],
-            "after_length_bytes": anchor["length"],
-            "required_match_count": 1,
+            **locator,
             "derivation_observed_span": {
-                "start": left["start"],
-                "end_exclusive": left["end"],
+                "left_start": left["start"],
+                "left_end_exclusive": left["end"],
+                "right_start": right["start"],
+                "right_end_exclusive": right["end"],
             },
             "derivation_offset_is_locator": False,
         },
@@ -212,6 +223,9 @@ def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, ob
     comparison_reports: list[dict[str, object]] = []
     candidate_fields: list[dict[str, object]] = []
     rejection_reasons: list[str] = []
+    execution = report.get("execution")
+    if not isinstance(execution, dict) or execution.get("complete") is not True:
+        rejection_reasons.append("execution matrix is incomplete")
     for comparison in comparisons:
         comparison_id = str(comparison["comparison_id"])
         normal = _delta(report, "normal", comparison_id)
@@ -386,6 +400,13 @@ def _validate_derivation_report(report: dict[str, object]) -> None:
     runs = report.get("runs", [])
     if len(runs) != expected_run_count:
         raise ValueError("instruction-frame run count is incomplete")
+    execution = report.get("execution")
+    if not isinstance(execution, dict) or execution.get("complete") is not True:
+        raise ValueError("instruction-frame execution matrix is incomplete")
+    if execution.get("scheduled_slots") != expected_run_count:
+        raise ValueError("instruction-frame scheduled slot count is incomplete")
+    if execution.get("accepted_observations") != expected_run_count:
+        raise ValueError("instruction-frame accepted observation count is incomplete")
     case_hashes = {item["case_id"]: item["source_sha256"] for item in derivation_cases}
     seen_runs: set[tuple[str, str, int, int]] = set()
     for run in runs:
@@ -395,6 +416,9 @@ def _validate_derivation_report(report: dict[str, object]) -> None:
             or run.get("case_id") not in case_hashes
             or run.get("source_sha256") != case_hashes[run.get("case_id")]
             or run.get("status") != "compiled"
+            or run.get("accepted_observation") is not True
+            or not isinstance(run.get("attempts"), list)
+            or run.get("attempt_count") != len(run.get("attempts", []))
             or run.get("batch") not in {1, 2}
             or run.get("repeat") not in {1, 2, 3, 4, 5}
             or key in seen_runs
@@ -492,7 +516,8 @@ def validate_frozen_rule(rule: dict[str, object]) -> None:
         raise ValueError("frozen rule needs candidate fields")
     for field in fields:
         locator = field.get("locator", {})
-        if locator.get("required_match_count") != 1 or int(locator.get("gap_length_bytes", 0)) < 1:
+        gap_length = locator.get("gap_length_bytes", locator.get("left_gap_length_bytes", 0))
+        if locator.get("required_match_count") != 1 or int(gap_length) < 1:
             raise ValueError("invalid instruction-frame locator")
     if len(rule.get("preregistered_holdouts", [])) != 2:
         raise ValueError("frozen rule must contain two holdouts")
@@ -516,7 +541,7 @@ def locate_frame(data: bytes, field: dict[str, object]) -> list[tuple[int, bytes
     locator = field["locator"]
     before = bytes.fromhex(locator["before_hex"])
     after = bytes.fromhex(locator["after_hex"])
-    gap = int(locator["gap_length_bytes"])
+    gap = int(locator.get("gap_length_bytes", locator.get("left_gap_length_bytes", 0)))
     matches: list[tuple[int, bytes]] = []
     for start in range(0, len(data) - len(before) - gap - len(after) + 1):
         if (
