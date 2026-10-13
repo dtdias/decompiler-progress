@@ -49,7 +49,8 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
         evidence = analyze_assign_instruction_report(report)
 
         self.assertEqual("inconclusive", evidence["status"])
-        self.assertEqual(6, len(evidence["rejection_reasons"]))
+        self.assertEqual(7, len(evidence["rejection_reasons"]))
+        self.assertIn("execution matrix is incomplete", evidence["rejection_reasons"])
         self.assertEqual("not_identified", evidence["opcode"])
 
     def test_partial_min_size_support_stays_inconclusive(self) -> None:
@@ -81,6 +82,22 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
         }
 
         self.assertEqual("inconclusive", _survival_status(normal, minimum)["status"])
+
+    def test_incomplete_execution_matrix_cannot_support_evidence(self) -> None:
+        evidence = analyze_assign_instruction_report(
+            {
+                "execution": {
+                    "scheduled_slots": 160,
+                    "accepted_observations": 159,
+                    "complete": False,
+                },
+                "manifest": {"comparisons": []},
+                "mode_reports": {},
+            }
+        )
+
+        self.assertEqual("inconclusive", evidence["status"])
+        self.assertIn("execution matrix is incomplete", evidence["rejection_reasons"])
 
     def test_partial_report_exposes_supported_axes_without_upgrading_gate(self) -> None:
         comparisons = [

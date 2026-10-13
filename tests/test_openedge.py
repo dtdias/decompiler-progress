@@ -8,6 +8,7 @@ from progress_decompiler.openedge import (
     OpenEdgeConfig,
     OpenEdgeConfigurationError,
     _decode_process_output,
+    _compile_with_retries,
     _profile,
     _status_value,
     run_assign_instruction_experiments,
@@ -36,6 +37,65 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("NO", _status_value(status, "ERROR"))
         self.assertEqual("YES", _status_value(status, "ORACLE_ERROR"))
         self.assertIn("ação", _decode_process_output("ação".encode("cp850")))
+
+    def test_retry_uses_fresh_attempt_directory_and_accepts_one_observation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root, timeout_seconds=10)
+            calls: list[Path] = []
+
+            def compiler(source, driver, config, workdir):
+                calls.append(workdir)
+                if len(calls) == 1:
+                    return {"status": "runtime_failed", "return_code": 2, "source": source.name}
+                output = workdir / "rcode"
+                output.mkdir()
+                r_code = output / "program.r"
+                r_code.write_bytes(b"stable")
+                return {"status": "compiled", "return_code": 0, "source": source.name, "r_code": r_code}
+
+            result = _compile_with_retries(
+                root / "program.p",
+                root / "driver.p",
+                config,
+                root / "slot",
+                compiler=compiler,
+            )
+
+        self.assertTrue(result["accepted"])
+        self.assertEqual(2, result["attempt_count"])
+        self.assertEqual(2, len(result["attempts"]))
+        self.assertEqual("infrastructure", result["attempts"][0]["outcome"])
+        self.assertEqual("accepted", result["attempts"][1]["outcome"])
+        self.assertNotEqual(calls[0], calls[1])
+
+    def test_compiler_error_is_not_retried(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root, timeout_seconds=10)
+            calls: list[Path] = []
+
+            def compiler(source, driver, config, workdir):
+                calls.append(workdir)
+                return {
+                    "status": "compiler_error",
+                    "compiler_error_value": "YES",
+                    "return_code": 0,
+                    "source": source.name,
+                }
+
+            result = _compile_with_retries(
+                root / "program.p",
+                root / "driver.p",
+                config,
+                root / "slot",
+                compiler=compiler,
+            )
+
+        self.assertFalse(result["accepted"])
+        self.assertEqual(1, result["attempt_count"])
+        self.assertEqual(["compiler_error"], [item["outcome"] for item in result["attempts"]])
+        self.assertEqual(1, len(calls))
 
     def test_config_rejects_missing_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -183,6 +243,9 @@ class OpenEdgeExperimentTests(unittest.TestCase):
 
         self.assertEqual("metadata", report["result_class"])
         self.assertEqual(160, len(report["runs"]))
+        self.assertEqual(160, report["scheduled_slots"])
+        self.assertEqual(160, report["accepted_observations"])
+        self.assertTrue(report["complete"])
         self.assertEqual({"normal", "min-size"}, set(report["profiles"]))
         self.assertEqual("min-size", report["profiles"]["min-size"]["compile_mode"])
         self.assertEqual("inconclusive", report["instruction_evidence"]["status"])

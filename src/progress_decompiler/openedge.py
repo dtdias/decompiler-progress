@@ -7,10 +7,10 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import platform
+from typing import Callable
 
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
@@ -32,12 +32,20 @@ from .assign_operand_hypothesis import (
     read_frozen_rule as read_frozen_assign_rule,
 )
 from .assign_instruction_hypothesis import (
+    COMPILE_MODES,
+    OBSERVATIONS_PER_CASE,
     analyze_assign_instruction_report,
     file_sha256 as instruction_file_sha256,
     locate_frame,
     read_frozen_rule as read_frozen_instruction_rule,
 )
 from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
+
+
+MAX_COMPILE_ATTEMPTS = 3
+RETRYABLE_COMPILE_STATUSES = frozenset(
+    {"runtime_failed", "compiler_timeout", "status_missing"}
+)
 
 
 DRIVER_SOURCE = """DEFINE VARIABLE sourcePath AS CHARACTER NO-UNDO.
@@ -402,6 +410,152 @@ def _compile_one_with_oracles(
     return result
 
 
+def _attempt_record(result: dict[str, object], attempt: int, outcome: str) -> dict[str, object]:
+    """Return JSON-safe attempt evidence without retaining temporary R-code paths."""
+    record = {
+        key: value
+        for key, value in result.items()
+        if key not in {"r_code", "attempts"}
+    }
+    record.update({"attempt": attempt, "outcome": outcome})
+    return record
+
+
+def _compile_audit_fields(result: dict[str, object]) -> dict[str, object]:
+    return {
+        key: result.get(key)
+        for key in ("accepted", "accepted_attempt", "attempt_count", "attempts", "failure_class")
+    }
+
+
+def _compile_failure_class(result: dict[str, object]) -> str:
+    """Classify failures before deciding whether a retry is safe."""
+    status = result.get("status")
+    if status == "compiler_error" or result.get("compiler_error_value") == "YES":
+        return "compiler_error"
+    if status == "compiler_status_invalid":
+        return "invalid_compiler_status"
+    if status == "r_code_missing":
+        return "missing_r_code"
+    if status in RETRYABLE_COMPILE_STATUSES:
+        return "infrastructure"
+    if status == "compiled" and "r_code" in result:
+        return "accepted"
+    return "non_retryable"
+
+
+def _compile_with_retries(
+    source: Path,
+    driver: Path,
+    config: OpenEdgeConfig,
+    workdir: Path,
+    *,
+    compiler: Callable[[Path, Path, OpenEdgeConfig, Path], dict[str, object]] | None = None,
+    max_attempts: int = MAX_COMPILE_ATTEMPTS,
+) -> dict[str, object]:
+    """Run one compile slot with fresh attempt directories and audit evidence."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
+    runner = compiler or _compile_one_with_oracles
+    attempts: list[dict[str, object]] = []
+    last_result: dict[str, object] | None = None
+    workdir.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, max_attempts + 1):
+        attempt_workdir = Path(
+            tempfile.mkdtemp(prefix=f"attempt-{attempt}-", dir=workdir)
+        )
+        (attempt_workdir / "temp").mkdir(parents=True, exist_ok=True)
+        result = runner(source, driver, config, attempt_workdir)
+        failure_class = _compile_failure_class(result)
+        if failure_class == "accepted":
+            attempts.append(_attempt_record(result, attempt, "accepted"))
+            result = dict(result)
+            result.update(
+                {
+                    "accepted": True,
+                    "accepted_attempt": attempt,
+                    "attempt_count": attempt,
+                    "attempts": attempts,
+                    "failure_class": None,
+                }
+            )
+            return result
+
+        attempts.append(_attempt_record(result, attempt, failure_class))
+        last_result = result
+        if failure_class != "infrastructure":
+            break
+
+    if last_result is None:
+        raise RuntimeError("compiler produced no attempt result")
+    result = dict(last_result)
+    result.update(
+        {
+            "accepted": False,
+            "accepted_attempt": None,
+            "attempt_count": len(attempts),
+            "attempts": attempts,
+            "failure_class": attempts[-1]["outcome"],
+        }
+    )
+    return result
+
+
+def _slot_id(mode: str, batch: int, repeat: int, case_id: str) -> str:
+    return f"{mode}/batch-{batch}/repeat-{repeat}/{case_id}"
+
+
+def _instruction_execution_summary(
+    runs: list[dict[str, object]],
+    manifest: dict[str, object],
+    modes: tuple[str, ...],
+    batches: int,
+    repeats: int,
+) -> dict[str, object]:
+    """Summarize accepted slots; retry attempts never inflate observations."""
+    scheduled_slots = len(manifest["cases"]) * len(modes) * batches * repeats
+    accepted_observations = sum(bool(item.get("accepted_observation")) for item in runs)
+    failed_attempts = [
+        {
+            "slot_id": item["slot_id"],
+            "attempt": attempt["attempt"],
+            "status": attempt.get("status"),
+            "failure_class": attempt.get("outcome"),
+        }
+        for item in runs
+        for attempt in item.get("attempts", [])
+        if attempt.get("outcome") != "accepted"
+    ]
+    failed_slots = [item["slot_id"] for item in runs if not item.get("accepted_observation")]
+    accepted_by_case_mode: dict[str, int] = {}
+    for item in runs:
+        if item.get("accepted_observation"):
+            key = f"{item['mode']}:{item['case_id']}"
+            accepted_by_case_mode[key] = accepted_by_case_mode.get(key, 0) + 1
+    required_per_case_mode = batches * repeats
+    complete = (
+        len(runs) == scheduled_slots
+        and len({item.get("slot_id") for item in runs}) == scheduled_slots
+        and accepted_observations == scheduled_slots
+        and all(
+            accepted_by_case_mode.get(f"{mode}:{case['case_id']}", 0) == required_per_case_mode
+            for mode in modes
+            for case in manifest["cases"]
+        )
+    )
+    return {
+        "scheduled_slots": scheduled_slots,
+        "attempted_slots": len(runs),
+        "accepted_observations": accepted_observations,
+        "failed_slots": failed_slots,
+        "failed_attempts": failed_attempts,
+        "failed_attempt_count": len(failed_attempts),
+        "required_observations_per_case_mode": required_per_case_mode,
+        "accepted_by_case_mode": accepted_by_case_mode,
+        "complete": complete,
+    }
+
+
 def _directory_fingerprint(path: Path, *, hash_files: bool) -> str:
     if not path.is_dir():
         return "missing"
@@ -523,7 +677,13 @@ def run_openedge_experiments(
                 for repeat in (1, 2):
                     workdir = root / item["identifier"] / side / str(repeat)
                     (workdir / "temp").mkdir(parents=True, exist_ok=True)
-                    result = _compile_one(source, driver_source, config, workdir)
+                    result = _compile_with_retries(
+                        source,
+                        driver_source,
+                        config,
+                        workdir,
+                        compiler=_compile_one,
+                    )
                     runs[side].append({key: value for key, value in result.items() if key != "r_code"})
                     if "r_code" in result:
                         paths[side].append(result["r_code"])
@@ -601,7 +761,13 @@ def run_stability_experiments(
                         (workdir / "temp").mkdir(parents=True, exist_ok=True)
                         canonical_source = workdir / "program.p"
                         canonical_source.write_bytes(source.read_bytes())
-                        result = _compile_one(canonical_source, driver_source, config, workdir)
+                        result = _compile_with_retries(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            workdir,
+                            compiler=_compile_one,
+                        )
                         record = {
                             "batch": batch,
                             "repeat": repeat,
@@ -716,7 +882,12 @@ def run_assign_operand_experiments(
                         (workdir / "temp").mkdir(parents=True, exist_ok=True)
                         canonical_source = workdir / "program.p"
                         canonical_source.write_bytes(source.read_bytes())
-                        result = _compile_one_with_oracles(canonical_source, driver_source, config, workdir)
+                        result = _compile_with_retries(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            workdir,
+                        )
                         record = {
                             "batch": batch,
                             "repeat": repeat,
@@ -835,7 +1006,12 @@ def run_assign_operand_holdouts(
                         (workdir / "temp").mkdir(parents=True, exist_ok=True)
                         canonical_source = workdir / "program.p"
                         canonical_source.write_bytes(source.read_bytes())
-                        result = _compile_one_with_oracles(canonical_source, driver_source, config, workdir)
+                        result = _compile_with_retries(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            workdir,
+                        )
                         record: dict[str, object] = {
                             "batch": batch,
                             "repeat": repeat,
@@ -844,6 +1020,7 @@ def run_assign_operand_holdouts(
                             "compile_status": result.get("status"),
                             "return_code": result.get("return_code"),
                             "oracle_files": result.get("oracle_files", {}),
+                            **_compile_audit_fields(result),
                         }
                         if "r_code" not in result:
                             record["outcome"] = "inconclusive_compilation"
@@ -943,7 +1120,7 @@ def _instruction_case_report(
     for item in manifest["cases"]:
         case_id = item["case_id"]
         values = observations[case_id]
-        case_reports[case_id] = {
+        case_report = {
             **(
                 analyze_case(case_id, values)
                 if values
@@ -959,7 +1136,13 @@ def _instruction_case_report(
                 }
             ),
             "axis": item["axis"],
+            "required_observations": OBSERVATIONS_PER_CASE,
         }
+        case_report["complete"] = case_report["observation_count"] == OBSERVATIONS_PER_CASE
+        if not case_report["complete"]:
+            case_report["status"] = "inconclusive"
+            case_report["incompleteness_reason"] = "required-observation-count-not-met"
+        case_reports[case_id] = case_report
         volatility[case_id] = observed_volatile_spans(values)[1] if values else []
 
     case_by_id = {item["case_id"]: item for item in manifest["cases"]}
@@ -1039,7 +1222,7 @@ def run_assign_instruction_experiments(
                             (workdir / "temp").mkdir(parents=True, exist_ok=True)
                             canonical_source = workdir / "program.p"
                             canonical_source.write_bytes(source_data)
-                            result = _compile_one_with_oracles(
+                            result = _compile_with_retries(
                                 canonical_source,
                                 drivers[mode],
                                 config,
@@ -1050,7 +1233,9 @@ def run_assign_instruction_experiments(
                                 "repeat": repeat,
                                 "mode": mode,
                                 "case_id": item["case_id"],
+                                "slot_id": _slot_id(mode, batch, repeat, item["case_id"]),
                                 "source_sha256": item["source_sha256"],
+                                "accepted_observation": bool(result.get("accepted")),
                                 **{key: value for key, value in result.items() if key != "r_code"},
                             }
                             if "r_code" in result:
@@ -1074,6 +1259,7 @@ def run_assign_instruction_experiments(
             "cases": cases,
             "case_deltas": deltas,
         }
+    execution = _instruction_execution_summary(run_records, manifest, modes, batches, repeats)
     report: dict[str, object] = {
         "format": "progress-r-assign-instruction-frame-experiment-result-v1",
         "result_class": "metadata",
@@ -1086,6 +1272,11 @@ def run_assign_instruction_experiments(
         "manifest": manifest,
         "runs": run_records,
         "mode_reports": mode_reports,
+        "execution": execution,
+        "scheduled_slots": execution["scheduled_slots"],
+        "accepted_observations": execution["accepted_observations"],
+        "failed_attempts": execution["failed_attempts"],
+        "complete": execution["complete"],
     }
     report["instruction_evidence"] = analyze_assign_instruction_report(report)
     return report
@@ -1152,7 +1343,7 @@ def run_assign_instruction_holdouts(
                                 raise ValueError(f"source SHA-256 changed during holdout: {item['case_id']}")
                             canonical_source = workdir / "program.p"
                             canonical_source.write_bytes(source_data)
-                            result = _compile_one_with_oracles(
+                            result = _compile_with_retries(
                                 canonical_source,
                                 drivers[mode],
                                 config,
@@ -1167,6 +1358,7 @@ def run_assign_instruction_holdouts(
                                 "compile_status": result.get("status"),
                                 "return_code": result.get("return_code"),
                                 "oracle_files": result.get("oracle_files", {}),
+                                **_compile_audit_fields(result),
                             }
                             if "r_code" not in result:
                                 record["outcome"] = "inconclusive_compilation"
@@ -1256,12 +1448,19 @@ def run_literal_holdout(
                     (workdir / "temp").mkdir(parents=True, exist_ok=True)
                     canonical_source = workdir / "program.p"
                     canonical_source.write_bytes(source.read_bytes())
-                    result = _compile_one(canonical_source, driver_source, config, workdir)
+                    result = _compile_with_retries(
+                        canonical_source,
+                        driver_source,
+                        config,
+                        workdir,
+                        compiler=_compile_one,
+                    )
                     record: dict[str, object] = {
                         "batch": batch,
                         "repeat": repeat,
                         "compile_status": result.get("status"),
                         "return_code": result.get("return_code"),
+                        **_compile_audit_fields(result),
                     }
                     if "r_code" in result:
                         data = result["r_code"].read_bytes()
