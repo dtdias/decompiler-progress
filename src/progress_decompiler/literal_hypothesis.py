@@ -6,7 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from .encoding import assert_safe_output_file
+from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
 RULE_FORMAT = "progress-r-frozen-literal-hypothesis-v1"
@@ -26,6 +26,10 @@ def profile_fingerprint(profile: dict[str, object]) -> str:
         key: profile[key]
         for key in ("openedge_version", "executable_sha256", "driver_sha256", "flags", "platform")
     }
+    if "compile_mode" in profile:
+        selected["compile_mode"] = profile["compile_mode"]
+    if "toolchain" in profile:
+        selected["toolchain"] = profile["toolchain"]
     return sha256(_canonical(selected)).hexdigest()
 
 
@@ -165,9 +169,7 @@ def write_rule(
     corpus_directory: Path = Path("referencias"),
 ) -> str:
     assert_safe_output_directory(path.parent, corpus_directory)
-    assert_safe_output_file(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(_canonical(rule))
+    write_bytes_atomically(path, _canonical(rule))
     return file_sha256(path)
 
 

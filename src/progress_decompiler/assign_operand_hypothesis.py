@@ -6,7 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from .encoding import assert_safe_output_file
+from .encoding import write_bytes_atomically
 from .literal_hypothesis import profile_fingerprint
 from .samples import assert_safe_output_directory
 
@@ -401,9 +401,7 @@ def write_rule(
     corpus_directory: Path = Path("referencias"),
 ) -> str:
     assert_safe_output_directory(path.parent, corpus_directory)
-    assert_safe_output_file(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(_canonical(rule))
+    write_bytes_atomically(path, _canonical(rule))
     return file_sha256(path)
 
 

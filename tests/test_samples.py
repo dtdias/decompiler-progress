@@ -1,8 +1,11 @@
 from pathlib import Path
+import os
 import tempfile
 import unittest
 
 from progress_decompiler.samples import (
+    write_assign_instruction_experiments,
+    write_assign_instruction_holdouts,
     compare_compiled_samples,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
@@ -82,6 +85,31 @@ class ControlledSampleTests(unittest.TestCase):
             {"assign_operand_h1_c513", "assign_operand_h2_d769"},
         )
 
+    def test_assign_instruction_matrix_keeps_controls_and_holdouts_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            manifest = write_assign_instruction_experiments(root / "derivation")
+            holdouts = write_assign_instruction_holdouts(root / "holdout")
+
+            alpha_source = (root / "derivation" / "assign_instruction_two_ab.p").read_text(encoding="cp850")
+            reordered_source = (root / "derivation" / "assign_instruction_two_decl_reordered.p").read_text(
+                encoding="cp850"
+            )
+
+        self.assertEqual("controlled-abl-assign-instruction-frame-v1", manifest["format"])
+        self.assertEqual(8, len(manifest["cases"]))
+        self.assertEqual(6, len(manifest["comparisons"]))
+        self.assertEqual(["normal", "min-size"], manifest["compile_modes"])
+        self.assertIn("ASSIGN sampleA = 101", alpha_source)
+        self.assertIn("ASSIGN sampleB = 257", alpha_source)
+        self.assertNotEqual(alpha_source.split("PROCEDURE", 1)[0], reordered_source.split("PROCEDURE", 1)[0])
+        self.assertEqual("controlled-abl-assign-instruction-frame-holdout-v1", holdouts["format"])
+        self.assertEqual(2, len(holdouts["cases"]))
+        self.assertEqual(
+            {item["case_id"] for item in holdouts["cases"]},
+            {"assign_instruction_h1_beta_cd", "assign_instruction_h2_alpha_dc"},
+        )
+
     def test_generated_output_cannot_enter_reference_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -104,3 +132,17 @@ class ControlledSampleTests(unittest.TestCase):
                     corpus / "generated",
                     corpus_directory=corpus,
                 )
+
+    def test_manifest_guard_rejects_hardlinked_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            output = root / "output"
+            output.mkdir()
+            sentinel = root / "sentinel.json"
+            sentinel.write_text("sentinel", encoding="utf-8")
+            os.link(sentinel, output / "manifest.json")
+
+            with self.assertRaises(ValueError):
+                write_assign_instruction_experiments(output)
+
+            self.assertEqual("sentinel", sentinel.read_text(encoding="utf-8"))

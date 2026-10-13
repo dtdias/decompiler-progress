@@ -12,6 +12,8 @@ from .binary_diff import diff_r_code
 from .openedge import (
     OpenEdgeConfig,
     OpenEdgeConfigurationError,
+    run_assign_instruction_experiments,
+    run_assign_instruction_holdouts,
     run_assign_operand_experiments,
     run_assign_operand_holdouts,
     run_openedge_experiments,
@@ -57,6 +59,15 @@ def main() -> int:
     parser.add_argument("--validate-assign-operand-holdouts", type=Path)
     parser.add_argument("--assign-operand-rule", type=Path)
     parser.add_argument("--assign-operand-rule-sha256")
+    parser.add_argument("--run-openedge-assign-instruction-frame", type=Path)
+    parser.add_argument("--write-assign-instruction-holdouts", type=Path)
+    parser.add_argument("--freeze-assign-instruction-frame", type=Path)
+    parser.add_argument("--assign-instruction-evidence-report", type=Path)
+    parser.add_argument("--assign-instruction-holdout-manifest", type=Path)
+    parser.add_argument("--assign-instruction-rule-output", type=Path)
+    parser.add_argument("--validate-assign-instruction-holdouts", type=Path)
+    parser.add_argument("--assign-instruction-rule", type=Path)
+    parser.add_argument("--assign-instruction-rule-sha256")
     args = parser.parse_args()
 
     if args.write_controlled_samples:
@@ -68,6 +79,18 @@ def main() -> int:
 
         manifest = write_assign_operand_holdouts(args.write_assign_operand_holdouts, corpus_directory=args.corpus)
         print(f"Wrote {len(manifest['cases'])} sealed ASSIGN operand holdouts to {args.write_assign_operand_holdouts}")
+        return 0
+    if args.write_assign_instruction_holdouts:
+        from .samples import write_assign_instruction_holdouts
+
+        manifest = write_assign_instruction_holdouts(
+            args.write_assign_instruction_holdouts,
+            corpus_directory=args.corpus,
+        )
+        print(
+            f"Wrote {len(manifest['cases'])} sealed ASSIGN instruction holdouts "
+            f"to {args.write_assign_instruction_holdouts}"
+        )
         return 0
     if args.freeze_literal_hypothesis:
         if args.stability_report is None or args.literal_rule_output is None:
@@ -96,6 +119,26 @@ def main() -> int:
         rule = build_frozen_rule(report, file_sha256(args.assign_operand_evidence_report), holdout_manifest)
         digest = write_rule(args.assign_operand_rule_output, rule, corpus_directory=args.corpus)
         print(f"Wrote frozen ASSIGN operand rule {args.assign_operand_rule_output}: {digest}")
+        return 0
+    if args.freeze_assign_instruction_frame:
+        required = (
+            args.assign_instruction_evidence_report,
+            args.assign_instruction_holdout_manifest,
+            args.assign_instruction_rule_output,
+        )
+        if any(value is None for value in required):
+            parser.error(
+                "--assign-instruction-evidence-report, --assign-instruction-holdout-manifest, "
+                "and --assign-instruction-rule-output are required with "
+                "--freeze-assign-instruction-frame"
+            )
+        from .assign_instruction_hypothesis import build_frozen_rule, file_sha256, write_rule
+
+        report = __import__("json").loads(args.assign_instruction_evidence_report.read_text(encoding="utf-8"))
+        holdout_manifest = __import__("json").loads(args.assign_instruction_holdout_manifest.read_text(encoding="utf-8"))
+        rule = build_frozen_rule(report, file_sha256(args.assign_instruction_evidence_report), holdout_manifest)
+        digest = write_rule(args.assign_instruction_rule_output, rule, corpus_directory=args.corpus)
+        print(f"Wrote frozen ASSIGN instruction-frame rule {args.assign_instruction_rule_output}: {digest}")
         return 0
     if args.compare_controlled_samples:
         if args.compiled_r_code_dir is None:
@@ -192,6 +235,32 @@ def main() -> int:
         write_json_report(args.output, report, corpus_directory=args.corpus)
         print(f"Wrote {args.output}: {len(report['runs'])} ASSIGN operand runs")
         return 0
+    if args.run_openedge_assign_instruction_frame:
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+        if any(value is None for value in required):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+        try:
+            report = run_assign_instruction_experiments(
+                args.run_openedge_assign_instruction_frame,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                repeats=args.openedge_repeats,
+                batches=args.openedge_batches,
+                corpus_directory=args.corpus,
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=args.corpus)
+        print(
+            f"Wrote {args.output}: "
+            f"{report['instruction_evidence']['status']} ASSIGN instruction-frame evidence"
+        )
+        return 0
     if args.validate_literal_holdout:
         required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir, args.literal_rule, args.literal_rule_sha256)
         if any(value is None for value in required):
@@ -251,6 +320,41 @@ def main() -> int:
         status = report["summary"]["status"]
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_prediction_supported" else 2
+    if args.validate_assign_instruction_holdouts:
+        required = (
+            args.openedge_executable,
+            args.openedge_dlc,
+            args.openedge_wrkdir,
+            args.assign_instruction_rule,
+            args.assign_instruction_rule_sha256,
+        )
+        if any(value is None for value in required):
+            parser.error(
+                "OpenEdge paths, --assign-instruction-rule, and "
+                "--assign-instruction-rule-sha256 are required"
+            )
+        try:
+            report = run_assign_instruction_holdouts(
+                args.assign_instruction_rule,
+                args.assign_instruction_rule_sha256,
+                args.validate_assign_instruction_holdouts,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                repeats=args.openedge_repeats,
+                batches=args.openedge_batches,
+                corpus_directory=args.corpus,
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=args.corpus)
+        status = report["summary"]["status"]
+        print(f"Wrote {args.output}: {status}")
+        return 0 if status == "holdout_frame_supported" else 2
 
     report = build_inspection_report(args.corpus, args.r_code)
     write_json_report(args.output, report, corpus_directory=args.corpus)
