@@ -178,6 +178,34 @@ def _intervals_overlap(left: tuple[int, int], right: tuple[int, int]) -> bool:
     return left[0] < right[1] and right[0] < left[1]
 
 
+def _axis_support_status(
+    items: list[dict[str, object]],
+    *,
+    require_candidate: bool,
+) -> str:
+    if not items:
+        return "missing"
+    supported = all(
+        item["normal_classification"] == "observed"
+        and item["min_size_classification"] == "observed"
+        and item["normal_cross_pair_support"] == CROSS_PAIR_SUPPORT
+        and item["min_size_cross_pair_support"] == CROSS_PAIR_SUPPORT
+        and item["mode_survival"]["status"] == "survives"
+        and (not require_candidate or item["normal_candidate_count"] > 0)
+        for item in items
+    )
+    return "supported" if supported else "inconclusive"
+
+
+def _normal_axis_supported(items: list[dict[str, object]]) -> bool:
+    return bool(items) and all(
+        item["normal_classification"] == "observed"
+        and item["normal_cross_pair_support"] == CROSS_PAIR_SUPPORT
+        and item["normal_candidate_count"] > 0
+        for item in items
+    )
+
+
 def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, object]:
     """Assess frame controls; never label stable bytes as decoded opcodes."""
     comparisons = list(report.get("manifest", {}).get("comparisons", []))
@@ -256,14 +284,40 @@ def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, ob
     if any(_intervals_overlap(frame, control) for frame in frame_intervals for control in control_intervals):
         rejection_reasons.append("frame candidate overlaps source-metadata control signature")
 
+    support_summary = {
+        "required_axes": {
+            axis: _axis_support_status(by_axis[axis], require_candidate=True)
+            for axis in REQUIRED_AXES
+        },
+        "control_axes": {
+            axis: _axis_support_status(by_axis[axis], require_candidate=False)
+            for axis in CONTROL_AXES
+        },
+    }
+    supported_axes = [
+        axis for axis in REQUIRED_AXES if support_summary["required_axes"][axis] == "supported"
+    ]
+    normal_supported_axes = [
+        axis for axis in REQUIRED_AXES if _normal_axis_supported(by_axis[axis])
+    ]
+    supported_controls = [
+        axis for axis in CONTROL_AXES if support_summary["control_axes"][axis] == "supported"
+    ]
     status = "supported" if not rejection_reasons else "inconclusive"
     return {
         "status": status,
         "claim": "Candidate ASSIGN instruction-frame evidence only; opcode semantics remain unassigned.",
         "candidate_fields": candidate_fields,
+        "supported_candidate_fields": [
+            field for field in candidate_fields if field["axis"] in supported_axes
+        ],
         "comparisons": comparison_reports,
         "required_axes": list(REQUIRED_AXES),
         "control_axes": list(CONTROL_AXES),
+        "support_summary": support_summary,
+        "supported_axes": supported_axes,
+        "normal_supported_axes": normal_supported_axes,
+        "supported_controls": supported_controls,
         "rejection_reasons": rejection_reasons,
         "opcode": "not_identified",
         "procedure_body_recovery": "not_identified",
