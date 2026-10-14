@@ -357,8 +357,12 @@ public class ghidra_export_native_evidence extends GhidraScript {
 
         List<String> instructions = new ArrayList<>();
         Function targetFunction = null;
+        String targetBytesHex = "";
         if (!addressText.isEmpty()) {
             Address requestedAddress = toAddr(addressText);
+            byte[] targetBytes = new byte[32];
+            currentProgram.getMemory().getBytes(requestedAddress, targetBytes);
+            targetBytesHex = hex(targetBytes);
             Instruction instruction = listing.getInstructionAt(requestedAddress);
             if (instruction == null) {
                 instruction = listing.getInstructionContaining(requestedAddress);
@@ -392,6 +396,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
                     + ",\"size\":" + targetFunction.getBody().getNumAddresses()
                     + ",\"pseudocode\":" + quote(decompileFunction(targetFunction)) + "},\n");
             }
+            writer.write("  \"target_bytes_hex\": " + quote(targetBytesHex) + ",\n");
             writer.write("  \"matching_functions\": [\n");
             writer.write(String.join(",\n", matchingFunctions));
             writer.write("\n  ],\n");
