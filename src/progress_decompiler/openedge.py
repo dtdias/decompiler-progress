@@ -1261,7 +1261,7 @@ def run_assign_instruction_experiments(
         }
     execution = _instruction_execution_summary(run_records, manifest, modes, batches, repeats)
     report: dict[str, object] = {
-        "format": "progress-r-assign-instruction-frame-experiment-result-v1",
+        "format": "progress-r-assign-instruction-frame-experiment-result-v2",
         "result_class": "metadata",
         "claim": "Controlled ASSIGN frame differentials only; no opcode or source reconstruction claimed.",
         "oracle_policy": manifest["oracle_policy"],
@@ -1280,6 +1280,36 @@ def run_assign_instruction_experiments(
     }
     report["instruction_evidence"] = analyze_assign_instruction_report(report)
     return report
+
+
+def _observe_instruction_frames(
+    data: bytes,
+    candidate_fields: list[dict[str, object]],
+) -> dict[str, object]:
+    locator_counts: list[int] = []
+    frame_observations: list[dict[str, object]] = []
+    for index, field in enumerate(candidate_fields):
+        matches = locate_frame(data, field)
+        locator_counts.append(len(matches))
+        frame_observations.append(
+            {
+                "field_index": index,
+                "match_count": len(matches),
+                "matches": [
+                    {"offset": offset, "hex": payload.hex()}
+                    for offset, payload in matches
+                ],
+            }
+        )
+    return {
+        "locator_counts": locator_counts,
+        "frame_observations": frame_observations,
+        "outcome": (
+            "inconclusive_semantics_not_declared"
+            if locator_counts and all(count == 1 for count in locator_counts)
+            else "inconclusive_locator"
+        ),
+    }
 
 
 def run_assign_instruction_holdouts(
@@ -1364,15 +1394,13 @@ def run_assign_instruction_holdouts(
                                 record["outcome"] = "inconclusive_compilation"
                             else:
                                 data = result["r_code"].read_bytes()
-                                locator_counts = []
-                                for index, field in enumerate(rule["candidate_fields"]):
-                                    matches = locate_frame(data, field)
-                                    locator_counts.append(len(matches))
-                                    record[f"frame[{index}]_locator_match_count"] = len(matches)
-                                record["outcome"] = (
-                                    "matched" if locator_counts and all(count == 1 for count in locator_counts)
-                                    else "inconclusive_locator"
+                                observation = _observe_instruction_frames(
+                                    data,
+                                    rule["candidate_fields"],
                                 )
+                                record.update(observation)
+                                for index, count in enumerate(observation["locator_counts"]):
+                                    record[f"frame[{index}]_locator_match_count"] = count
                             runs.append(record)
     finally:
         driver_temporary.cleanup()
@@ -1383,12 +1411,14 @@ def run_assign_instruction_holdouts(
         status = "holdout_frame_supported"
     elif "inconclusive_compilation" in outcomes:
         status = "inconclusive_compilation"
+    elif "inconclusive_semantics_not_declared" in outcomes:
+        status = "inconclusive_semantics_not_declared"
     elif "inconclusive_locator" in outcomes:
         status = "inconclusive_locator"
     else:
         status = "mixed_holdout_results"
     return {
-        "format": "progress-r-assign-instruction-frame-holdout-result-v1",
+        "format": "progress-r-assign-instruction-frame-holdout-result-v2",
         "result_class": "metadata",
         "claim": "Blind test of frozen frame locators only; no opcode or source reconstruction.",
         "oracle_policy": rule["oracle_policy"],
@@ -1398,6 +1428,9 @@ def run_assign_instruction_holdouts(
         "summary": {
             "required_observations": 40,
             "successful_observations": sum(item.get("compile_status") == "compiled" for item in runs),
+            "unique_locator_observations": sum(
+                item.get("outcome") == "inconclusive_semantics_not_declared" for item in runs
+            ),
             "matched_observations": matched,
             "status": status,
         },
