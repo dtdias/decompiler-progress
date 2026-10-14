@@ -37,6 +37,16 @@ The bounded 32-bit scan found executable references to generic `EXECUTE` and `PR
 
 These are static string/reference observations only. They do not identify an R-code opcode, operand binding, procedure body, or version profile. The opcode-proof gate remains blocked.
 
+## Focused Follow-up
+
+A second bounded scan followed two raw 32-bit levels: R-code literal address -> stored pointer -> executable occurrence. The scan produced no pointer-chain candidates for `rlOpcode` or `opCode = ...`. It did produce 15 direct candidates for `RCODEMGT.SEG`; the first candidate at `0x0086880c` disassembled as `PUSH 0x00c8cef8`, `PUSH 2`, `CALL 0x004743c0`, stack cleanup, and `RET`. This is a short native reporting path around an R-code-related error string, not an identified dispatcher. Pointer-scan evidence was written outside the repository with SHA-256 `40164d819239b58319c33011929b8ca4e8a0c0c2f66165ba0331ebff16976f27`.
+
+The separate `prodbg.dll` target was analyzed fully by local Ghidra in 18 seconds. It recovered `pddetCheckDebug` at `0x10002170`, size `685`, plus debugger JNI exports and PVM/debug strings. Provider-derived native pseudocode for that function includes `getenv("RDLGUBED")` and construction of `ProDCTConversationWithPVM%s`; no R-code/opcode literal or R-code dispatch was observed. The pseudocode is native decompiler output, not original source or runtime evidence. The exported evidence was written outside the repository with SHA-256 `47f3188371fb7ba6951e6dfc065780afa0d033a10166b0804ffebf10e0ee5d90`.
+
+The focused REA function request for `pddetCheckDebug` still returned `MCP error -32001: Request timed out`. Local Ghidra therefore supplies the bounded native observation; REA coverage remains unavailable for this function.
+
+Current decision: `prodbg.dll` is evidenced as a debugger/PVM bridge candidate, not as an R-code opcode source. Continue opcode work against `_progres.exe`; do not broaden the gate with debugger strings or native pseudocode.
+
 ## Next Probe
 
-Use the saved partial Ghidra project to inspect only candidate code/data references that can be independently tied to R-code processing. Preserve provider identity, timeout coverage, raw bytes, and limitations. Do not search the whole procedure or string inventory repeatedly, and do not promote inferred pseudocode to R-code semantics.
+Use the saved partial Ghidra project to inspect only `_progres.exe` code/data candidates that can be independently tied to R-code processing. Preserve provider identity, timeout coverage, raw bytes, and limitations. Do not search the whole procedure or string inventory repeatedly, and do not promote inferred pseudocode to R-code semantics.
