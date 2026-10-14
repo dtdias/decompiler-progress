@@ -324,8 +324,7 @@ def _instruction_source(
 
     def procedure(name: str, operations: tuple[tuple[str, int], ...]) -> str:
         body = "".join(f"  ASSIGN {target} = {value}.\r\n" for target, value in operations)
-        if not body:
-            body = "  RETURN.\r\n"
+        body += "  RETURN.\r\n"
         return f"PROCEDURE {name}:\r\n{body}END PROCEDURE.\r\n"
 
     return declarations + procedure(alpha_name, alpha_operations) + procedure(beta_name, beta_operations)
@@ -394,6 +393,18 @@ ASSIGN_INSTRUCTION_DERIVATION_CASES = (
         alpha_operations=(("sampleA", 257), ("sampleB", 101)),
     ),
     _assign_instruction_case(
+        "assign_instruction_two_target_swap",
+        "derivation",
+        "target",
+        alpha_operations=(("sampleB", 101), ("sampleA", 257)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_three_aba",
+        "derivation",
+        "count",
+        alpha_operations=(("sampleA", 101), ("sampleB", 257), ("sampleA", 101)),
+    ),
+    _assign_instruction_case(
         "assign_instruction_two_decl_reordered",
         "derivation",
         "declaration",
@@ -440,6 +451,20 @@ ASSIGN_INSTRUCTION_COMPARISONS = (
         "role": "derivation",
     },
     {
+        "comparison_id": "target_ab_target_swap",
+        "left_case": "assign_instruction_two_ab",
+        "right_case": "assign_instruction_two_target_swap",
+        "axis": "target",
+        "role": "derivation",
+    },
+    {
+        "comparison_id": "count_two_three",
+        "left_case": "assign_instruction_two_ab",
+        "right_case": "assign_instruction_three_aba",
+        "axis": "count",
+        "role": "diagnostic",
+    },
+    {
         "comparison_id": "declaration_ab_reordered",
         "left_case": "assign_instruction_two_ab",
         "right_case": "assign_instruction_two_decl_reordered",
@@ -458,16 +483,16 @@ ASSIGN_INSTRUCTION_COMPARISONS = (
 
 ASSIGN_INSTRUCTION_HOLDOUT_CASES = (
     _assign_instruction_case(
-        "assign_instruction_h1_beta_cd",
+        "assign_instruction_h1_one_beta",
         "holdout",
         "holdout",
-        beta_operations=(("sampleC", 513), ("sampleD", 769)),
+        beta_operations=(("sampleB", 257),),
     ),
     _assign_instruction_case(
-        "assign_instruction_h2_alpha_dc",
+        "assign_instruction_h2_three_bab",
         "holdout",
         "holdout",
-        alpha_operations=(("sampleD", 513), ("sampleC", 769)),
+        alpha_operations=(("sampleB", 257), ("sampleA", 101), ("sampleB", 257)),
     ),
 )
 
@@ -704,7 +729,7 @@ def write_assign_instruction_experiments(
         write_reconstructed_source(source_path, case.source)
         cases.append(_assign_instruction_manifest_case(case, source_path))
     manifest = {
-        "format": "controlled-abl-assign-instruction-frame-v1",
+        "format": "controlled-abl-assign-instruction-frame-v2",
         "source_encoding": "cp850",
         "claim": "Fixed-inventory ASSIGN frame inputs; sources are not recovered output.",
         "oracle_policy": {
@@ -734,7 +759,7 @@ def write_assign_instruction_holdouts(
         write_reconstructed_source(source_path, case.source)
         cases.append(_assign_instruction_manifest_case(case, source_path))
     manifest = {
-        "format": "controlled-abl-assign-instruction-frame-holdout-v1",
+        "format": "controlled-abl-assign-instruction-frame-holdout-v2",
         "source_encoding": "cp850",
         "claim": "Blind ASSIGN frame inputs; sources are not recovered output.",
         "oracle_policy": {

@@ -95,20 +95,31 @@ class ControlledSampleTests(unittest.TestCase):
             reordered_source = (root / "derivation" / "assign_instruction_two_decl_reordered.p").read_text(
                 encoding="cp850"
             )
+            none_source = (root / "derivation" / "assign_instruction_none.p").read_text(encoding="cp850")
+            target_swap_source = (root / "derivation" / "assign_instruction_two_target_swap.p").read_text(
+                encoding="cp850"
+            )
 
-        self.assertEqual("controlled-abl-assign-instruction-frame-v1", manifest["format"])
-        self.assertEqual(8, len(manifest["cases"]))
-        self.assertEqual(6, len(manifest["comparisons"]))
+        self.assertEqual("controlled-abl-assign-instruction-frame-v2", manifest["format"])
+        self.assertEqual(10, len(manifest["cases"]))
+        self.assertEqual(8, len(manifest["comparisons"]))
         self.assertEqual(["normal", "min-size"], manifest["compile_modes"])
         self.assertIn("ASSIGN sampleA = 101", alpha_source)
         self.assertIn("ASSIGN sampleB = 257", alpha_source)
         self.assertNotEqual(alpha_source.split("PROCEDURE", 1)[0], reordered_source.split("PROCEDURE", 1)[0])
-        self.assertEqual("controlled-abl-assign-instruction-frame-holdout-v1", holdouts["format"])
+        self.assertNotIn("ASSIGN ", none_source)
+        self.assertEqual(2, none_source.count("RETURN."))
+        self.assertIn("ASSIGN sampleB = 101", target_swap_source)
+        self.assertIn("ASSIGN sampleA = 257", target_swap_source)
+        self.assertEqual("controlled-abl-assign-instruction-frame-holdout-v2", holdouts["format"])
         self.assertEqual(2, len(holdouts["cases"]))
         self.assertEqual(
             {item["case_id"] for item in holdouts["cases"]},
-            {"assign_instruction_h1_beta_cd", "assign_instruction_h2_alpha_dc"},
+            {"assign_instruction_h1_one_beta", "assign_instruction_h2_three_bab"},
         )
+        derivation_hashes = {item["source_sha256"] for item in manifest["cases"]}
+        holdout_hashes = {item["source_sha256"] for item in holdouts["cases"]}
+        self.assertTrue(holdout_hashes.isdisjoint(derivation_hashes))
 
     def test_generated_output_cannot_enter_reference_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
