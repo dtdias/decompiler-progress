@@ -117,6 +117,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
         FlowType flow = instruction.getFlowType();
         return "{\"address\":"
             + quote(address.toString())
+            + ",\"text\":" + quote(instruction.toString())
             + ",\"mnemonic\":" + quote(instruction.getMnemonicString())
             + ",\"bytes_hex\":" + quote(hex(instruction.getBytes()))
             + ",\"length\":" + instruction.getLength()
@@ -297,6 +298,26 @@ public class ghidra_export_native_evidence extends GhidraScript {
         String addressText = hasAddress ? args.get(1) : "";
         List<String> terms = new ArrayList<>();
         int termStart = hasAddress ? 2 : 1;
+        int instructionLimit = 16;
+        if (hasAddress && args.size() > termStart) {
+            String countValue = null;
+            if (args.get(termStart).equals("count") && args.size() > termStart + 1) {
+                countValue = args.get(termStart + 1);
+                termStart += 2;
+            }
+            else if (args.get(termStart).startsWith("count=")) {
+                countValue = args.get(termStart).substring("count=".length());
+                termStart++;
+            }
+            if (countValue != null) {
+                instructionLimit = Integer.parseInt(countValue);
+            }
+        }
+        if (instructionLimit != 16) {
+            if (instructionLimit < 1 || instructionLimit > 256) {
+                throw new IllegalArgumentException("count must be between 1 and 256");
+            }
+        }
         if (args.size() > termStart) {
             for (int index = termStart; index < args.size(); index++) {
                 for (String term : args.get(index).split(",")) {
@@ -351,7 +372,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 }
             }
             targetFunction = listing.getFunctionContaining(requestedAddress);
-            for (int index = 0; instruction != null && index < 16; index++) {
+            for (int index = 0; instruction != null && index < instructionLimit; index++) {
                 instructions.add(instructionJson(instruction));
                 instruction = listing.getInstructionAfter(instruction.getAddress());
             }
