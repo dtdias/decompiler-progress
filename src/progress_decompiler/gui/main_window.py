@@ -333,7 +333,12 @@ class MainWindow(QMainWindow):
             self.metadata_view.setPlainText(f"Arquivo selecionado: {row.path}\nStatus: Pendente de análise.")
             return
         report = result.report or {}
-        self.metadata_view.setPlainText(json.dumps(report.get("r_code_metadata", {}), indent=2, ensure_ascii=False))
+        meta_payload = {
+            "r_code_metadata": report.get("r_code_metadata", {}),
+            "r_code_detection": report.get("r_code_detection", {}),
+            "segments": report.get("segments"),
+        }
+        self.metadata_view.setPlainText(json.dumps(meta_payload, indent=2, ensure_ascii=False))
         procedures = report.get("procedures", [])
         self.symbols_view.setPlainText(json.dumps(procedures, indent=2, ensure_ascii=False))
         self.code_view.setPlainText(self._format_code_tab(row.path, result))
