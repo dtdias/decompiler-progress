@@ -18,6 +18,9 @@
 - `--validate-controlled-samples <dir> --compiler-config <json>` copies each hash-verified input into a temporary directory, runs only the explicitly configured compiler command with `shell=False`, and reads its temporary `.r` output as data.
 - CP850 writer round-trips accented ABL text and rejects unrepresentable characters with position data.
 - `.vscode/launch.json` exposes `F5: Phase 0 Tests` for the same unittest suite.
+- R-code inspection and detection use bounded binary reads: file-size limits are checked before loading and every requested range is bounds-checked.
+- Corpus pairing accepts an optional hash-pinned `manifest.json` (`progress-r-corpus-pairs-v1`) before exact-relative-stem fallback. Manifest path traversal, duplicate ownership, missing files, and digest mismatches fail closed.
+- Detection profiles require an exact byte signature, offset, family, version, output codepage, and evidence identifier. Zero or multiple matches remain `unknown`; the packaged registry has no unverified profile declarations.
 
 ## Known Gaps
 
@@ -44,8 +47,8 @@
 - Historical audit classification exposed partial evidence without widening the claim: `procedure` and `operand` were supported in both modes; `presence` and `order` did not survive `MIN-SIZE` identically; declaration and procedure-name controls remained inconclusive. Overall status remained `inconclusive`, with `opcode=not_identified` and `procedure_body_recovery=not_identified`.
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
-- Source/R-code pairing uses exact relative stems only; metadata-based pairing remains unimplemented.
-- Source encoding is reported as `unknown` until a validated detector exists.
+- Source/R-code pairing uses hash-pinned explicit manifest pairs when supplied, then exact relative stems. Verified R-code metadata pairing remains unimplemented.
+- Source encoding and R-code family/version remain `unknown` until a validated, unique detection profile is recorded.
 - No desktop UI, batch worker, or executable packaging exists.
 - ASSIGN operand evidence remains profile-scoped storage/reference correlation. It does not prove that either field is an instruction operand, identify opcode bytes, recover procedure bodies, or establish functional reconstruction.
 - ASSIGN instruction-frame audit remains inconclusive: procedure and operand differentials survived both modes, presence/order frame candidates were only partial across modes, declaration/procedure-name controls were not fully anchored, and the frame candidates overlap source-metadata signatures. No instruction-frame rule was frozen.
