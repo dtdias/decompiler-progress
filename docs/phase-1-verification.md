@@ -11,7 +11,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Read-only batch service with per-item results, progress callbacks, cancellation state, and report conflict policy.
 - Corpus inspection cache for one service batch.
 - Conservative family/version/codepage detector returning `unknown` when no verified rule exists.
-- PySide6 queue, drag/drop, metadata tabs, logs, progress, cancel, output selection, and report export.
+- PySide6 queue, drag/drop, all 6 PRD Section 7 detail tabs (Metadados, Símbolos, Código .p honesto, Referências da pasta inteira, Diferenças estruturais/diff binário, e Erros), help dialog, logs, progress, cancel, output selection, and report export.
 - Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default and installation-relative `referencias` default.
 - CLI and desktop entrypoints consume config defaults without assuming `./referencias`.
 - Main page keeps output, recursion, and conflict controls; `referencias` path is edited in `Configurações...`.
@@ -23,8 +23,8 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 74 tests passed.
-- `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed.
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 95 tests passed.
+- `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 6-tab verification, honest code disclaimer, and binary/oracle diff).
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
 - Built Windows executable started successfully for an eight-second smoke run, created the default user config, and was then terminated by the test harness.
@@ -37,7 +37,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - No verified R-code family or input codepage detector exists; `unknown` is intentional.
 - Result class remains `metadata`; no `.p` is generated from current evidence.
 - Cancellation is checked between service phases; large single-file reads are not interruptible.
-- UI currently shows metadata, symbols, references, and errors; advanced hexdump/diff views remain future work.
+- UI details tabs implement all 6 required PRD Section 7 views; standalone advanced hexdump viewer remains future work.
 - Packaging was smoke-tested on the current Windows host, not on a clean Windows image.
 - The installer was compiled but not executed; clean-machine installation remains a release-environment check.
 - Instruction-frame evidence remains inconclusive; Phase 2 reconstruction gate remains closed.
