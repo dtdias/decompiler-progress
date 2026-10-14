@@ -10,6 +10,7 @@ from .corpus import extract_procedures, inspect_corpus
 from .detector import detect_r_code
 from .procedure_records import records_as_dict, extract_proc_records
 from .r_code import inspect_r_code
+from .segments import extract_segments
 from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
@@ -21,6 +22,10 @@ def build_inspection_report(
     corpus_snapshot: dict[str, object] | None = None,
 ) -> dict[str, object]:
     procedures = [asdict(item) for item in extract_procedures(r_code)]
+    try:
+        segments_data = extract_segments(r_code).as_dict()
+    except (ValueError, OSError):
+        segments_data = None
     return {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
@@ -30,6 +35,7 @@ def build_inspection_report(
         "r_code_detection": detect_r_code(r_code).as_dict(),
         "procedures": procedures,
         "procedure_records": records_as_dict(extract_proc_records(r_code)),
+        "segments": segments_data,
     }
 
 
