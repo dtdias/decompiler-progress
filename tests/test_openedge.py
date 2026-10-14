@@ -9,6 +9,7 @@ from progress_decompiler.openedge import (
     OpenEdgeConfigurationError,
     _decode_process_output,
     _compile_with_retries,
+    _observe_instruction_frames,
     _profile,
     _status_value,
     run_assign_instruction_experiments,
@@ -31,6 +32,27 @@ FAKE_COMPILER = (
 
 
 class OpenEdgeExperimentTests(unittest.TestCase):
+    def test_instruction_holdout_records_bytes_without_claiming_semantics(self) -> None:
+        observation = _observe_instruction_frames(
+            b"HEAD\x01\x02TAIL",
+            [
+                {
+                    "locator": {
+                        "before_hex": "48454144",
+                        "after_hex": "5441494c",
+                        "gap_length_bytes": 2,
+                    }
+                }
+            ],
+        )
+
+        self.assertEqual("inconclusive_semantics_not_declared", observation["outcome"])
+        self.assertEqual([1], observation["locator_counts"])
+        self.assertEqual(
+            [{"offset": 4, "hex": "0102"}],
+            observation["frame_observations"][0]["matches"],
+        )
+
     def test_compiler_status_fields_are_parsed_independently(self) -> None:
         status = "ERROR=NO\nORACLE_ERROR=YES\n"
 
@@ -242,9 +264,9 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 module._compile_one_with_oracles = original
 
         self.assertEqual("metadata", report["result_class"])
-        self.assertEqual(160, len(report["runs"]))
-        self.assertEqual(160, report["scheduled_slots"])
-        self.assertEqual(160, report["accepted_observations"])
+        self.assertEqual(200, len(report["runs"]))
+        self.assertEqual(200, report["scheduled_slots"])
+        self.assertEqual(200, report["accepted_observations"])
         self.assertTrue(report["complete"])
         self.assertEqual({"normal", "min-size"}, set(report["profiles"]))
         self.assertEqual("min-size", report["profiles"]["min-size"]["compile_mode"])

@@ -40,7 +40,7 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual("inconclusive", model)
         self.assertEqual([], spans)
 
-    def test_variable_size_delta_keeps_independent_left_and_right_gaps(self) -> None:
+    def test_variable_size_delta_is_inconclusive_without_coordinate_map(self) -> None:
         report = derive_stable_case_deltas(
             "left",
             [b"AAAA\x01\x02\x03\x04BBBB", b"AAAA\x01\x02\x03\x04BBBBX"],
@@ -51,14 +51,26 @@ class StabilityTests(unittest.TestCase):
             changed_axis="literal",
         )
 
-        self.assertEqual("observed", report["classification"])
-        self.assertEqual("aligned", report["coordinate_model"])
-        self.assertEqual(4, report["cross_pair_support"])
-        self.assertEqual(1, len(report["candidates"]))
-        self.assertNotEqual(
-            report["candidates"][0]["left_span"],
-            report["candidates"][0]["right_span"],
+        self.assertEqual("inconclusive", report["classification"])
+        self.assertEqual("aligned-repeat-coordinate-map-unverified", report["reason"])
+        self.assertEqual(0, report["cross_pair_support"])
+        self.assertEqual(0, report["evaluated_cross_pairs"])
+
+    def test_variable_case_sizes_align_once_after_repeat_validation(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"HEAD----TAIL", b"HEAD----TAIL"],
+            "right",
+            [b"HEAD++++TAILX", b"HEAD++++TAILX"],
+            [],
+            [],
+            changed_axis="literal",
         )
+
+        self.assertEqual("observed", report["classification"])
+        self.assertEqual(4, report["cross_pair_support"])
+        self.assertEqual(4, report["evaluated_cross_pairs"])
+        self.assertEqual("volatile-normalized-reference", report["support_basis"])
 
     def test_candidate_anchor_must_be_unique_in_every_observation(self) -> None:
         report = derive_stable_case_deltas(
@@ -71,8 +83,8 @@ class StabilityTests(unittest.TestCase):
             changed_axis="literal",
         )
 
-        self.assertEqual("no-surviving-candidate", report["classification"])
-        self.assertEqual("ambiguous", report["stable_delta_spans"][0]["anchor"]["status"])
+        self.assertEqual("inconclusive", report["classification"])
+        self.assertEqual("aligned-repeat-coordinate-map-unverified", report["reason"])
 
     def test_stable_delta_requires_all_cross_pairs_and_unique_anchors(self) -> None:
         left = [b"HEAD----TAIL", b"HEAD----TAIL", b"HEAD----TAIL"]
@@ -90,6 +102,8 @@ class StabilityTests(unittest.TestCase):
 
         self.assertEqual("observed", report["classification"])
         self.assertEqual(9, report["cross_pair_support"])
+        self.assertEqual(9, report["evaluated_cross_pairs"])
+        self.assertEqual("raw-pairwise-exact-offset", report["support_basis"])
         self.assertEqual(1, len(report["candidates"]))
         self.assertEqual("unknown", report["candidates"][0]["interpretation"])
 
@@ -155,6 +169,38 @@ class StabilityTests(unittest.TestCase):
 
         self.assertEqual("inconclusive", report["classification"])
         self.assertEqual("cross-pair-delta-not-identical", report["reason"])
+        self.assertEqual(2, report["cross_pair_support"])
+        self.assertEqual(4, report["evaluated_cross_pairs"])
+
+    def test_cross_pair_support_counts_agreement_not_evaluations(self) -> None:
+        report = derive_stable_case_deltas(
+            "control",
+            [b"HEAD----TAIL", b"HEAD----TAIL"],
+            "literal",
+            [b"HEAD++++TAIL", b"HEAD====TAIL"],
+            [],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual(4, report["required_cross_pair_support"])
+        self.assertEqual(2, report["cross_pair_support"])
+        self.assertEqual(4, report["evaluated_cross_pairs"])
+
+    def test_aligned_reference_is_not_replicated_as_cross_pair_support(self) -> None:
+        report = derive_stable_case_deltas(
+            "left",
+            [b"AAAA\x01BBBB", b"AAAA\x01BBBBX"],
+            "right",
+            [b"AAAA\x02BBBB", b"AAAA\x02BBBBX"],
+            [],
+            [],
+            changed_axis="literal",
+        )
+
+        self.assertEqual("inconclusive", report["classification"])
+        self.assertEqual(0, report["cross_pair_support"])
+        self.assertEqual(0, report["evaluated_cross_pairs"])
 
     def test_min_anchor_bytes_is_enforced(self) -> None:
         report = derive_stable_case_deltas(

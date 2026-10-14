@@ -11,13 +11,13 @@ from .literal_hypothesis import profile_fingerprint
 from .samples import assert_safe_output_directory
 
 
-RULE_FORMAT = "progress-r-frozen-assign-instruction-frame-v1"
-RULE_ID = "oe-12.2.15-assign-instruction-frame-candidate-v1"
-REQUIRED_AXES = ("presence", "procedure", "order", "operand")
+RULE_FORMAT = "progress-r-frozen-assign-instruction-frame-v2"
+RULE_ID = "oe-12.2.15-assign-instruction-frame-candidate-v2"
+REQUIRED_AXES = ("presence", "procedure", "order", "operand", "target")
 CONTROL_AXES = ("declaration", "procedure_name")
 COMPILE_MODES = ("normal", "min-size")
 CROSS_PAIR_SUPPORT = 100
-DERIVATION_CASE_COUNT = 8
+DERIVATION_CASE_COUNT = 10
 OBSERVATIONS_PER_CASE = 10
 HOLDOUT_OBSERVATIONS_PER_CASE = 20
 DERIVATION_CASE_IDS = {
@@ -27,15 +27,29 @@ DERIVATION_CASE_IDS = {
     "assign_instruction_two_ab",
     "assign_instruction_two_ba",
     "assign_instruction_two_swap",
+    "assign_instruction_two_target_swap",
+    "assign_instruction_three_aba",
     "assign_instruction_two_decl_reordered",
     "assign_instruction_one_renamed",
 }
-HOLDOUT_CASE_IDS = {"assign_instruction_h1_beta_cd", "assign_instruction_h2_alpha_dc"}
+HOLDOUT_CASE_IDS = {"assign_instruction_h1_one_beta", "assign_instruction_h2_three_bab"}
 EXPECTED_COMPARISONS = {
     "presence_none_one": ("assign_instruction_none", "assign_instruction_one_alpha", "presence", "derivation"),
     "procedure_alpha_beta": ("assign_instruction_one_alpha", "assign_instruction_one_beta", "procedure", "derivation"),
     "order_ab_ba": ("assign_instruction_two_ab", "assign_instruction_two_ba", "order", "derivation"),
     "operand_ab_swap": ("assign_instruction_two_ab", "assign_instruction_two_swap", "operand", "derivation"),
+    "target_ab_target_swap": (
+        "assign_instruction_two_ab",
+        "assign_instruction_two_target_swap",
+        "target",
+        "derivation",
+    ),
+    "count_two_three": (
+        "assign_instruction_two_ab",
+        "assign_instruction_three_aba",
+        "count",
+        "diagnostic",
+    ),
     "declaration_ab_reordered": (
         "assign_instruction_two_ab",
         "assign_instruction_two_decl_reordered",
@@ -342,7 +356,7 @@ def _validate_derivation_report(report: dict[str, object]) -> None:
     if report.get("result_class") != "metadata":
         raise ValueError("instruction-frame evidence report must remain metadata")
     manifest = report.get("manifest", {})
-    if manifest.get("format") != "controlled-abl-assign-instruction-frame-v1":
+    if manifest.get("format") != "controlled-abl-assign-instruction-frame-v2":
         raise ValueError("unsupported instruction-frame derivation manifest")
     derivation_cases = [item for item in manifest.get("cases", []) if item.get("role") == "derivation"]
     if (
@@ -444,7 +458,7 @@ def build_frozen_rule(
     holdouts = [item for item in holdout_manifest.get("cases", []) if item.get("role") == "holdout"]
     if len(holdouts) != 2 or {item.get("case_id") for item in holdouts} != HOLDOUT_CASE_IDS:
         raise ValueError("unexpected sealed instruction-frame holdouts")
-    if holdout_manifest.get("format") != "controlled-abl-assign-instruction-frame-holdout-v1":
+    if holdout_manifest.get("format") != "controlled-abl-assign-instruction-frame-holdout-v2":
         raise ValueError("unsupported instruction-frame holdout manifest")
     profiles = report.get("profiles", {})
     if set(profiles) != set(COMPILE_MODES):
