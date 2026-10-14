@@ -1,4 +1,6 @@
 from pathlib import Path
+from hashlib import sha256
+import json
 import tempfile
 import unittest
 
@@ -7,6 +9,7 @@ from progress_decompiler.corpus import (
     extract_source_procedures,
     index_corpus,
     inspect_corpus,
+    load_pair_manifest,
     match_corpus,
 )
 
@@ -15,6 +18,59 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class CorpusTests(unittest.TestCase):
+    def test_manifest_pairs_ambiguous_sources_by_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            r_code = root / "program.r"
+            source_p = root / "program.p"
+            source_w = root / "program.w"
+            r_code.write_bytes(b"r-code")
+            source_p.write_bytes(b"p-source")
+            source_w.write_bytes(b"w-source")
+            manifest = {
+                "format": "progress-r-corpus-pairs-v1",
+                "pairs": [
+                    {
+                        "r_code": "program.r",
+                        "source": "program.w",
+                        "r_code_sha256": sha256(r_code.read_bytes()).hexdigest(),
+                        "source_sha256": sha256(source_w.read_bytes()).hexdigest(),
+                    }
+                ],
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            files = index_corpus(root)
+            loaded = load_pair_manifest(root, files)
+            matching = match_corpus(files, manifest_pairs=loaded["pairs"])
+
+        self.assertEqual("validated", loaded["status"])
+        self.assertEqual("program.w", matching["pairs"][0]["source"])
+        self.assertEqual("manifest_v1", matching["pairs"][0]["matching_rule"])
+        self.assertEqual(["program.p"], matching["orphans"])
+
+    def test_manifest_rejects_hash_mismatch_and_path_escape(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "program.r").write_bytes(b"r-code")
+            (root / "program.p").write_bytes(b"source")
+            files = index_corpus(root)
+            manifest = {
+                "format": "progress-r-corpus-pairs-v1",
+                "pairs": [
+                    {
+                        "r_code": "../program.r",
+                        "source": "program.p",
+                        "r_code_sha256": "0" * 64,
+                        "source_sha256": "0" * 64,
+                    }
+                ],
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                load_pair_manifest(root, files)
+
     def test_matador_has_twelve_structural_procedure_names(self) -> None:
         procedures = extract_procedures(REPO_ROOT / "referencias" / "matador.r")
 
