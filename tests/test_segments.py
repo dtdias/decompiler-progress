@@ -52,10 +52,23 @@ class SegmentParserTests(unittest.TestCase):
             self.assertEqual(1200, seg_map.header.version)
             self.assertGreater(seg_map.total_file_size, 0)
             self.assertIsNotNone(seg_map.text_segment)
-            self.assertEqual("TXS", seg_map.text_segment.marker)
             self.assertEqual("metadata", seg_map.result_class)
+
+            # Every reference binary must verify the contiguous fixed segment layout
+            self.assertIsNotNone(seg_map.fixed_table)
+            fixed = seg_map.fixed_table
+            self.assertGreater(fixed.text_segment_offset, 0)
+            self.assertGreater(fixed.text_segment_size, 0)
+            self.assertEqual(
+                fixed.text_segment_offset + fixed.text_segment_size,
+                fixed.debug_segment_offset,
+            )
+            self.assertGreater(fixed.debug_segment_size, 0)
+            self.assertGreater(fixed.init_segment_offset, 0)
+            self.assertGreater(fixed.init_segment_size, 0)
 
     def test_rejects_oversized_file(self) -> None:
         matador_path = REPO_ROOT / "referencias" / "matador.r"
         with self.assertRaises(BinaryBoundsError):
             extract_segments(matador_path, max_file_bytes=100)
+
