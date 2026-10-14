@@ -11,7 +11,7 @@ from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
 
 
 RCODE_MAGIC = bytes.fromhex("09d3ce56")
-PROC_PATTERN = re.compile(rb"(?:MAIN|PROC)\s+([A-Za-z0-9_-]+)\s+[^\x00]*\x00+")
+RECORD_PATTERN = re.compile(rb"(?:MAIN|PROC|FUNC|TAB)\s+[^\x00\r\n]+\x00+")
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,18 @@ class SegmentRecord:
 
 
 @dataclass(frozen=True)
+class FixedSegmentTable:
+    text_segment_offset: int
+    text_segment_size: int
+    debug_segment_offset: int
+    debug_segment_size: int
+    init_segment_offset: int
+    init_segment_size: int
+    rule: str = "fixed_segment_header_v1"
+    confidence: str = "structural"
+
+
+@dataclass(frozen=True)
 class TextSegmentEvidence:
     offset: int
     marker: str
@@ -49,6 +61,7 @@ class SegmentMap:
     segments: tuple[SegmentRecord, ...]
     text_segment: TextSegmentEvidence | None
     total_file_size: int
+    fixed_table: FixedSegmentTable | None = None
     result_class: str = "metadata"
     claim: str = "Structural segment table extraction only; bytecodes are not interpreted."
 
@@ -61,6 +74,7 @@ class SegmentMap:
             "procedure_marker_count": self.procedure_marker_count,
             "segments": [asdict(item) for item in self.segments],
             "text_segment": asdict(self.text_segment) if self.text_segment else None,
+            "fixed_table": asdict(self.fixed_table) if self.fixed_table else None,
             "total_file_size": self.total_file_size,
         }
 
@@ -84,21 +98,34 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         version=version,
     )
 
-    # Search for procedure markers or fallback to offset table
-    proc_matches = list(PROC_PATTERN.finditer(data[: min(8192, total_size)]))
-    if proc_matches:
-        last_match = proc_matches[-1]
+    # Search for definition records (MAIN, PROC, FUNC, TAB)
+    records_matches = list(RECORD_PATTERN.finditer(data[: min(32768, total_size)]))
+    if records_matches:
+        last_match = records_matches[-1]
         seg_dir_start = (last_match.end() + 3) & ~3
     else:
-        # Fallback for minimal files without procedure declarations
         seg_dir_start = int.from_bytes(data[0x38:0x3c], "little") if total_size >= 0x40 else 0
 
     if seg_dir_start <= 0 or seg_dir_start >= total_size:
         seg_dir_start = 0
 
+    fixed_table: FixedSegmentTable | None = None
+    if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
+        v1, v2, v3, _ = struct.unpack("<IIII", data[seg_dir_start : seg_dir_start + 16])
+        s1, s2, s3, _ = struct.unpack("<IIII", data[seg_dir_start + 16 : seg_dir_start + 32])
+        if 0 < v1 < total_size and 0 < s1 < total_size and v1 + s1 == v2:
+            fixed_table = FixedSegmentTable(
+                text_segment_offset=v1,
+                text_segment_size=s1,
+                debug_segment_offset=v2,
+                debug_segment_size=s2,
+                init_segment_offset=v3,
+                init_segment_size=s3,
+            )
+
     records: list[SegmentRecord] = []
     if seg_dir_start > 0:
-        cur = seg_dir_start
+        cur = seg_dir_start + 32 if fixed_table else seg_dir_start
         max_scan = min(seg_dir_start + 512, total_size)
         while cur + 12 <= max_scan:
             v1, v2, v3 = struct.unpack("<III", data[cur : cur + 12])
@@ -120,10 +147,18 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
                     break
                 cur += 4
 
-    # Locate text segment (TXS marker)
-    txs_pos = data.find(b"TXS\x00")
+    # Locate text segment: prefer fixed table if verified, or search TXS marker
     text_segment = None
-    if txs_pos != -1:
+    txs_pos = data.find(b"TXS\x00")
+    if fixed_table is not None:
+        text_segment = TextSegmentEvidence(
+            offset=fixed_table.text_segment_offset,
+            marker="TXS" if txs_pos != -1 else "TXT_TABLE",
+            payload_size=fixed_table.text_segment_size,
+            rule="fixed_segment_header_v1",
+            confidence="structural",
+        )
+    elif txs_pos != -1:
         payload_size = None
         if txs_pos >= 4:
             size_candidate = int.from_bytes(data[txs_pos - 4 : txs_pos], "little")
@@ -137,12 +172,18 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
             confidence="structural",
         )
 
+    # Count procedures/functions declared
+    proc_func_count = sum(
+        1 for m in records_matches if m.group(0).startswith((b"PROC", b"FUNC"))
+    )
+
     return SegmentMap(
         header=header,
         segment_directory_offset=seg_dir_start,
-        procedure_marker_count=max(0, len(proc_matches) - 1) if proc_matches else 0,
+        procedure_marker_count=proc_func_count,
         segments=tuple(records),
         text_segment=text_segment,
+        fixed_table=fixed_table,
         total_file_size=total_size,
     )
 
