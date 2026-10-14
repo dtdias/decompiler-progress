@@ -2,6 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from progress_decompiler.binary_reader import BinaryBoundsError
 from progress_decompiler.r_code import extract_ascii_strings, inspect_r_code
 from progress_decompiler.report import build_inspection_report
 
@@ -37,3 +38,11 @@ class RCodeEvidenceTests(unittest.TestCase):
         self.assertEqual(64, len(metadata["header_hex"]) // 2)
         self.assertEqual(64, len(metadata["sha256"]))
         self.assertTrue(metadata["ascii_strings"])
+
+    def test_inspection_rejects_file_above_configured_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            r_code = Path(temporary_directory) / "sample.r"
+            r_code.write_bytes(b"ABCDE")
+
+            with self.assertRaises(BinaryBoundsError):
+                inspect_r_code(r_code, max_file_bytes=4)

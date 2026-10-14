@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 
@@ -68,21 +69,99 @@ def index_corpus(root: Path) -> list[CorpusFile]:
     return files
 
 
-def match_corpus(files: list[CorpusFile]) -> dict[str, object]:
-    """Pair only exact relative stems; leave multiple source candidates ambiguous."""
+def load_pair_manifest(root: Path, files: list[CorpusFile]) -> dict[str, object]:
+    """Load hash-pinned, explicit corpus pairs without choosing source candidates."""
+    path = root / "manifest.json"
+    if not path.is_file():
+        return {"status": "not_present", "pairs": []}
+    data = path.read_bytes()
+    try:
+        manifest = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"invalid corpus pair manifest: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("format") != "progress-r-corpus-pairs-v1":
+        raise ValueError("unsupported corpus pair manifest")
+    entries = manifest.get("pairs")
+    if not isinstance(entries, list):
+        raise ValueError("corpus pair manifest pairs must be a list")
+    by_path = {item.relative_path: item for item in files}
+    pairs: list[dict[str, str]] = []
+    selected: set[str] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"corpus pair manifest entry {index} must be an object")
+        r_code = _manifest_relative_path(entry.get("r_code"), index, "r_code")
+        source = _manifest_relative_path(entry.get("source"), index, "source")
+        r_code_hash = _manifest_sha256(entry.get("r_code_sha256"), index, "r_code_sha256")
+        source_hash = _manifest_sha256(entry.get("source_sha256"), index, "source_sha256")
+        if r_code in selected or source in selected:
+            raise ValueError(f"corpus pair manifest entry {index} reuses a file")
+        binary = by_path.get(r_code)
+        source_file = by_path.get(source)
+        if binary is None or binary.kind != "r_code":
+            raise ValueError(f"corpus pair manifest entry {index} has invalid r_code path")
+        if source_file is None or source_file.kind != "source":
+            raise ValueError(f"corpus pair manifest entry {index} has invalid source path")
+        if binary.sha256 != r_code_hash or source_file.sha256 != source_hash:
+            raise ValueError(f"corpus pair manifest entry {index} hash mismatch")
+        selected.update((r_code, source))
+        pairs.append({"r_code": r_code, "source": source, "matching_rule": "manifest_v1"})
+    return {
+        "status": "validated",
+        "path": "manifest.json",
+        "sha256": sha256(data).hexdigest(),
+        "pairs": pairs,
+    }
+
+
+def _manifest_relative_path(value: object, index: int, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"corpus pair manifest entry {index} {field} must be a non-empty path")
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"corpus pair manifest entry {index} {field} must be a relative path")
+    return path.as_posix()
+
+
+def _manifest_sha256(value: object, index: int, field: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError(f"corpus pair manifest entry {index} {field} must be a lowercase SHA-256")
+    return value
+
+
+def match_corpus(
+    files: list[CorpusFile],
+    *,
+    manifest_pairs: list[dict[str, str]] | None = None,
+) -> dict[str, object]:
+    """Pair manifest-pinned files first, then exact relative stems only."""
+    manifest_pairs = manifest_pairs or []
+    selected = {
+        path
+        for pair in manifest_pairs
+        for path in (pair["r_code"], pair["source"])
+    }
     grouped: dict[str, list[CorpusFile]] = {}
     for file in files:
+        if file.relative_path in selected:
+            continue
         stem = str(Path(file.relative_path).with_suffix("")).replace("\\", "/")
         grouped.setdefault(stem, []).append(file)
 
-    pairs: list[dict[str, str]] = []
+    pairs = list(manifest_pairs)
     ambiguous: list[dict[str, object]] = []
     orphans: list[str] = []
     for stem, group in sorted(grouped.items()):
         binaries = [file for file in group if file.kind == "r_code"]
         sources = [file for file in group if file.kind == "source"]
         if len(binaries) == 1 and len(sources) == 1:
-            pairs.append({"r_code": binaries[0].relative_path, "source": sources[0].relative_path})
+            pairs.append(
+                {
+                    "r_code": binaries[0].relative_path,
+                    "source": sources[0].relative_path,
+                    "matching_rule": "relative_stem_v1",
+                }
+            )
         elif binaries and sources:
             ambiguous.append(
                 {
@@ -160,7 +239,8 @@ def procedure_coverage(root: Path, matching: dict[str, object]) -> dict[str, obj
 
 def inspect_corpus(root: Path) -> dict[str, object]:
     files = index_corpus(root)
-    matching = match_corpus(files)
+    pair_manifest = load_pair_manifest(root, files)
+    matching = match_corpus(files, manifest_pairs=pair_manifest["pairs"])
     signature_pairs: list[dict[str, object]] = []
     for pair in matching["pairs"]:
         records = extract_proc_records(root / pair["r_code"])
@@ -192,6 +272,7 @@ def inspect_corpus(root: Path) -> dict[str, object]:
         "root": str(root.resolve()),
         "files": [asdict(file) for file in files],
         "matching": matching,
+        "pair_manifest": {key: value for key, value in pair_manifest.items() if key != "pairs"},
         "procedure_coverage": procedure_coverage(root, matching),
         "signature_coverage": {
             "procedure_count": len(signature_pairs),
