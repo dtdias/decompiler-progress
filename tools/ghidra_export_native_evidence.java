@@ -15,6 +15,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import ghidra.app.decompiler.DecompInterface;
+import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.disassemble.Disassembler;
 import ghidra.program.model.address.Address;
@@ -78,6 +80,13 @@ public class ghidra_export_native_evidence extends GhidraScript {
         return true;
     }
 
+    private static int littleEndianInt(byte[] data, int offset) {
+        return (data[offset] & 0xff)
+            | ((data[offset + 1] & 0xff) << 8)
+            | ((data[offset + 2] & 0xff) << 16)
+            | ((data[offset + 3] & 0xff) << 24);
+    }
+
     private static boolean isPrintable(byte value) {
         int unsigned = value & 0xff;
         return unsigned >= 0x20 && unsigned <= 0x7e;
@@ -113,6 +122,23 @@ public class ghidra_export_native_evidence extends GhidraScript {
             + ",\"length\":" + instruction.getLength()
             + ",\"flow\":" + quote(flow == null ? "" : flow.toString())
             + "}";
+    }
+
+    private String decompileFunction(Function function) {
+        DecompInterface decompiler = new DecompInterface();
+        try {
+            if (!decompiler.openProgram(currentProgram)) {
+                return "";
+            }
+            DecompileResults results = decompiler.decompileFunction(function, 60, monitor);
+            if (results == null || results.getDecompiledFunction() == null) {
+                return "";
+            }
+            return results.getDecompiledFunction().getC();
+        }
+        finally {
+            decompiler.dispose();
+        }
     }
 
     private List<String> rawStringJson(List<String> terms) throws Exception {
@@ -183,10 +209,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
             memory.getBytes(block.getStart(), bytes);
             // Raw 32-bit matches are candidates only; they are not typed references.
             for (int offset = 0; offset <= bytes.length - 4; offset++) {
-                int value = (bytes[offset] & 0xff)
-                    | ((bytes[offset + 1] & 0xff) << 8)
-                    | ((bytes[offset + 2] & 0xff) << 16)
-                    | ((bytes[offset + 3] & 0xff) << 24);
+                int value = littleEndianInt(bytes, offset);
                 if (!targetValues.contains(value)) {
                     continue;
                 }
@@ -197,6 +220,63 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 matches.add("{\"address\":"
                     + quote(block.getStart().add(offset).toString())
                     + ",\"target\":" + quote(targets.get(value))
+                    + ",\"bytes_hex\":" + quote(hex(context)) + "}");
+                if (matches.size() >= 2000) {
+                    return matches;
+                }
+            }
+        }
+        return matches;
+    }
+
+    private Map<Integer, String> rawPointerTargets(List<String> terms) throws Exception {
+        Map<Integer, String> targets = rawStringAddresses(terms);
+        Set<Integer> targetValues = new HashSet<>(targets.keySet());
+        Map<Integer, String> pointers = new HashMap<>();
+        Memory memory = currentProgram.getMemory();
+        for (MemoryBlock block : memory.getBlocks()) {
+            if (!block.isInitialized() || block.getSize() > Integer.MAX_VALUE) {
+                continue;
+            }
+            byte[] bytes = new byte[(int) block.getSize()];
+            memory.getBytes(block.getStart(), bytes);
+            for (int offset = 0; offset <= bytes.length - 4; offset++) {
+                int value = littleEndianInt(bytes, offset);
+                if (targetValues.contains(value)) {
+                    Address pointer = block.getStart().add(offset);
+                    pointers.put((int) pointer.getOffset(), targets.get(value));
+                }
+            }
+        }
+        return pointers;
+    }
+
+    private List<String> rawPointerXrefJson(List<String> terms) throws Exception {
+        List<String> matches = new ArrayList<>();
+        Map<Integer, String> pointers = rawPointerTargets(terms);
+        Set<Integer> pointerValues = new HashSet<>(pointers.keySet());
+        Memory memory = currentProgram.getMemory();
+        for (MemoryBlock block : memory.getBlocks()) {
+            if (!block.isInitialized() || !block.isExecute() || block.getSize() > Integer.MAX_VALUE) {
+                continue;
+            }
+            byte[] bytes = new byte[(int) block.getSize()];
+            memory.getBytes(block.getStart(), bytes);
+            // Pointer-chain matches are candidates only; they are not typed references.
+            for (int offset = 0; offset <= bytes.length - 4; offset++) {
+                int value = littleEndianInt(bytes, offset);
+                if (!pointerValues.contains(value)) {
+                    continue;
+                }
+                int contextStart = Math.max(0, offset - 8);
+                int contextEnd = Math.min(bytes.length, offset + 12);
+                byte[] context = new byte[contextEnd - contextStart];
+                System.arraycopy(bytes, contextStart, context, 0, context.length);
+                matches.add("{\"address\":"
+                    + quote(block.getStart().add(offset).toString())
+                    + ",\"pointer\":"
+                    + quote(String.format(Locale.ROOT, "%08x", value))
+                    + ",\"target\":" + quote(pointers.get(value))
                     + ",\"bytes_hex\":" + quote(hex(context)) + "}");
                 if (matches.size() >= 2000) {
                     return matches;
@@ -252,8 +332,10 @@ public class ghidra_export_native_evidence extends GhidraScript {
         }
         List<String> rawStrings = rawStringJson(terms);
         List<String> rawXrefs = rawXrefJson(terms);
+        List<String> rawPointerXrefs = rawPointerXrefJson(terms);
 
         List<String> instructions = new ArrayList<>();
+        Function targetFunction = null;
         if (!addressText.isEmpty()) {
             Address requestedAddress = toAddr(addressText);
             Instruction instruction = listing.getInstructionAt(requestedAddress);
@@ -268,6 +350,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
                     instruction = listing.getInstructionContaining(requestedAddress);
                 }
             }
+            targetFunction = listing.getFunctionContaining(requestedAddress);
             for (int index = 0; instruction != null && index < 16; index++) {
                 instructions.add(instructionJson(instruction));
                 instruction = listing.getInstructionAfter(instruction.getAddress());
@@ -278,6 +361,16 @@ public class ghidra_export_native_evidence extends GhidraScript {
             writer.write("{\n");
             writer.write("  \"program\": " + quote(currentProgram.getName()) + ",\n");
             writer.write("  \"image_base\": " + quote(currentProgram.getImageBase().toString()) + ",\n");
+            writer.write("  \"target_function\": ");
+            if (targetFunction == null) {
+                writer.write("null,\n");
+            }
+            else {
+                writer.write("{\"name\":" + quote(targetFunction.getName())
+                    + ",\"entry\":" + quote(targetFunction.getEntryPoint().toString())
+                    + ",\"size\":" + targetFunction.getBody().getNumAddresses()
+                    + ",\"pseudocode\":" + quote(decompileFunction(targetFunction)) + "},\n");
+            }
             writer.write("  \"matching_functions\": [\n");
             writer.write(String.join(",\n", matchingFunctions));
             writer.write("\n  ],\n");
@@ -289,6 +382,9 @@ public class ghidra_export_native_evidence extends GhidraScript {
             writer.write("\n  ],\n");
             writer.write("  \"raw_xrefs\": [\n");
             writer.write(String.join(",\n", rawXrefs));
+            writer.write("\n  ],\n");
+            writer.write("  \"raw_pointer_xrefs\": [\n");
+            writer.write(String.join(",\n", rawPointerXrefs));
             writer.write("\n  ],\n");
             writer.write("  \"instructions\": [\n");
             writer.write(String.join(",\n", instructions));
