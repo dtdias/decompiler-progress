@@ -413,6 +413,25 @@ def _direct_diff_signature(
     ]
 
 
+def _mask_volatile(data: bytes, spans: list[ByteSpan]) -> bytes:
+    masked = bytearray(data)
+    for span in spans:
+        start = max(0, span.start)
+        end = min(len(masked), span.end)
+        if start < end:
+            masked[start:end] = b"\x00" * (end - start)
+    return bytes(masked)
+
+
+def _observations_match_reference(
+    observations: list[bytes],
+    reference: bytes,
+    volatile: list[ByteSpan],
+) -> bool:
+    expected = _mask_volatile(reference, volatile)
+    return all(_mask_volatile(observation, volatile) == expected for observation in observations)
+
+
 def derive_stable_case_deltas(
     left_case: str,
     left_observations: list[bytes],
@@ -425,7 +444,7 @@ def derive_stable_case_deltas(
     min_anchor_bytes: int = 4,
     comparison_id: str | None = None,
 ) -> dict[str, object]:
-    """Keep identical aligned deltas supported by every cross-pair."""
+    """Keep identical raw-pair deltas supported by every cross-pair."""
     if min_anchor_bytes < 1:
         raise ValueError("min_anchor_bytes must be positive")
     required_cross_pair_support = len(left_observations) * len(right_observations)
@@ -439,6 +458,8 @@ def derive_stable_case_deltas(
             "changed_axis": changed_axis,
             "required_cross_pair_support": required_cross_pair_support,
             "cross_pair_support": 0,
+            "evaluated_cross_pairs": 0,
+            "support_basis": "no-pairs",
             "candidates": [],
             "stable_delta_spans": [],
             "interpretation": "unknown",
@@ -458,45 +479,101 @@ def derive_stable_case_deltas(
             "changed_axis": changed_axis,
             "required_cross_pair_support": required_cross_pair_support,
             "cross_pair_support": 0,
+            "evaluated_cross_pairs": 0,
+            "support_basis": "no-pairs-alignment-inconclusive",
             "candidates": [],
             "stable_delta_spans": [],
             "interpretation": "unknown",
         }
+    if left_alignment.model == "aligned" or right_alignment.model == "aligned":
+        return {
+            "classification": "inconclusive",
+            "reason": "aligned-repeat-coordinate-map-unverified",
+            "left_case": left_case,
+            "right_case": right_case,
+            "comparison_id": comparison_id,
+            "changed_axis": changed_axis,
+            "required_cross_pair_support": required_cross_pair_support,
+            "cross_pair_support": 0,
+            "evaluated_cross_pairs": 0,
+            "support_basis": "aligned-repeat-not-admitted",
+            "candidates": [],
+            "stable_delta_spans": [],
+            "coordinate_model": "aligned",
+            "interpretation": "unknown",
+        }
     left = left_alignment.reference
     right = right_alignment.reference
-    effective_left_volatile = (
-        _merge_spans(list(left_alignment.volatile) + list(left_volatile))
-        if left_alignment.model == "aligned"
-        else list(left_volatile)
-    )
-    effective_right_volatile = (
-        _merge_spans(list(right_alignment.volatile) + list(right_volatile))
-        if right_alignment.model == "aligned"
-        else list(right_volatile)
-    )
+    effective_left_volatile = list(left_volatile)
+    effective_right_volatile = list(right_volatile)
     candidates: list[dict[str, object]] = []
-    direct_offset_comparison = (
-        left_alignment.model == right_alignment.model == "exact-offset"
-        and len(left) == len(right)
-    )
-    if direct_offset_comparison:
-        all_signatures = [
-            _direct_diff_signature(raw_left, raw_right, left_volatile, right_volatile)
-            for raw_left in left_observations
-            for raw_right in right_observations
-        ]
-    else:
+    if len(left) != len(right):
+        if not _observations_match_reference(left_observations, left, left_volatile):
+            return {
+                "classification": "inconclusive",
+                "reason": "left-repeat-stable-bytes-disagree",
+                "left_case": left_case,
+                "right_case": right_case,
+                "comparison_id": comparison_id,
+                "changed_axis": changed_axis,
+                "required_cross_pair_support": required_cross_pair_support,
+                "cross_pair_support": 0,
+                "evaluated_cross_pairs": 0,
+                "support_basis": "variable-size-repeat-validation",
+                "candidates": [],
+                "stable_delta_spans": [],
+                "interpretation": "unknown",
+            }
+        if not _observations_match_reference(right_observations, right, right_volatile):
+            return {
+                "classification": "inconclusive",
+                "reason": "right-repeat-stable-bytes-disagree",
+                "left_case": left_case,
+                "right_case": right_case,
+                "comparison_id": comparison_id,
+                "changed_axis": changed_axis,
+                "required_cross_pair_support": required_cross_pair_support,
+                "cross_pair_support": 0,
+                "evaluated_cross_pairs": 0,
+                "support_basis": "variable-size-repeat-validation",
+                "candidates": [],
+                "stable_delta_spans": [],
+                "interpretation": "unknown",
+            }
         canonical_signature = _diff_signature(
             left,
             right,
             effective_left_volatile,
             effective_right_volatile,
         )
+        all_signatures = [canonical_signature] * required_cross_pair_support
+        evaluated_cross_pairs = required_cross_pair_support
+        support_basis = "volatile-normalized-reference"
+    else:
         all_signatures = [
-            canonical_signature
-            for _ in range(required_cross_pair_support)
+            _direct_diff_signature(raw_left, raw_right, left_volatile, right_volatile)
+            for raw_left in left_observations
+            for raw_right in right_observations
         ]
-    if not all_signatures or any(signature != all_signatures[0] for signature in all_signatures[1:]):
+        evaluated_cross_pairs = len(all_signatures)
+        support_basis = "raw-pairwise-exact-offset"
+    signature_counts: dict[tuple[tuple[object, ...], ...], int] = {}
+    signature_values: dict[tuple[tuple[object, ...], ...], list[tuple[str, int, int, int, int, bytes, bytes]]] = {}
+    for signature in all_signatures:
+        key = tuple(signature)
+        signature_counts[key] = signature_counts.get(key, 0) + 1
+        signature_values.setdefault(key, signature)
+    winning_key, winning_support = max(
+        signature_counts.items(),
+        key=lambda item: item[1],
+        default=((), 0),
+    )
+    winning_signature = signature_values.get(winning_key, [])
+    if (
+        not all_signatures
+        or winning_support != required_cross_pair_support
+        or len(signature_counts) != 1
+    ):
         return {
             "classification": "inconclusive",
             "reason": "cross-pair-delta-not-identical",
@@ -505,13 +582,15 @@ def derive_stable_case_deltas(
             "comparison_id": comparison_id,
             "changed_axis": changed_axis,
             "required_cross_pair_support": required_cross_pair_support,
-            "cross_pair_support": len(all_signatures),
+            "cross_pair_support": winning_support,
+            "evaluated_cross_pairs": evaluated_cross_pairs,
+            "support_basis": support_basis,
             "candidates": [],
             "stable_delta_spans": [],
             "interpretation": "unknown",
         }
     stable_delta_spans: list[dict[str, object]] = []
-    for operation, left_start, left_end, right_start, right_end, removed, added in all_signatures[0]:
+    for operation, left_start, left_end, right_start, right_end, removed, added in winning_signature:
         anchor = _anchor_info(
             left,
             right,
@@ -547,8 +626,8 @@ def derive_stable_case_deltas(
             "right_span": {"start": right_start, "end": right_end},
             "removed_hex": removed.hex()[:256],
             "added_hex": added.hex()[:256],
-            "cross_pair_support": len(all_signatures),
-            "required_cross_pair_support": len(all_signatures),
+            "cross_pair_support": winning_support,
+            "required_cross_pair_support": required_cross_pair_support,
             "classification": "anchored_candidate" if anchor["status"] == "unique" else "stable_delta_span",
             "anchor": anchor,
             "interpretation": "unknown",
@@ -563,13 +642,13 @@ def derive_stable_case_deltas(
         "comparison_id": comparison_id,
         "changed_axis": changed_axis,
         "required_cross_pair_support": required_cross_pair_support,
-        "cross_pair_support": len(all_signatures),
+        "cross_pair_support": winning_support,
+        "evaluated_cross_pairs": evaluated_cross_pairs,
+        "support_basis": support_basis,
         "candidates": candidates,
         "stable_delta_spans": stable_delta_spans,
-        "coordinate_model": "aligned"
-        if left_alignment.model == "aligned"
-        or right_alignment.model == "aligned"
-        or len(left) != len(right)
-        else "exact-offset",
+        "coordinate_model": "exact-offset"
+        if len(left) == len(right)
+        else "exact-offset-cross-case-size",
         "interpretation": "unknown",
     }
