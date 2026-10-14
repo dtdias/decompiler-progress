@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
 
 PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]{4,}")
 
@@ -32,18 +33,29 @@ def extract_ascii_strings(data: bytes, minimum_length: int = 4, limit: int = 200
     return evidence, len(matches) > limit
 
 
-def inspect_r_code(path: Path, header_bytes: int = 64, string_limit: int = 200) -> dict[str, object]:
+def inspect_r_code(
+    path: Path,
+    header_bytes: int = 64,
+    string_limit: int = 200,
+    *,
+    max_file_bytes: int = DEFAULT_MAX_BINARY_BYTES,
+) -> dict[str, object]:
     """Produce bounded static evidence from untrusted R-code; never execute it."""
     if header_bytes < 1:
         raise ValueError("header_bytes must be positive")
-    data = path.read_bytes()
+    binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
+    data = binary.data
     strings, truncated = extract_ascii_strings(data, limit=string_limit)
     return {
-        "path": str(path.resolve()),
+        "path": str(binary.path),
         "size": len(data),
         "sha256": sha256(data).hexdigest(),
         "header_hex": data[:header_bytes].hex(),
         "ascii_strings": [asdict(item) for item in strings],
         "ascii_strings_truncated": truncated,
         "text_encoding": "not_assumed",
+        "reader": {
+            "rule": "bounded_binary_reader_v1",
+            "max_file_bytes": max_file_bytes,
+        },
     }
