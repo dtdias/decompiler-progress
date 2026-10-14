@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
+from ..binary_diff import diff_r_code
 from ..config import AppConfig, ConfigLoadResult, load_config, save_config
 from ..inspection_service import collect_r_code_inputs
 from ..models import InputCollection, InspectionProgress, InspectionResult
@@ -77,7 +78,9 @@ class MainWindow(QMainWindow):
             input_actions.addWidget(button)
         input_actions.addStretch(1)
         self.settings_button = QPushButton("Configurações...")
+        self.help_button = QPushButton("Ajuda")
         input_actions.addWidget(self.settings_button)
+        input_actions.addWidget(self.help_button)
         layout.addLayout(input_actions)
 
         self.input_table = QTableView()
@@ -127,11 +130,15 @@ class MainWindow(QMainWindow):
         self.details = QTabWidget()
         self.metadata_view = self._read_only_text()
         self.symbols_view = self._read_only_text()
+        self.code_view = self._read_only_text()
         self.references_view = self._read_only_text()
+        self.diff_view = self._read_only_text()
         self.errors_view = self._read_only_text()
         self.details.addTab(self.metadata_view, "Metadados")
         self.details.addTab(self.symbols_view, "Símbolos")
-        self.details.addTab(self.references_view, "Referências")
+        self.details.addTab(self.code_view, "Código .p")
+        self.details.addTab(self.references_view, "Referências (pasta inteira)")
+        self.details.addTab(self.diff_view, "Diferenças")
         self.details.addTab(self.errors_view, "Erros")
         splitter.addWidget(self.details)
         self.log_view = self._read_only_text()
@@ -147,6 +154,7 @@ class MainWindow(QMainWindow):
         self.remove_button.clicked.connect(self._remove_selected)
         self.clear_button.clicked.connect(self._clear_inputs)
         self.settings_button.clicked.connect(self._open_settings)
+        self.help_button.clicked.connect(self._show_help)
         self.analyze_button.clicked.connect(self._start_analysis)
         self.cancel_button.clicked.connect(self._cancel_analysis)
         self.open_output_button.clicked.connect(self._open_output)
@@ -156,6 +164,7 @@ class MainWindow(QMainWindow):
     def _read_only_text() -> QPlainTextEdit:
         view = QPlainTextEdit()
         view.setReadOnly(True)
+        view.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 12px;")
         return view
 
     def _add_files(self) -> None:
@@ -299,31 +308,299 @@ class MainWindow(QMainWindow):
         self.cancel_button.setEnabled(running)
 
     def _show_selected_details(self, *_args) -> None:
-        selected = self.input_table.selectionModel().selectedRows()
-        if not selected:
+        selected_indexes = self.input_table.selectionModel().selectedRows()
+        if not selected_indexes:
             return
-        row = self._model.row(selected[0].row())
+        selected_rows = [self._model.row(index.row()) for index in selected_indexes]
+        selected_paths = [row.path for row in selected_rows if row is not None]
+
+        if len(selected_paths) == 2:
+            self.diff_view.setPlainText(self._format_diff_tab(selected_paths, self._results))
+            self.metadata_view.setPlainText(
+                f"Modo de comparação diferencial ativo (2 arquivos selecionados):\n\n"
+                f"1: {selected_paths[0]}\n"
+                f"2: {selected_paths[1]}\n\n"
+                f"Consulte a aba 'Diferenças' para o mapa de hunks binários."
+            )
+            return
+
+        row = selected_rows[0] if selected_rows else None
         if row is None:
             return
         result = self._results.get(row.path.resolve())
         if result is None:
             self._clear_details()
-            self.metadata_view.setPlainText(str(row.path))
+            self.metadata_view.setPlainText(f"Arquivo selecionado: {row.path}\nStatus: Pendente de análise.")
             return
         report = result.report or {}
         self.metadata_view.setPlainText(json.dumps(report.get("r_code_metadata", {}), indent=2, ensure_ascii=False))
         procedures = report.get("procedures", [])
         self.symbols_view.setPlainText(json.dumps(procedures, indent=2, ensure_ascii=False))
-        self.references_view.setPlainText(json.dumps(report.get("corpus", {}), indent=2, ensure_ascii=False))
+        self.code_view.setPlainText(self._format_code_tab(row.path, result))
+        self.references_view.setPlainText(self._format_references_tab(row.path, result))
+        self.diff_view.setPlainText(self._format_diff_tab(selected_paths, self._results))
         self.errors_view.setPlainText(result.error or "Nenhum erro.")
         self.open_output_button.setEnabled(result.report_path is not None)
         self.export_button.setEnabled(result.report is not None)
 
     def _clear_details(self) -> None:
-        for view in (self.metadata_view, self.symbols_view, self.references_view, self.errors_view):
+        for view in (
+            self.metadata_view,
+            self.symbols_view,
+            self.code_view,
+            self.references_view,
+            self.diff_view,
+            self.errors_view,
+        ):
             view.clear()
         self.open_output_button.setEnabled(False)
         self.export_button.setEnabled(False)
+
+    def _show_help(self) -> None:
+        QMessageBox.information(
+            self,
+            "Sobre — Progress R Inspector",
+            "Progress R Inspector v0.1.0\n\n"
+            "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
+            "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
+            "• Corpus de referência: A pasta 'referencias/' é acessada em modo somente-leitura.\n"
+            "• Status atual (Fase 1 - MVP): Classificação de resultado 'metadata'. O gate de prova de opcodes permanece bloqueado para descompilação funcional.\n"
+            "• Codificação de saída: CP850 obrigatório para qualquer código emitido.",
+        )
+
+    def _format_code_tab(self, path: Path, result: InspectionResult | None) -> str:
+        if result is None or result.report is None:
+            return "/* Selecione e analise um arquivo .r para visualizar o código ABL reconstruído ou esqueleto de metadados. */"
+        report = result.report
+        reconstructed = report.get("reconstructed_abl")
+        if reconstructed:
+            return str(reconstructed)
+
+        result_class = result.result_class or report.get("result_class", "metadata")
+        procedures = report.get("procedures", [])
+        lines = [
+            "/* =========================================================================",
+            " * PROGRESS R-CODE INSPECTOR — CÓDIGO FONTE ABL",
+            f" * Arquivo: {path.name}",
+            f" * Caminho completo: {path}",
+            f" * Classe de resultado: {result_class}",
+            " * Status: NÃO RECONSTRUÍDO (Metadata Only)",
+            " *",
+            " * Restrição Técnica (PRD Seção 1, RF-08):",
+            " * O gate de comprovação de opcodes para reconstrução funcional permanece bloqueado.",
+            " * Este software opera estritamente como inspetor estrutural e extrator de metadados.",
+            " * Nomes de procedure e strings isoladas NÃO são emitidos como descompilação funcional.",
+            " * ========================================================================= */",
+            "",
+        ]
+        if procedures:
+            lines.append(f"/* PROCEDURES ESTRUTURALMENTE DETECTADAS ({len(procedures)}): */")
+            lines.append("/* (Apenas nomes e assinaturas extraídos de marcadores binários NUL+PROC; corpos não recuperados) */\n")
+            for proc in procedures:
+                name = proc.get("name", "desconhecido")
+                offset = proc.get("offset", "?")
+                rule = proc.get("rule", "?")
+                confidence = proc.get("confidence", "?")
+                lines.append(f"PROCEDURE {name}:")
+                lines.append(f"    /* Offset: {offset} | Regra: {rule} | Confiança: {confidence} */")
+                lines.append("    /* [CORPO NÃO RECUPERADO - PROVA DE OPCODE INCONCLUSIVA] */")
+                lines.append("END PROCEDURE.\n")
+        else:
+            lines.append("/* Nenhuma procedure com marcador NUL+PROC identificada neste arquivo. */")
+        return "\n".join(lines)
+
+    def _format_references_tab(self, path: Path, result: InspectionResult | None) -> str:
+        if result is None or result.report is None:
+            return "Selecione e analise um arquivo para inspecionar a relação com a pasta de referências."
+        corpus = result.report.get("corpus", {})
+        if not corpus:
+            return "Metadados do corpus de referência não disponíveis."
+
+        root = corpus.get("root", "N/A")
+        r_count = corpus.get("r_code_count", 0)
+        source_count = corpus.get("source_count", 0)
+        matching = corpus.get("matching", {})
+        pairs = matching.get("pairs", [])
+        ambiguous = matching.get("ambiguous", [])
+        orphans = matching.get("orphans", [])
+        proc_cov = corpus.get("procedure_coverage", {})
+
+        current_name = path.name.casefold()
+        current_stem = path.stem.casefold()
+        file_pair = None
+        for pair in pairs:
+            pair_r = Path(pair.get("r_code", "")).name.casefold()
+            if pair_r == current_name or Path(pair.get("r_code", "")).stem.casefold() == current_stem:
+                file_pair = pair
+                break
+
+        lines = [
+            "=== PASTA DE REFERÊNCIAS (CORPUS COMPLETO) ===",
+            f"Diretório raiz: {root}",
+            f"Total de binários .r: {r_count}",
+            f"Total de fontes .p/.w: {source_count}",
+            "",
+            "--- PAR CORRESPONDENTE A ESTE ARQUIVO ---",
+        ]
+        if file_pair:
+            lines.append(f"  Binário R-code: {file_pair.get('r_code')}")
+            lines.append(f"  Fonte Oráculo:  {file_pair.get('source')}")
+            lines.append(f"  Regra pareamento: {file_pair.get('matching_rule')}")
+        else:
+            lines.append(f"  Nenhum par correspondente direto no corpus para '{path.name}'.")
+
+        lines.append(f"\n--- TODOS OS PARES RESOLVIDOS NO CORPUS ({len(pairs)}) ---")
+        for pair in pairs:
+            lines.append(f"  • {pair.get('r_code')} <--> {pair.get('source')} (regra: {pair.get('matching_rule')})")
+
+        if ambiguous:
+            lines.append(f"\n--- ARQUIVOS AMBÍGUOS / CONFLITOS ({len(ambiguous)}) ---")
+            for item in ambiguous:
+                lines.append(f"  • Stem: {item.get('stem')}")
+                lines.append(f"    R-code: {', '.join(item.get('r_code', []))}")
+                lines.append(f"    Fontes: {', '.join(item.get('sources', []))}")
+
+        if orphans:
+            lines.append(f"\n--- ARQUIVOS ÓRFÃOS ({len(orphans)}) ---")
+            for orphan in orphans:
+                lines.append(f"  • {orphan}")
+
+        lines.append("\n--- COBERTURA GERAL DE PROCEDURES ---")
+        lines.append(f"Total procedures declaradas nos fontes: {proc_cov.get('source_procedure_count', 0)}")
+        lines.append(f"Total marcadores no R-code: {proc_cov.get('r_code_marker_count', 0)}")
+        lines.append(f"Total de nomes confirmados em pares: {proc_cov.get('confirmed_name_count', 0)}")
+        return "\n".join(lines)
+
+    def _format_diff_tab(self, selected_paths: list[Path], results: dict[Path, InspectionResult]) -> str:
+        if not selected_paths:
+            return "Selecione um arquivo .r analisado (ou dois arquivos para diff binário)."
+
+        if len(selected_paths) == 2:
+            p1, p2 = selected_paths[0], selected_paths[1]
+            try:
+                diff_data = diff_r_code(p1, p2)
+            except Exception as error:
+                return f"Erro ao calcular diff binário entre '{p1.name}' e '{p2.name}':\n{error}"
+
+            left = diff_data["left"]
+            right = diff_data["right"]
+            limits = diff_data["limits"]
+            hunks = diff_data["hunks"]
+            truncated = diff_data.get("hunks_truncated", False)
+
+            lines = [
+                "=== COMPARAÇÃO DIFERENCIAL DE BYTES (R-CODE) ===",
+                f"Arquivo A (Esq): {left['path']}",
+                f"  Tamanho: {left['size']} bytes | SHA-256: {left['sha256']}",
+                f"  Procedures identificadas: {left['procedure_count']}",
+                f"Arquivo B (Dir): {right['path']}",
+                f"  Tamanho: {right['size']} bytes | SHA-256: {right['sha256']}",
+                f"  Procedures identificadas: {right['procedure_count']}",
+                "",
+                f"Unidade de comparação: blocos de {limits['comparison_block_bytes']} bytes",
+                f"Total de diferenças (hunks): {len(hunks)}" + (" [TRUNCADO NO LIMITE]" if truncated else ""),
+                "Classificação: Byte differential evidence only; hunks are not opcode interpretations.",
+                "=" * 60,
+                "",
+            ]
+            if not hunks:
+                lines.append("Nenhuma diferença de bytes encontrada entre os dois arquivos.")
+            else:
+                for idx, hunk in enumerate(hunks, 1):
+                    lines.append(f"[Hunk {idx}] Operação: {hunk['operation'].upper()}")
+                    lines.append(
+                        f"  Offset A: 0x{hunk['left_offset']:06x} ({hunk['left_offset']}) | "
+                        f"Offset B: 0x{hunk['right_offset']:06x} ({hunk['right_offset']})"
+                    )
+                    lines.append(
+                        f"  Tamanho A: {hunk['removed_size']} byte(s) | "
+                        f"Tamanho B: {hunk['added_size']} byte(s)"
+                    )
+                    if hunk["left_proc_names"]:
+                        lines.append(f"  Procedures sobrepostas em A: {', '.join(hunk['left_proc_names'])}")
+                    if hunk["right_proc_names"]:
+                        lines.append(f"  Procedures sobrepostas em B: {', '.join(hunk['right_proc_names'])}")
+                    if hunk["removed_hex"]:
+                        hex_snip = hunk["removed_hex"][:64] + ("..." if len(hunk["removed_hex"]) > 64 else "")
+                        lines.append(f"  Bytes A (hex): {hex_snip}")
+                    if hunk["added_hex"]:
+                        hex_snip = hunk["added_hex"][:64] + ("..." if len(hunk["added_hex"]) > 64 else "")
+                        lines.append(f"  Bytes B (hex): {hex_snip}")
+                    lines.append("-" * 40)
+            return "\n".join(lines)
+
+        path = selected_paths[0]
+        result = results.get(path.resolve())
+        if result is None or result.report is None:
+            return "Selecione e analise um arquivo para inspecionar diferenças com o fonte de referência."
+
+        corpus = result.report.get("corpus", {})
+        proc_cov_pairs = corpus.get("procedure_coverage", {}).get("pairs", [])
+        sig_cov_pairs = corpus.get("signature_coverage", {}).get("pairs", [])
+
+        target_name = path.name.casefold()
+        target_stem = path.stem.casefold()
+        matching_proc_pair = None
+        for pair in proc_cov_pairs:
+            pair_r = Path(pair.get("r_code", "")).name.casefold()
+            if pair_r == target_name or Path(pair.get("r_code", "")).stem.casefold() == target_stem:
+                matching_proc_pair = pair
+                break
+
+        if not matching_proc_pair:
+            return (
+                f"Nenhum arquivo fonte de referência (.p/.w) pareado foi localizado no corpus para '{path.name}'.\n\n"
+                "(Dica: Para comparar dois arquivos binários .r, selecione ambos na lista com Ctrl+Clique)."
+            )
+
+        confirmed = matching_proc_pair.get("confirmed_names", [])
+        without_marker = matching_proc_pair.get("source_names_without_marker", [])
+        without_source = matching_proc_pair.get("marker_names_without_source", [])
+
+        lines = [
+            "=== COMPARAÇÃO ESTRUTURAL: R-CODE vs FONTE ORÁCULO ===",
+            f"Binário R-code: {matching_proc_pair.get('r_code')}",
+            f"Fonte de Referência (Oráculo): {matching_proc_pair.get('source_oracle')}",
+            f"Total de procedures declaradas no fonte: {matching_proc_pair.get('source_procedure_count')}",
+            f"Total de marcadores NUL+PROC no R-code: {matching_proc_pair.get('r_code_marker_count')}",
+            "",
+            f"[✓] Procedures Confirmadas em Ambos ({len(confirmed)}):",
+        ]
+        for name in confirmed:
+            lines.append(f"  • {name}")
+
+        if without_marker:
+            lines.append(f"\n[?] Declaradas no Fonte mas sem Marcador no R-code ({len(without_marker)}):")
+            for name in without_marker:
+                lines.append(f"  • {name}")
+
+        if without_source:
+            lines.append(f"\n[!] Marcadores no R-code sem Declaração no Fonte ({len(without_source)}):")
+            for name in without_source:
+                lines.append(f"  • {name}")
+
+        file_sig_pairs = [
+            item for item in sig_cov_pairs
+            if Path(item.get("r_code", "")).name.casefold() == target_name
+            or Path(item.get("r_code", "")).stem.casefold() == target_stem
+        ]
+        if file_sig_pairs:
+            lines.append(f"\n--- ASSINATURAS E PARÂMETROS COMPARADOS ({len(file_sig_pairs)} procedures) ---")
+            for sig in file_sig_pairs:
+                proc_name = sig.get("procedure")
+                matched = sig.get("matched_parameter_count", 0)
+                r_total = sig.get("r_code_parameter_count", 0)
+                s_total = sig.get("source_parameter_count", 0)
+                offset = sig.get("r_code_offset", 0)
+                malformed = sig.get("malformed_fields", [])
+                lines.append(
+                    f"  • Procedure '{proc_name}' (offset 0x{offset:04x}): "
+                    f"{matched}/{r_total} parâmetros correspondentes ao fonte ({s_total} no fonte)"
+                )
+                if malformed:
+                    lines.append(f"    Campos malformados preservados: {', '.join(malformed)}")
+
+        return "\n".join(lines)
 
     def _current_settings(self) -> AppConfig:
         output_text = self.output_edit.text().strip()
