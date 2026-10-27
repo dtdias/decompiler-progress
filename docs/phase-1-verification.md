@@ -22,6 +22,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Inno Setup script at `packaging/installer.iss` and release script at `packaging/build_release.ps1`.
 - Bounded 256-byte hexdump with offsets and ASCII rendering; bytes remain non-semantic evidence.
 - Desktop settings persist the R-code profile and optional OpenEdge executable/version without invoking OpenEdge.
+- Queue rows expose file size, detected version/codepage, current stage, and honest result class.
 
 ## Verification
 
