@@ -34,4 +34,4 @@ This log records static, reproducible observations about untrusted R-code bytes.
 
 - `fixed_segment_header_v1` is accepted only when text, debug, and init ranges stay fully within the input and text ends at debug start.
 - `segment_directory_entry_v1` is accepted only when its full `offset + size` range stays within the input.
-- Out-of-bounds candidates are ignored as untrusted metadata; they are never exposed as structural evidence.
+- Out-of-bounds candidates are ignored as untrusted metadata; they are never exposed as structural evidence. Rejected fixed-header candidates emit a report diagnostic.
