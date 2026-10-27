@@ -112,7 +112,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 ### Configuração persistente
 
 - O arquivo de configuração do usuário deve ser `%APPDATA%\ProgressRInspector\config.json`.
-- A configuração deve conter, no mínimo, `output_directory`, `references_directory`, `recursive_scan`, `rcode_profile`, `conflict_policy`, `openedge_executable`, `openedge_version` e `output_encoding`.
+- A configuração distribuída deve conter, no mínimo, `output_directory`, `recursive_scan`, `rcode_profile`, `conflict_policy`, `openedge_executable`, `openedge_version` e `output_encoding`. O corpus interno não integra esta configuração.
 - `output_directory` padrão deve ser `C:\`; se o sistema não tiver permissão de escrita, informar erro claro e não escolher outro destino silenciosamente.
 - O caminho do corpus interno não integra a configuração distribuída; ferramentas de pesquisa o recebem explicitamente fora da interface final.
 - Primeira execução deve criar configuração com defaults. Configuração ausente ou inválida deve restaurar defaults, registrar diagnóstico e permitir correção pela interface.
