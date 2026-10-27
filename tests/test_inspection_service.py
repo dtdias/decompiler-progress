@@ -1,5 +1,6 @@
 from pathlib import Path
 from threading import Event
+from hashlib import sha256
 import tempfile
 import unittest
 
@@ -87,3 +88,22 @@ class InspectionServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(["cancelled"], [item.status for item in results])
+
+    def test_twenty_inputs_complete_without_modifying_originals(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            output = root / "out"
+            paths = []
+            before = {}
+            for index in range(20):
+                path = root / f"sample-{index:02}.r"
+                path.write_bytes(f"\x00PROC Sample{index:02} 1,,\x00".encode("ascii"))
+                paths.append(path)
+                before[path] = sha256(path.read_bytes()).hexdigest()
+
+            collection, results = InspectionService().inspect_paths(paths, output_directory=output)
+
+            self.assertEqual(20, len(collection.files))
+            self.assertEqual(["completed"] * 20, [result.status for result in results])
+            self.assertEqual(20, len(list(output.glob("*.relatorio.json"))))
+            self.assertEqual(before, {path: sha256(path.read_bytes()).hexdigest() for path in paths})
