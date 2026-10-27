@@ -10,7 +10,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class ReportTests(unittest.TestCase):
     def test_report_keeps_metadata_claim_and_provenance(self) -> None:
-        report = build_inspection_report(REPO_ROOT / "referencias", REPO_ROOT / "referencias" / "matador.r")
+        report = build_inspection_report(
+            REPO_ROOT / "referencias" / "matador.r",
+            corpus_root=REPO_ROOT / "referencias",
+        )
 
         self.assertEqual("metadata", report["result_class"])
         self.assertEqual(12, len(report["procedures"]))
@@ -27,4 +30,8 @@ class ReportTests(unittest.TestCase):
 
     def test_json_report_cannot_overwrite_reference_corpus(self) -> None:
         with self.assertRaises(ValueError):
-            write_json_report(REPO_ROOT / "referencias" / "generated-report.json", {})
+            write_json_report(
+                REPO_ROOT / "referencias" / "generated-report.json",
+                {},
+                corpus_directory=REPO_ROOT / "referencias",
+            )

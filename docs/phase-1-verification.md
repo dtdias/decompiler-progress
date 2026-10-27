@@ -12,9 +12,9 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Corpus inspection cache for one service batch.
 - Conservative family/version/codepage detector returning `unknown` when no verified rule exists.
 - PySide6 queue, drag/drop, all 6 PRD Section 7 detail tabs (Metadados, Símbolos, Código .p honesto, Referências da pasta inteira, Diferenças estruturais/diff binário, e Erros), help dialog, logs, progress, cancel, output selection, and report export.
-- Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default and installation-relative `referencias` default.
-- CLI and desktop entrypoints consume config defaults without assuming `./referencias`.
-- Main page keeps output, recursion, and conflict controls; `referencias` path is edited in `Configurações...`.
+- Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default.
+- CLI and desktop inspection work without a reference corpus; `--corpus` remains an internal research option.
+- Main page keeps output, recursion, and conflict controls; evidence tabs show inspected-file facts only.
 - CP850 writer remains strict; metadata-only inspections never emit `.p` source.
 - Python module entrypoint: `python -m progress_decompiler`.
 - Desktop console entrypoint: `progress-r-desktop`.
@@ -23,14 +23,14 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 95 tests passed.
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 102 tests passed.
 - `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 6-tab verification, honest code disclaimer, and binary/oracle diff).
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
 - Built Windows executable started successfully for an eight-second smoke run, created the default user config, and was then terminated by the test harness.
 - `powershell.exe -ExecutionPolicy Bypass -File packaging\build_release.ps1`: passed with Inno Setup 6.5.4; generated the executable and installer.
 - `git diff --check`: passed.
-- Release outputs use ignored `dist/`, `build/`, and `installer-output/` paths; installer source includes only the built executable and an empty installation-local `referencias` directory.
+- Release outputs use ignored `dist/`, `build/`, and `installer-output/` paths; installer source includes only the built executable.
 
 ## Known Gaps
 

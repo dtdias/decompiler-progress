@@ -72,9 +72,7 @@ def main() -> int:
     parser.add_argument("--assign-instruction-rule-sha256")
     args = parser.parse_args()
     settings = load_config(args.config, persist_missing=False).settings
-    args.corpus = args.corpus or settings.references_directory
-    args.r_code = args.r_code or args.corpus / "matador.r"
-    args.output = args.output or settings.output_directory / "matador.relatorio.json"
+    args.output = args.output or settings.output_directory / "relatorio.json"
 
     if args.write_controlled_samples:
         manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=args.corpus)
@@ -362,7 +360,9 @@ def main() -> int:
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_frame_supported" else 2
 
-    report = build_inspection_report(args.corpus, args.r_code)
+    if args.r_code is None:
+        parser.error("--r-code is required for inspection")
+    report = build_inspection_report(args.r_code, corpus_root=args.corpus)
     write_json_report(args.output, report, corpus_directory=args.corpus)
     print(f"Wrote {args.output}: {len(report['procedures'])} structural procedure names")
     return 0
