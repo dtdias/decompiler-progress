@@ -113,7 +113,11 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
     if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
         v1, v2, v3, _ = struct.unpack("<IIII", data[seg_dir_start : seg_dir_start + 16])
         s1, s2, s3, _ = struct.unpack("<IIII", data[seg_dir_start + 16 : seg_dir_start + 32])
-        if 0 < v1 < total_size and 0 < s1 < total_size and v1 + s1 == v2:
+        fixed_ranges = ((v1, s1), (v2, s2), (v3, s3))
+        if (
+            all(0 < offset < total_size and 0 < size <= total_size - offset for offset, size in fixed_ranges)
+            and v1 + s1 == v2
+        ):
             fixed_table = FixedSegmentTable(
                 text_segment_offset=v1,
                 text_segment_size=s1,
@@ -129,8 +133,8 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         max_scan = min(seg_dir_start + 512, total_size)
         while cur + 12 <= max_scan:
             v1, v2, v3 = struct.unpack("<III", data[cur : cur + 12])
-            # A valid segment record has reasonable ID (1..200), valid offset inside file, and positive size
-            if 1 <= v1 <= 200 and 0 < v2 < total_size and 0 < v3 <= total_size:
+            # A valid record stays fully within the untrusted input.
+            if 1 <= v1 <= 200 and 0 < v2 < total_size and 0 < v3 <= total_size - v2:
                 records.append(
                     SegmentRecord(
                         segment_id=v1,
