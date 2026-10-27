@@ -38,9 +38,10 @@ class GuiSmokeTests(unittest.TestCase):
 
             self.assertEqual(1, window._model.rowCount())
             self.assertEqual("Analisar (metadata)", window.analyze_button.text())
-            self.assertEqual(6, window.details.count())
+            self.assertEqual(7, window.details.count())
             expected_tabs = [
                 "Metadados",
+                "Hexdump",
                 "Símbolos",
                 "Código .p",
                 "Evidências",
@@ -105,7 +106,14 @@ class GuiSmokeTests(unittest.TestCase):
 
             mock_report = {
                 "result_class": "metadata",
-                "r_code_metadata": {"size": 25, "sha256": "abc123"},
+                "r_code_metadata": {
+                    "size": 25,
+                    "sha256": "abc123",
+                    "hex_preview": {
+                        "text": "00000000  09 d3 ce 56  |...V|",
+                        "truncated": False,
+                    },
+                },
                 "procedures": [
                     {
                         "name": "TestProcedure",
@@ -135,6 +143,8 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertIn("PROCEDURE TestProcedure:", code_text)
             self.assertIn("Offset: 5", code_text)
             self.assertIn("nul_proc_marker_v1", code_text)
+
+            self.assertIn("09 d3 ce 56", window.hexdump_view.toPlainText())
 
             # Evidence tab exposes only inspected-file facts.
             evidence_text = window.evidence_view.toPlainText()
