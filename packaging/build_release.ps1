@@ -15,6 +15,11 @@ if (-not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
     throw "Installer script missing: $Installer"
 }
 
+& $Python (Join-Path $Root "packaging\verify_release.py")
+if ($LASTEXITCODE -ne 0) {
+    throw "Release manifest verification failed with exit code $LASTEXITCODE"
+}
+
 & $Python -m PyInstaller --noconfirm --clean `
     --distpath $Dist `
     --workpath $Build `
