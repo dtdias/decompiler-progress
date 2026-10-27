@@ -158,7 +158,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 - Configurações: pasta de saída (padrão: `C:\`); perfil de R-code; opção de validação OpenEdge; política para conflitos. Corpus interno não aparece na interface.
 - Ações: **Analisar e reconstruir**, **Cancelar**, **Abrir saída**, **Exportar relatório**.
 - Painel inferior com progresso agregado, logs, avisos e contadores.
-- Área de detalhes com abas **Metadados**, **Símbolos**, **Código `.p`**, **Evidências**, **Diferenças**, **Erros**. A aba Evidências exibe hashes, offsets, regras, confiança e limitações do arquivo selecionado, sem fontes internos ou caminhos do corpus.
+- Área de detalhes com abas **Metadados**, **Hexdump**, **Símbolos**, **Código `.p`**, **Evidências**, **Diferenças**, **Erros**. Hexdump é limitado e exibe offsets, bytes e ASCII sem interpretar opcodes. A aba Evidências exibe hashes, offsets, regras, confiança e limitações do arquivo selecionado, sem fontes internos ou caminhos do corpus.
 
 A interface não deve travar durante trabalhos longos; análises serão executadas em workers isolados, com cancelamento seguro.
 

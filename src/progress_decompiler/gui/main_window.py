@@ -125,12 +125,14 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.details = QTabWidget()
         self.metadata_view = self._read_only_text()
+        self.hexdump_view = self._read_only_text()
         self.symbols_view = self._read_only_text()
         self.code_view = self._read_only_text()
         self.evidence_view = self._read_only_text()
         self.diff_view = self._read_only_text()
         self.errors_view = self._read_only_text()
         self.details.addTab(self.metadata_view, "Metadados")
+        self.details.addTab(self.hexdump_view, "Hexdump")
         self.details.addTab(self.symbols_view, "Símbolos")
         self.details.addTab(self.code_view, "Código .p")
         self.details.addTab(self.evidence_view, "Evidências")
@@ -316,12 +318,16 @@ class MainWindow(QMainWindow):
             self.metadata_view.setPlainText(f"Arquivo selecionado: {row.path}\nStatus: Pendente de análise.")
             return
         report = result.report or {}
+        r_code_metadata = report.get("r_code_metadata", {})
         meta_payload = {
-            "r_code_metadata": report.get("r_code_metadata", {}),
+            "r_code_metadata": {
+                key: value for key, value in r_code_metadata.items() if key != "hex_preview"
+            },
             "r_code_detection": report.get("r_code_detection", {}),
             "segments": report.get("segments"),
         }
         self.metadata_view.setPlainText(json.dumps(meta_payload, indent=2, ensure_ascii=False))
+        self.hexdump_view.setPlainText(self._format_hexdump_tab(r_code_metadata))
         procedures = report.get("procedures", [])
         self.symbols_view.setPlainText(json.dumps(procedures, indent=2, ensure_ascii=False))
         self.code_view.setPlainText(self._format_code_tab(row.path, result))
@@ -334,6 +340,7 @@ class MainWindow(QMainWindow):
     def _clear_details(self) -> None:
         for view in (
             self.metadata_view,
+            self.hexdump_view,
             self.symbols_view,
             self.code_view,
             self.evidence_view,
@@ -396,6 +403,17 @@ class MainWindow(QMainWindow):
         else:
             lines.append("/* Nenhuma procedure com marcador NUL+PROC identificada neste arquivo. */")
         return "\n".join(lines)
+
+    @staticmethod
+    def _format_hexdump_tab(metadata: dict[str, object]) -> str:
+        preview = metadata.get("hex_preview")
+        if not isinstance(preview, dict):
+            return "Hexdump indisponível para este resultado."
+        text = preview.get("text")
+        if not isinstance(text, str) or not text:
+            return "Hexdump vazio."
+        suffix = "\n\n[VISUALIZAÇÃO TRUNCADA]" if preview.get("truncated") else ""
+        return text + suffix
 
     def _format_evidence_tab(self, path: Path, result: InspectionResult | None) -> str:
         if result is None or result.report is None:
