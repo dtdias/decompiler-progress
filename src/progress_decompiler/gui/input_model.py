@@ -12,14 +12,17 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 class InputRow:
     path: Path
     size: int | None
-    status: str = "queued"
+    version: str = "desconhecido"
+    codepage: str = "desconhecido"
+    stage: str = "na fila"
+    result: str = "pendente"
     error: str | None = None
 
 
 class InputListModel(QAbstractTableModel):
     """Unique input rows with status updates safe for the UI thread."""
 
-    HEADERS = ("Arquivo", "Tamanho", "Status")
+    HEADERS = ("Arquivo", "Tamanho", "Versão", "Codepage", "Etapa", "Resultado")
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -45,7 +48,13 @@ class InputListModel(QAbstractTableModel):
             if index.column() == 1:
                 return "desconhecido" if row.size is None else f"{row.size:,} bytes"
             if index.column() == 2:
-                return row.status
+                return row.version
+            if index.column() == 3:
+                return row.codepage
+            if index.column() == 4:
+                return row.stage
+            if index.column() == 5:
+                return row.result
         if role == Qt.ItemDataRole.ToolTipRole:
             return row.error or str(row.path)
         if role == Qt.ItemDataRole.UserRole:
@@ -101,15 +110,35 @@ class InputListModel(QAbstractTableModel):
     def paths(self) -> tuple[Path, ...]:
         return tuple(row.path for row in self._rows)
 
-    def set_status(self, path: Path, status: str, error: str | None = None) -> None:
+    def set_status(self, path: Path, stage: str, error: str | None = None) -> None:
         resolved = Path(path).expanduser().resolve()
         for row_index, row in enumerate(self._rows):
             if row.path != resolved:
                 continue
-            row.status = status
+            row.stage = stage
             row.error = error
-            model_index = self.index(row_index, 2)
+            model_index = self.index(row_index, 4)
             self.dataChanged.emit(model_index, model_index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole])
+            return
+
+    def set_inspection_result(
+        self,
+        path: Path,
+        *,
+        version: str,
+        codepage: str,
+        result: str,
+    ) -> None:
+        resolved = Path(path).expanduser().resolve()
+        for row_index, row in enumerate(self._rows):
+            if row.path != resolved:
+                continue
+            row.version = version
+            row.codepage = codepage
+            row.result = result
+            first = self.index(row_index, 2)
+            last = self.index(row_index, 5)
+            self.dataChanged.emit(first, last, [Qt.ItemDataRole.DisplayRole])
             return
 
     def row(self, row_index: int) -> InputRow | None:

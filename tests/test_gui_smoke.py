@@ -39,6 +39,7 @@ class GuiSmokeTests(unittest.TestCase):
 
             self.assertEqual(1, window._model.rowCount())
             self.assertEqual("Analisar (metadata)", window.analyze_button.text())
+            self.assertEqual(6, window._model.columnCount())
             self.assertEqual(7, window.details.count())
             expected_tabs = [
                 "Metadados",

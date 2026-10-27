@@ -270,6 +270,13 @@ class MainWindow(QMainWindow):
                 "cancelled": "cancelado",
             }[result.status]
             self._model.set_status(result.input_path, status, result.error)
+            detection = (result.report or {}).get("r_code_detection", {})
+            self._model.set_inspection_result(
+                result.input_path,
+                version=str(detection.get("version", "desconhecido")),
+                codepage=str(detection.get("codepage", "desconhecido")),
+                result=result.result_class or result.status,
+            )
             if result.report_path:
                 self._log(f"Relatório: {result.report_path}")
         self._log(
