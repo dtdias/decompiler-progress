@@ -114,7 +114,10 @@ class GuiSmokeTests(unittest.TestCase):
                         "confidence": "structural",
                     }
                 ],
-                "segments": {"procedure_marker_count": 1},
+                "segments": {
+                    "procedure_marker_count": 1,
+                    "diagnostics": ["fixed_segment_header_v1 rejected: range outside file"],
+                },
             }
             mock_result = InspectionResult(
                 input_path=r_path,
@@ -137,6 +140,7 @@ class GuiSmokeTests(unittest.TestCase):
             evidence_text = window.evidence_view.toPlainText()
             self.assertIn("EVIDÊNCIAS E LIMITAÇÕES", evidence_text)
             self.assertIn("corpus interno", evidence_text)
+            self.assertIn("fixed_segment_header_v1 rejected", evidence_text)
 
             # Diff tab never compares against an internal source oracle.
             diff_text = window.diff_view.toPlainText()
