@@ -20,10 +20,11 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Desktop console entrypoint: `progress-r-desktop`.
 - PyInstaller spec at `packaging/progress_r_inspector.spec`.
 - Inno Setup script at `packaging/installer.iss` and release script at `packaging/build_release.ps1`.
+- Bounded 256-byte hexdump with offsets and ASCII rendering; bytes remain non-semantic evidence.
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 102 tests passed.
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 106 tests passed.
 - `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 6-tab verification, honest code disclaimer, and binary/oracle diff).
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
@@ -37,7 +38,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - No verified R-code family or input codepage detector exists; `unknown` is intentional.
 - Result class remains `metadata`; no `.p` is generated from current evidence.
 - Cancellation is checked between service phases; large single-file reads are not interruptible.
-- UI details tabs implement all 6 required PRD Section 7 views; standalone advanced hexdump viewer remains future work.
+- UI details include bounded hexdump; full-file and interactive offset navigation remain future work.
 - Packaging was smoke-tested on the current Windows host, not on a clean Windows image.
 - The installer was compiled but not executed; clean-machine installation remains a release-environment check.
 - Instruction-frame evidence remains inconclusive; Phase 2 reconstruction gate remains closed.

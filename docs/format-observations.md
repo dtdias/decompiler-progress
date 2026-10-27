@@ -9,6 +9,7 @@ This log records static, reproducible observations about untrusted R-code bytes.
 - `BoundedBinary.read()` rejects files larger than its configured limit before loading bytes.
 - `BoundedBinary.read_at()` rejects negative offsets, negative lengths, and ranges outside the loaded file.
 - `inspect_r_code()` and `detect_r_code()` use this contract. Their reports retain file SHA-256, observed ranges, and configured byte limit.
+- Reports retain a hexdump preview of at most 256 bytes from offset `0`; byte values and ASCII rendering are evidence only, not opcode interpretation.
 
 ## Corpus Pairing
 
