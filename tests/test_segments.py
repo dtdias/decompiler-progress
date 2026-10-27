@@ -39,6 +39,10 @@ class SegmentParserTests(unittest.TestCase):
         result = parse_segments_from_bytes(bytes(data))
 
         self.assertIsNone(result.fixed_table)
+        self.assertEqual(
+            ("fixed_segment_header_v1 rejected: range outside file",),
+            result.diagnostics,
+        )
 
     def test_ignores_directory_entry_with_out_of_bounds_range(self) -> None:
         data = self._r_code_with_directory()
@@ -77,6 +81,7 @@ class SegmentParserTests(unittest.TestCase):
             self.assertGreater(seg_map.total_file_size, 0)
             self.assertIsNotNone(seg_map.text_segment)
             self.assertEqual("metadata", seg_map.result_class)
+            self.assertEqual((), seg_map.diagnostics)
 
             # Every reference binary must verify the contiguous fixed segment layout
             self.assertIsNotNone(seg_map.fixed_table)

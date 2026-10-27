@@ -412,8 +412,11 @@ class MainWindow(QMainWindow):
                 f"SHA-256: {metadata.get('sha256', 'Não disponível')}",
                 f"Tamanho: {metadata.get('size', 'Não disponível')} bytes",
                 f"Marcadores de procedure: {segments.get('procedure_marker_count', 0)}",
-                "",
                 "O corpus interno é usado apenas no desenvolvimento e não participa desta análise.",
+                *(
+                    f"Diagnóstico estrutural: {item}"
+                    for item in segments.get("diagnostics", [])
+                ),
             )
         )
 

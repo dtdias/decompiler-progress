@@ -62,6 +62,7 @@ class SegmentMap:
     text_segment: TextSegmentEvidence | None
     total_file_size: int
     fixed_table: FixedSegmentTable | None = None
+    diagnostics: tuple[str, ...] = ()
     result_class: str = "metadata"
     claim: str = "Structural segment table extraction only; bytecodes are not interpreted."
 
@@ -75,6 +76,7 @@ class SegmentMap:
             "segments": [asdict(item) for item in self.segments],
             "text_segment": asdict(self.text_segment) if self.text_segment else None,
             "fixed_table": asdict(self.fixed_table) if self.fixed_table else None,
+            "diagnostics": list(self.diagnostics),
             "total_file_size": self.total_file_size,
         }
 
@@ -110,6 +112,7 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         seg_dir_start = 0
 
     fixed_table: FixedSegmentTable | None = None
+    diagnostics: list[str] = []
     if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
         v1, v2, v3, _ = struct.unpack("<IIII", data[seg_dir_start : seg_dir_start + 16])
         s1, s2, s3, _ = struct.unpack("<IIII", data[seg_dir_start + 16 : seg_dir_start + 32])
@@ -126,6 +129,8 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
                 init_segment_offset=v3,
                 init_segment_size=s3,
             )
+        elif v1 + s1 == v2:
+            diagnostics.append("fixed_segment_header_v1 rejected: range outside file")
 
     records: list[SegmentRecord] = []
     if seg_dir_start > 0:
@@ -188,6 +193,7 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         segments=tuple(records),
         text_segment=text_segment,
         fixed_table=fixed_table,
+        diagnostics=tuple(diagnostics),
         total_file_size=total_size,
     )
 
