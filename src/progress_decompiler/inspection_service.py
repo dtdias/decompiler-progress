@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from pathlib import Path
 from threading import Event
 
-from .config import get_installation_directory
 from .corpus import inspect_corpus
 from .models import (
     ConflictPolicy,
@@ -93,19 +92,28 @@ class InspectionService:
             input_path = request.input_path.expanduser().resolve()
             self._validate_input(input_path)
             corpus_directory = (
-                request.corpus_directory or get_installation_directory() / "referencias"
-            ).expanduser().resolve()
+                request.corpus_directory.expanduser().resolve()
+                if request.corpus_directory is not None
+                else None
+            )
+            corpus = None
+            if corpus_directory is not None:
+                self._raise_if_cancelled(cancel_event)
+                corpus = self._corpus_cache.get(corpus_directory)
+                if corpus is None:
+                    corpus = inspect_corpus(corpus_directory)
+                    self._corpus_cache[corpus_directory] = corpus
             self._raise_if_cancelled(cancel_event)
-            corpus = self._corpus_cache.get(corpus_directory)
-            if corpus is None:
-                corpus = inspect_corpus(corpus_directory)
-                self._corpus_cache[corpus_directory] = corpus
-            self._raise_if_cancelled(cancel_event)
-            report = build_inspection_report(corpus_directory, input_path, corpus_snapshot=corpus)
+            report = build_inspection_report(
+                input_path,
+                corpus_root=corpus_directory,
+                corpus_snapshot=corpus,
+            )
             report_path = None
             if request.write_report and request.output_directory is not None:
                 output_directory = request.output_directory.expanduser().resolve()
-                assert_safe_output_directory(output_directory, corpus_directory)
+                if corpus_directory is not None:
+                    assert_safe_output_directory(output_directory, corpus_directory)
                 report_path = self._report_path(
                     output_directory,
                     input_path,
@@ -184,11 +192,10 @@ class InspectionService:
     ) -> tuple[InputCollection, list[InspectionResult]]:
         """Collect paths, then inspect accepted files without aborting rejected ones."""
         collection = collect_r_code_inputs(paths, recursive=recursive)
-        configured_corpus = corpus_directory or get_installation_directory() / "referencias"
         requests = [
             InspectionRequest(
                 input_path=path,
-                corpus_directory=configured_corpus,
+                corpus_directory=corpus_directory,
                 output_directory=output_directory,
                 write_report=write_report,
                 conflict_policy=conflict_policy,

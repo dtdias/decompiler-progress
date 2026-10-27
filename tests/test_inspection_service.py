@@ -27,7 +27,17 @@ class InspectionServiceTests(unittest.TestCase):
             self.assertIsNotNone(result.report_path)
             self.assertTrue(result.report_path.is_file())
             self.assertFalse((output / "sample.p").exists())
-            self.assertEqual("unknown", result.report["r_code_detection"]["family"])
+        self.assertEqual("unknown", result.report["r_code_detection"]["family"])
+
+    def test_inspection_does_not_require_internal_corpus(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            _, input_path, output = self._fixture(Path(temporary_directory))
+            result = InspectionService().inspect_one(
+                InspectionRequest(input_path, output_directory=output)
+            )
+
+        self.assertEqual("completed", result.status)
+        self.assertIsNone(result.report["corpus"])
 
     def test_existing_report_fails_then_suffix_policy_preserves_both(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
