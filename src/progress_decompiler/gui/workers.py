@@ -21,7 +21,7 @@ class InspectionWorker(QObject):
     def __init__(
         self,
         paths: tuple[Path, ...],
-        corpus_directory: Path,
+        corpus_directory: Path | None,
         output_directory: Path,
         recursive: bool,
         conflict_policy: ConflictPolicy,

@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QCheckBox,
     QComboBox,
-    QDialog,
     QProgressBar,
     QAbstractItemView,
 )
@@ -36,7 +35,6 @@ from ..inspection_service import collect_r_code_inputs
 from ..models import InputCollection, InspectionProgress, InspectionResult
 from ..report import write_json_report
 from .input_model import InputListModel
-from .settings_dialog import SettingsDialog
 from .workers import InspectionWorker
 
 
@@ -77,9 +75,7 @@ class MainWindow(QMainWindow):
         for button in (self.add_files_button, self.add_folder_button, self.remove_button, self.clear_button):
             input_actions.addWidget(button)
         input_actions.addStretch(1)
-        self.settings_button = QPushButton("Configurações...")
         self.help_button = QPushButton("Ajuda")
-        input_actions.addWidget(self.settings_button)
         input_actions.addWidget(self.help_button)
         layout.addLayout(input_actions)
 
@@ -131,13 +127,13 @@ class MainWindow(QMainWindow):
         self.metadata_view = self._read_only_text()
         self.symbols_view = self._read_only_text()
         self.code_view = self._read_only_text()
-        self.references_view = self._read_only_text()
+        self.evidence_view = self._read_only_text()
         self.diff_view = self._read_only_text()
         self.errors_view = self._read_only_text()
         self.details.addTab(self.metadata_view, "Metadados")
         self.details.addTab(self.symbols_view, "Símbolos")
         self.details.addTab(self.code_view, "Código .p")
-        self.details.addTab(self.references_view, "Referências (pasta inteira)")
+        self.details.addTab(self.evidence_view, "Evidências")
         self.details.addTab(self.diff_view, "Diferenças")
         self.details.addTab(self.errors_view, "Erros")
         splitter.addWidget(self.details)
@@ -153,7 +149,6 @@ class MainWindow(QMainWindow):
         self.add_folder_button.clicked.connect(self._add_folder)
         self.remove_button.clicked.connect(self._remove_selected)
         self.clear_button.clicked.connect(self._clear_inputs)
-        self.settings_button.clicked.connect(self._open_settings)
         self.help_button.clicked.connect(self._show_help)
         self.analyze_button.clicked.connect(self._start_analysis)
         self.cancel_button.clicked.connect(self._cancel_analysis)
@@ -170,16 +165,6 @@ class MainWindow(QMainWindow):
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Adicionar R-code", "", "R-code (*.r *.R)")
         self._add_candidates([Path(path) for path in paths])
-
-    def _open_settings(self) -> None:
-        dialog = SettingsDialog(self._settings, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        self._settings = dialog.settings()
-        try:
-            save_config(self._settings, self._config_path)
-        except (OSError, ValueError) as error:
-            self._log(f"Configuração não salva: {error}")
 
     def _add_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Adicionar pasta")
@@ -217,7 +202,6 @@ class MainWindow(QMainWindow):
             return
         self._save_settings()
         output = self._settings.output_directory
-        corpus = self._settings.references_directory
         policy = self._settings.conflict_policy
         self._results.clear()
         self.progress_bar.setRange(0, len(paths))
@@ -228,7 +212,7 @@ class MainWindow(QMainWindow):
         thread = QThread(self)
         worker = InspectionWorker(
             paths,
-            corpus,
+            None,
             output,
             self.recursive_check.isChecked(),
             policy,
@@ -301,7 +285,6 @@ class MainWindow(QMainWindow):
             self.add_folder_button,
             self.remove_button,
             self.clear_button,
-            self.settings_button,
             self.analyze_button,
         ):
             widget.setEnabled(not running)
@@ -342,7 +325,7 @@ class MainWindow(QMainWindow):
         procedures = report.get("procedures", [])
         self.symbols_view.setPlainText(json.dumps(procedures, indent=2, ensure_ascii=False))
         self.code_view.setPlainText(self._format_code_tab(row.path, result))
-        self.references_view.setPlainText(self._format_references_tab(row.path, result))
+        self.evidence_view.setPlainText(self._format_evidence_tab(row.path, result))
         self.diff_view.setPlainText(self._format_diff_tab(selected_paths, self._results))
         self.errors_view.setPlainText(result.error or "Nenhum erro.")
         self.open_output_button.setEnabled(result.report_path is not None)
@@ -353,7 +336,7 @@ class MainWindow(QMainWindow):
             self.metadata_view,
             self.symbols_view,
             self.code_view,
-            self.references_view,
+            self.evidence_view,
             self.diff_view,
             self.errors_view,
         ):
@@ -368,7 +351,7 @@ class MainWindow(QMainWindow):
             "Progress R Inspector v0.1.0\n\n"
             "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
             "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
-            "• Corpus de referência: A pasta 'referencias/' é acessada em modo somente-leitura.\n"
+            "• Privacidade: O produto final não inclui nem exige corpus de referência interno.\n"
             "• Status atual (Fase 1 - MVP): Classificação de resultado 'metadata'. O gate de prova de opcodes permanece bloqueado para descompilação funcional.\n"
             "• Codificação de saída: CP850 obrigatório para qualquer código emitido.",
         )
@@ -414,67 +397,25 @@ class MainWindow(QMainWindow):
             lines.append("/* Nenhuma procedure com marcador NUL+PROC identificada neste arquivo. */")
         return "\n".join(lines)
 
-    def _format_references_tab(self, path: Path, result: InspectionResult | None) -> str:
+    def _format_evidence_tab(self, path: Path, result: InspectionResult | None) -> str:
         if result is None or result.report is None:
-            return "Selecione e analise um arquivo para inspecionar a relação com a pasta de referências."
-        corpus = result.report.get("corpus", {})
-        if not corpus:
-            return "Metadados do corpus de referência não disponíveis."
-
-        root = corpus.get("root", "N/A")
-        r_count = corpus.get("r_code_count", 0)
-        source_count = corpus.get("source_count", 0)
-        matching = corpus.get("matching", {})
-        pairs = matching.get("pairs", [])
-        ambiguous = matching.get("ambiguous", [])
-        orphans = matching.get("orphans", [])
-        proc_cov = corpus.get("procedure_coverage", {})
-
-        current_name = path.name.casefold()
-        current_stem = path.stem.casefold()
-        file_pair = None
-        for pair in pairs:
-            pair_r = Path(pair.get("r_code", "")).name.casefold()
-            if pair_r == current_name or Path(pair.get("r_code", "")).stem.casefold() == current_stem:
-                file_pair = pair
-                break
-
-        lines = [
-            "=== PASTA DE REFERÊNCIAS (CORPUS COMPLETO) ===",
-            f"Diretório raiz: {root}",
-            f"Total de binários .r: {r_count}",
-            f"Total de fontes .p/.w: {source_count}",
-            "",
-            "--- PAR CORRESPONDENTE A ESTE ARQUIVO ---",
-        ]
-        if file_pair:
-            lines.append(f"  Binário R-code: {file_pair.get('r_code')}")
-            lines.append(f"  Fonte Oráculo:  {file_pair.get('source')}")
-            lines.append(f"  Regra pareamento: {file_pair.get('matching_rule')}")
-        else:
-            lines.append(f"  Nenhum par correspondente direto no corpus para '{path.name}'.")
-
-        lines.append(f"\n--- TODOS OS PARES RESOLVIDOS NO CORPUS ({len(pairs)}) ---")
-        for pair in pairs:
-            lines.append(f"  • {pair.get('r_code')} <--> {pair.get('source')} (regra: {pair.get('matching_rule')})")
-
-        if ambiguous:
-            lines.append(f"\n--- ARQUIVOS AMBÍGUOS / CONFLITOS ({len(ambiguous)}) ---")
-            for item in ambiguous:
-                lines.append(f"  • Stem: {item.get('stem')}")
-                lines.append(f"    R-code: {', '.join(item.get('r_code', []))}")
-                lines.append(f"    Fontes: {', '.join(item.get('sources', []))}")
-
-        if orphans:
-            lines.append(f"\n--- ARQUIVOS ÓRFÃOS ({len(orphans)}) ---")
-            for orphan in orphans:
-                lines.append(f"  • {orphan}")
-
-        lines.append("\n--- COBERTURA GERAL DE PROCEDURES ---")
-        lines.append(f"Total procedures declaradas nos fontes: {proc_cov.get('source_procedure_count', 0)}")
-        lines.append(f"Total marcadores no R-code: {proc_cov.get('r_code_marker_count', 0)}")
-        lines.append(f"Total de nomes confirmados em pares: {proc_cov.get('confirmed_name_count', 0)}")
-        return "\n".join(lines)
+            return "Selecione e analise um arquivo para visualizar evidências estruturais."
+        report = result.report
+        metadata = report.get("r_code_metadata", {})
+        segments = report.get("segments") or {}
+        return "\n".join(
+            (
+                "=== EVIDÊNCIAS E LIMITAÇÕES ===",
+                f"Arquivo: {path.name}",
+                f"Classe de resultado: {report.get('result_class', 'metadata')}",
+                f"Afirmação: {report.get('claim', 'Não disponível')}",
+                f"SHA-256: {metadata.get('sha256', 'Não disponível')}",
+                f"Tamanho: {metadata.get('size', 'Não disponível')} bytes",
+                f"Marcadores de procedure: {segments.get('procedure_marker_count', 0)}",
+                "",
+                "O corpus interno é usado apenas no desenvolvimento e não participa desta análise.",
+            )
+        )
 
     def _format_diff_tab(self, selected_paths: list[Path], results: dict[Path, InspectionResult]) -> str:
         if not selected_paths:
@@ -539,73 +480,7 @@ class MainWindow(QMainWindow):
         if result is None or result.report is None:
             return "Selecione e analise um arquivo para inspecionar diferenças com o fonte de referência."
 
-        corpus = result.report.get("corpus", {})
-        proc_cov_pairs = corpus.get("procedure_coverage", {}).get("pairs", [])
-        sig_cov_pairs = corpus.get("signature_coverage", {}).get("pairs", [])
-
-        target_name = path.name.casefold()
-        target_stem = path.stem.casefold()
-        matching_proc_pair = None
-        for pair in proc_cov_pairs:
-            pair_r = Path(pair.get("r_code", "")).name.casefold()
-            if pair_r == target_name or Path(pair.get("r_code", "")).stem.casefold() == target_stem:
-                matching_proc_pair = pair
-                break
-
-        if not matching_proc_pair:
-            return (
-                f"Nenhum arquivo fonte de referência (.p/.w) pareado foi localizado no corpus para '{path.name}'.\n\n"
-                "(Dica: Para comparar dois arquivos binários .r, selecione ambos na lista com Ctrl+Clique)."
-            )
-
-        confirmed = matching_proc_pair.get("confirmed_names", [])
-        without_marker = matching_proc_pair.get("source_names_without_marker", [])
-        without_source = matching_proc_pair.get("marker_names_without_source", [])
-
-        lines = [
-            "=== COMPARAÇÃO ESTRUTURAL: R-CODE vs FONTE ORÁCULO ===",
-            f"Binário R-code: {matching_proc_pair.get('r_code')}",
-            f"Fonte de Referência (Oráculo): {matching_proc_pair.get('source_oracle')}",
-            f"Total de procedures declaradas no fonte: {matching_proc_pair.get('source_procedure_count')}",
-            f"Total de marcadores NUL+PROC no R-code: {matching_proc_pair.get('r_code_marker_count')}",
-            "",
-            f"[✓] Procedures Confirmadas em Ambos ({len(confirmed)}):",
-        ]
-        for name in confirmed:
-            lines.append(f"  • {name}")
-
-        if without_marker:
-            lines.append(f"\n[?] Declaradas no Fonte mas sem Marcador no R-code ({len(without_marker)}):")
-            for name in without_marker:
-                lines.append(f"  • {name}")
-
-        if without_source:
-            lines.append(f"\n[!] Marcadores no R-code sem Declaração no Fonte ({len(without_source)}):")
-            for name in without_source:
-                lines.append(f"  • {name}")
-
-        file_sig_pairs = [
-            item for item in sig_cov_pairs
-            if Path(item.get("r_code", "")).name.casefold() == target_name
-            or Path(item.get("r_code", "")).stem.casefold() == target_stem
-        ]
-        if file_sig_pairs:
-            lines.append(f"\n--- ASSINATURAS E PARÂMETROS COMPARADOS ({len(file_sig_pairs)} procedures) ---")
-            for sig in file_sig_pairs:
-                proc_name = sig.get("procedure")
-                matched = sig.get("matched_parameter_count", 0)
-                r_total = sig.get("r_code_parameter_count", 0)
-                s_total = sig.get("source_parameter_count", 0)
-                offset = sig.get("r_code_offset", 0)
-                malformed = sig.get("malformed_fields", [])
-                lines.append(
-                    f"  • Procedure '{proc_name}' (offset 0x{offset:04x}): "
-                    f"{matched}/{r_total} parâmetros correspondentes ao fonte ({s_total} no fonte)"
-                )
-                if malformed:
-                    lines.append(f"    Campos malformados preservados: {', '.join(malformed)}")
-
-        return "\n".join(lines)
+        return "Selecione dois arquivos .r para comparação diferencial de bytes."
 
     def _current_settings(self) -> AppConfig:
         output_text = self.output_edit.text().strip()
@@ -640,7 +515,7 @@ class MainWindow(QMainWindow):
         if not target:
             return
         try:
-            write_json_report(Path(target), result.report, corpus_directory=self._settings.references_directory)
+            write_json_report(Path(target), result.report)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Falha ao exportar", str(error))
             return
