@@ -29,3 +29,9 @@ This log records static, reproducible observations about untrusted R-code bytes.
 - `referencias/matador.r` has 12 identifiable structural procedure markers.
 - `NUL + PROC` marker extraction and printable ASCII sequences are byte observations only. They do not identify instruction boundaries, operands, or codepages.
 - Existing OpenEdge 12.2.15 controlled samples establish profile-scoped ASSIGN storage/reference correlation only. The opcode gate remains blocked.
+
+## Segment Bounds
+
+- `fixed_segment_header_v1` is accepted only when text, debug, and init ranges stay fully within the input and text ends at debug start.
+- `segment_directory_entry_v1` is accepted only when its full `offset + size` range stays within the input.
+- Out-of-bounds candidates are ignored as untrusted metadata; they are never exposed as structural evidence.

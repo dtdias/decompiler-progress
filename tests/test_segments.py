@@ -1,4 +1,5 @@
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -14,6 +15,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class SegmentParserTests(unittest.TestCase):
+    @staticmethod
+    def _r_code_with_directory() -> bytearray:
+        data = bytearray(160)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 64)
+        return data
+
     def test_rejects_truncated_input(self) -> None:
         with self.assertRaises(ValueError) as error:
             parse_segments_from_bytes(b"short")
@@ -23,6 +31,22 @@ class SegmentParserTests(unittest.TestCase):
         with self.assertRaises(ValueError) as error:
             parse_segments_from_bytes(b"X" * 128)
         self.assertIn("Unrecognized R-code magic", str(error.exception))
+
+    def test_ignores_fixed_table_with_out_of_bounds_range(self) -> None:
+        data = self._r_code_with_directory()
+        struct.pack_into("<8I", data, 64, 100, 120, 140, 0, 20, 41, 21, 0)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+
+    def test_ignores_directory_entry_with_out_of_bounds_range(self) -> None:
+        data = self._r_code_with_directory()
+        struct.pack_into("<3I", data, 64, 1, 140, 21)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertEqual((), result.segments)
 
     def test_parses_matador_segments(self) -> None:
         matador_path = REPO_ROOT / "referencias" / "matador.r"
@@ -66,6 +90,14 @@ class SegmentParserTests(unittest.TestCase):
             self.assertGreater(fixed.debug_segment_size, 0)
             self.assertGreater(fixed.init_segment_offset, 0)
             self.assertGreater(fixed.init_segment_size, 0)
+            self.assertLessEqual(
+                fixed.debug_segment_offset + fixed.debug_segment_size,
+                seg_map.total_file_size,
+            )
+            self.assertLessEqual(
+                fixed.init_segment_offset + fixed.init_segment_size,
+                seg_map.total_file_size,
+            )
 
     def test_rejects_oversized_file(self) -> None:
         matador_path = REPO_ROOT / "referencias" / "matador.r"
