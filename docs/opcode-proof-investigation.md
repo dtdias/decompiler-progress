@@ -56,3 +56,7 @@ Current decision: `prodbg.dll` is evidenced as a debugger/PVM bridge candidate, 
 ## Next Probe
 
 No further static claim is warranted from this path without solving the exact instruction boundaries and relocation/runtime provenance of the `0x00c539d0` values. Preserve the raw table as an unresolved candidate and do not promote it to an opcode dispatch. Future opcode work should return to controlled `.r` differentials or a separately identified interpreter path, not broaden this native helper chain.
+
+## REA Retry
+
+On 2026-10-27, REA reopened the same SHA-pinned `_progres.exe` through Ghidra `12.1.4` without launching it. A named-procedure regex search for `opcode`, `dispatch`, `interpreter`, and `execute` timed out. Typed references to `rlOpcode` at `0x00db7e2a`, a 32-byte read at that address, a 32-byte read of the candidate indirect slot `0x00c539d0`, and single-instruction inspection at `0x00868820` also each timed out with `MCP error -32001`. The session was closed. This retry adds a provider-availability limitation only; it supplies no dispatcher, byte, instruction, opcode, or operand evidence.
