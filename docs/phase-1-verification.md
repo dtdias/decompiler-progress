@@ -24,6 +24,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Desktop settings persist the R-code profile and optional OpenEdge executable/version without invoking OpenEdge.
 - Queue rows expose file size, detected version/codepage, current stage, and honest result class.
 - `packaging/verify_release.py` gates the profile-only PyInstaller data manifest and executable-only Inno Setup input.
+- A 20-item `.r` batch test confirms independent report generation without changing original bytes.
 
 ## Verification
 
