@@ -31,6 +31,14 @@ class InputModelTests(unittest.TestCase):
             self.assertEqual(1, model.add_paths([path, path]))
             self.assertEqual(1, model.rowCount())
             model.set_status(path, "concluído")
+            model.set_inspection_result(path, version="12.2", codepage="cp850", result="metadata")
 
-            self.assertEqual("concluído", model.data(model.index(0, 2)))
+            self.assertEqual(
+                ("Arquivo", "Tamanho", "Versão", "Codepage", "Etapa", "Resultado"),
+                model.HEADERS,
+            )
+            self.assertEqual("12.2", model.data(model.index(0, 2)))
+            self.assertEqual("cp850", model.data(model.index(0, 3)))
+            self.assertEqual("concluído", model.data(model.index(0, 4)))
+            self.assertEqual("metadata", model.data(model.index(0, 5)))
             self.assertEqual(path.resolve(), model.paths()[0])
