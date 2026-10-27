@@ -23,6 +23,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Bounded 256-byte hexdump with offsets and ASCII rendering; bytes remain non-semantic evidence.
 - Desktop settings persist the R-code profile and optional OpenEdge executable/version without invoking OpenEdge.
 - Queue rows expose file size, detected version/codepage, current stage, and honest result class.
+- `packaging/verify_release.py` gates the profile-only PyInstaller data manifest and executable-only Inno Setup input.
 
 ## Verification
 
