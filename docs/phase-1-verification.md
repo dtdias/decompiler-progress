@@ -11,7 +11,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - Read-only batch service with per-item results, progress callbacks, cancellation state, and report conflict policy.
 - Corpus inspection cache for one service batch.
 - Conservative family/version/codepage detector returning `unknown` when no verified rule exists.
-- PySide6 queue, drag/drop, all 6 PRD Section 7 detail tabs (Metadados, Símbolos, Código .p honesto, Referências da pasta inteira, Diferenças estruturais/diff binário, e Erros), help dialog, logs, progress, cancel, output selection, and report export.
+- PySide6 queue, drag/drop, all 7 PRD Section 7 detail tabs (Metadados, Hexdump, Símbolos, Código `.p`, Evidências, Diferenças, Erros), help dialog, logs, progress, cancel, output selection, and report export.
 - Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default.
 - CLI and desktop inspection work without a reference corpus; `--corpus` remains an internal research option.
 - Main page keeps output, recursion, and conflict controls; evidence tabs show inspected-file facts only.
@@ -28,8 +28,8 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 106 tests passed.
-- `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 6-tab verification, honest code disclaimer, and binary/oracle diff).
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 109 tests passed.
+- `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 7-tab verification, honest code disclaimer, and binary differential view).
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
 - Built Windows executable started successfully for an eight-second smoke run, created the default user config, and was then terminated by the test harness.
