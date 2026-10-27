@@ -16,9 +16,9 @@ from .samples import assert_safe_output_directory
 
 
 def build_inspection_report(
-    corpus_root: Path,
     r_code: Path,
     *,
+    corpus_root: Path | None = None,
     corpus_snapshot: dict[str, object] | None = None,
 ) -> dict[str, object]:
     procedures = [asdict(item) for item in extract_procedures(r_code)]
@@ -29,7 +29,13 @@ def build_inspection_report(
     return {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
-        "corpus": corpus_snapshot if corpus_snapshot is not None else inspect_corpus(corpus_root),
+        "corpus": (
+            corpus_snapshot
+            if corpus_snapshot is not None
+            else inspect_corpus(corpus_root)
+            if corpus_root is not None
+            else None
+        ),
         "r_code": str(r_code.resolve()),
         "r_code_metadata": inspect_r_code(r_code),
         "r_code_detection": detect_r_code(r_code).as_dict(),
@@ -43,9 +49,10 @@ def write_json_report(
     path: Path,
     report: dict[str, object],
     *,
-    corpus_directory: Path = Path("referencias"),
+    corpus_directory: Path | None = None,
 ) -> None:
-    assert_safe_output_directory(path.parent, corpus_directory)
+    if corpus_directory is not None:
+        assert_safe_output_directory(path.parent, corpus_directory)
     write_bytes_atomically(
         path,
         (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),

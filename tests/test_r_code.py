@@ -31,13 +31,14 @@ class RCodeEvidenceTests(unittest.TestCase):
         self.assertEqual("ABCD", report["ascii_strings"][0]["value"])
 
     def test_matador_report_contains_bounded_binary_evidence(self) -> None:
-        report = build_inspection_report(REPO_ROOT / "referencias", REPO_ROOT / "referencias" / "matador.r")
+        report = build_inspection_report(REPO_ROOT / "referencias" / "matador.r")
         metadata = report["r_code_metadata"]
 
         self.assertGreater(metadata["size"], 64)
         self.assertEqual(64, len(metadata["header_hex"]) // 2)
         self.assertEqual(64, len(metadata["sha256"]))
         self.assertTrue(metadata["ascii_strings"])
+        self.assertIsNone(report["corpus"])
 
     def test_inspection_rejects_file_above_configured_limit(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

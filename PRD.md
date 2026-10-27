@@ -4,7 +4,7 @@
 **Tipo:** aplicativo desktop executável para Windows  
 **Stack proposta:** Python 3.12+, PySide6, PyInstaller  
 **Entrada:** arquivos binários `.r` de Progress/OpenEdge ABL  
-**Base de estudo:** pasta completa `referencias/`, incluindo todos os arquivos `.r`, `.w` e `.p` em suas subpastas  
+**Base de estudo interna:** pasta completa privada `referencias/`, incluindo todos os arquivos `.r`, `.w` e `.p` em suas subpastas  
 **Saída:** código ABL reconstruído `.p`, codificado em CP850, e relatórios técnicos  
 **Status:** especificação de produto; viabilidade de descompilação funcional depende de prova de conceito.
 
@@ -64,7 +64,7 @@ Regras de indexação, correspondência e estudo:
 9. **Gerar índice do corpus e relatório de cobertura**: quantidade de `.r`, `.p`, `.w`, pares resolvidos, ambiguidades, arquivos órfãos, versões/codepages identificadas e construções ABL cobertas.
 10. **Separar codepages:** detectar/registrar a codificação textual de cada fonte de referência, interpretar os segmentos binários conforme seu formato e sempre emitir o novo `.p` solicitado em CP850.
 
-A pasta `referencias/` é **obrigatória no ambiente de pesquisa, desenvolvimento e validação** do motor de descompilação; após o motor estar desenvolvido, o executável poderá realizar análises de `.r` novos sem o corpus de referência presente. Na interface, a pasta de referências padrão será `./referencias` (ao lado da aplicação), com opção de apontar para outro caminho caso o projeto seja movido.
+A pasta `referencias/` é **obrigatória apenas no ambiente privado de pesquisa, desenvolvimento e validação** do motor. O executável final analisa `.r` novos sem corpus, fontes pareados ou configuração de referências. O corpus nunca integra o instalador ou a interface final.
 
 ### 2.2. Análise inicial disponível
 
@@ -102,7 +102,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 
 1. O usuário abre o executável e adiciona `.r` ou seleciona uma pasta.
 2. Escolhe o diretório de saída, mantendo **CP850** como padrão obrigatório no MVP; na primeira execução, o destino padrão é `C:\`.
-3. O aplicativo lê da configuração o caminho da pasta-base de estudo; por padrão, usa `<pasta de instalação do programa>\referencias`. Pode opcionalmente receber a versão do Progress e o caminho do executável OpenEdge para validação. No uso operacional, o corpus de referência não é exigido para cada `.r` novo.
+3. O aplicativo lê a configuração de saída e pode receber a versão do Progress e o caminho do executável OpenEdge para validação. No uso operacional, corpus de referência não é exigido nem exposto.
 4. Clica em **Analisar e reconstruir**.
 5. O sistema gera identificação, coleta evidências, executa parser conhecido, monta representação intermediária (AST/IR) e tenta produzir ABL.
 6. Cada resultado exibe percentual de símbolos reconhecidos, construções interpretadas, regiões não identificadas e nível de confiança por trecho.
@@ -114,7 +114,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 - O arquivo de configuração do usuário deve ser `%APPDATA%\ProgressRInspector\config.json`.
 - A configuração deve conter, no mínimo, `output_directory`, `references_directory`, `recursive_scan`, `rcode_profile`, `conflict_policy`, `openedge_executable`, `openedge_version` e `output_encoding`.
 - `output_directory` padrão deve ser `C:\`; se o sistema não tiver permissão de escrita, informar erro claro e não escolher outro destino silenciosamente.
-- `references_directory` padrão deve ser `<pasta de instalação do programa>\referencias`; o caminho deve ser lido da configuração, não ficar fixo na interface.
+- O caminho do corpus interno não integra a configuração distribuída; ferramentas de pesquisa o recebem explicitamente fora da interface final.
 - Primeira execução deve criar configuração com defaults. Configuração ausente ou inválida deve restaurar defaults, registrar diagnóstico e permitir correção pela interface.
 - Alterações feitas pela interface devem sobreviver ao reinício do programa; configurações do usuário não devem ser gravadas dentro de `Program Files` ou sobrescrever arquivos instalados.
 
@@ -137,7 +137,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 | RF-13 | P1 | Validação opcional via OpenEdge | Compilar cópia do `.p` em diretório temporário configurado e registrar mensagens, sem substituir o original |
 | RF-14 | P2 | Visualizador avançado | Abas de hexdump, segmentos, árvore de procedures, código reconstruído e diff |
 | RF-15 | P2 | Perfil de versões múltiplas | Plugins de parser versionados, habilitados somente após testes com corpus correspondente |
-| RF-16 | P0 | Configuração persistente de saída, referências e validação | Criar/ler `%APPDATA%\ProgressRInspector\config.json`, usar `C:\` como saída padrão, usar `<pasta de instalação>\referencias` como referência padrão e preservar alterações após reinício |
+| RF-16 | P0 | Configuração persistente de saída e validação | Criar/ler `%APPDATA%\ProgressRInspector\config.json`, usar `C:\` como saída padrão e preservar alterações após reinício; não expor corpus interno |
 
 ### Regras de exportação e nomeação
 
@@ -155,10 +155,10 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 - Cabeçalho: nome do produto, versão, ajuda.
 - Painel de entrada: **Adicionar .r**, **Adicionar pasta**, **Remover**, **Limpar**.
 - Lista: arquivo, tamanho, versão estimada, codepage, etapa atual, resultado.
-- Configurações: pasta de saída (padrão: `C:\`); pasta inteira `referencias/` (padrão: `<pasta de instalação>\referencias`, persistido em `%APPDATA%\ProgressRInspector\config.json`); perfil de R-code; opção de validação OpenEdge; política para conflitos.
+- Configurações: pasta de saída (padrão: `C:\`); perfil de R-code; opção de validação OpenEdge; política para conflitos. Corpus interno não aparece na interface.
 - Ações: **Analisar e reconstruir**, **Cancelar**, **Abrir saída**, **Exportar relatório**.
 - Painel inferior com progresso agregado, logs, avisos e contadores.
-- Área de detalhes com abas **Metadados**, **Símbolos**, **Código `.p`**, **Referências (pasta inteira)**, **Diferenças**, **Erros**. A aba Referências exibe árvore recursiva, `.r` compilados, `.w`/`.p` fontes, pares, órfãos e conflitos.
+- Área de detalhes com abas **Metadados**, **Símbolos**, **Código `.p`**, **Evidências**, **Diferenças**, **Erros**. A aba Evidências exibe hashes, offsets, regras, confiança e limitações do arquivo selecionado, sem fontes internos ou caminhos do corpus.
 
 A interface não deve travar durante trabalhos longos; análises serão executadas em workers isolados, com cancelamento seguro.
 

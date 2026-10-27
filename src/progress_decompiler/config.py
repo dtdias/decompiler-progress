@@ -1,4 +1,4 @@
-"""Persistent user configuration and installation-relative defaults."""
+"""Persistent user configuration for the installed inspector."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
-import sys
 
 from .encoding import write_bytes_atomically
 
@@ -23,7 +22,6 @@ class AppConfig:
     """Validated settings used by CLI and desktop runtime."""
 
     output_directory: Path
-    references_directory: Path
     recursive_scan: bool = True
     rcode_profile: str = "unknown"
     conflict_policy: str = DEFAULT_CONFLICT_POLICY
@@ -33,16 +31,14 @@ class AppConfig:
 
     @classmethod
     def defaults(cls, installation_directory: Path | None = None) -> "AppConfig":
-        installation = installation_directory or get_installation_directory()
+        del installation_directory
         return cls(
             output_directory=DEFAULT_OUTPUT_DIRECTORY,
-            references_directory=installation / "referencias",
         )
 
     def as_dict(self) -> dict[str, object]:
         value = asdict(self)
         value["output_directory"] = str(self.output_directory)
-        value["references_directory"] = str(self.references_directory)
         value["openedge_executable"] = (
             str(self.openedge_executable) if self.openedge_executable is not None else None
         )
@@ -59,7 +55,6 @@ class AppConfig:
             raise ValueError("configuration root must be an object")
         defaults = cls.defaults(installation_directory)
         output_directory = _required_path(value, "output_directory")
-        references_directory = _required_path(value, "references_directory")
         recursive_scan = _required_bool(value, "recursive_scan")
         rcode_profile = _required_string(value, "rcode_profile")
         conflict_policy = _required_string(value, "conflict_policy")
@@ -75,7 +70,6 @@ class AppConfig:
             raise ValueError("output_encoding must be cp850")
         return cls(
             output_directory=output_directory,
-            references_directory=references_directory,
             recursive_scan=recursive_scan,
             rcode_profile=rcode_profile,
             conflict_policy=conflict_policy,
@@ -92,15 +86,6 @@ class ConfigLoadResult:
     settings: AppConfig
     path: Path
     diagnostics: tuple[str, ...] = ()
-
-
-def get_installation_directory(executable: Path | None = None) -> Path:
-    """Resolve packaged executable directory, or repository root in development."""
-    if executable is not None:
-        return executable.expanduser().resolve().parent
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parents[2]
 
 
 def get_config_path() -> Path:
