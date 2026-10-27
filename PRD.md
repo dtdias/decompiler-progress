@@ -155,7 +155,7 @@ Foi localizado um par de exemplo: `matador.w` (36.431 bytes, fonte pré-compila�
 - Cabeçalho: nome do produto, versão, ajuda.
 - Painel de entrada: **Adicionar .r**, **Adicionar pasta**, **Remover**, **Limpar**.
 - Lista: arquivo, tamanho, versão estimada, codepage, etapa atual, resultado.
-- Configurações: pasta de saída (padrão: `C:\`); perfil de R-code; opção de validação OpenEdge; política para conflitos. Corpus interno não aparece na interface.
+- Configurações: pasta de saída (padrão: `C:\`); perfil de R-code; caminho e versão OpenEdge para validação opcional; política para conflitos. Corpus interno não aparece na interface.
 - Ações: **Analisar e reconstruir**, **Cancelar**, **Abrir saída**, **Exportar relatório**.
 - Painel inferior com progresso agregado, logs, avisos e contadores.
 - Área de detalhes com abas **Metadados**, **Hexdump**, **Símbolos**, **Código `.p`**, **Evidências**, **Diferenças**, **Erros**. Hexdump é limitado e exibe offsets, bytes e ASCII sem interpretar opcodes. A aba Evidências exibe hashes, offsets, regras, confiança e limitações do arquivo selecionado, sem fontes internos ou caminhos do corpus.

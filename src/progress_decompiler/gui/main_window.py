@@ -93,6 +93,11 @@ class MainWindow(QMainWindow):
         self.output_edit = QLineEdit(str(self._settings.output_directory))
         self.recursive_check = QCheckBox("Incluir subpastas")
         self.recursive_check.setChecked(self._settings.recursive_scan)
+        self.profile_edit = QLineEdit(self._settings.rcode_profile)
+        self.openedge_executable_edit = QLineEdit(
+            str(self._settings.openedge_executable) if self._settings.openedge_executable is not None else ""
+        )
+        self.openedge_version_edit = QLineEdit(self._settings.openedge_version)
         self.conflict_combo = QComboBox()
         self.conflict_combo.addItem("Recusar sobrescrita", "fail")
         self.conflict_combo.addItem("Adicionar sufixo", "suffix")
@@ -101,7 +106,10 @@ class MainWindow(QMainWindow):
             self.conflict_combo.setCurrentIndex(conflict_index)
         settings.addRow("Saída", self.output_edit)
         settings.addRow("Recursão", self.recursive_check)
+        settings.addRow("Perfil R-code", self.profile_edit)
         settings.addRow("Conflitos", self.conflict_combo)
+        settings.addRow("Executável OpenEdge (opcional)", self.openedge_executable_edit)
+        settings.addRow("Versão OpenEdge", self.openedge_version_edit)
         layout.addLayout(settings)
 
         actions = QHBoxLayout()
@@ -509,7 +517,14 @@ class MainWindow(QMainWindow):
             self._settings,
             output_directory=Path(output_text) if output_text else self._settings.output_directory,
             recursive_scan=self.recursive_check.isChecked(),
+            rcode_profile=self.profile_edit.text().strip() or "unknown",
             conflict_policy=str(self.conflict_combo.currentData() or self._settings.conflict_policy),
+            openedge_executable=(
+                Path(self.openedge_executable_edit.text().strip())
+                if self.openedge_executable_edit.text().strip()
+                else None
+            ),
+            openedge_version=self.openedge_version_edit.text().strip() or "unknown",
         )
 
     def _save_settings(self) -> bool:

@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -50,6 +51,9 @@ class GuiSmokeTests(unittest.TestCase):
             ]
             self.assertEqual(expected_tabs, [window.details.tabText(i) for i in range(window.details.count())])
             self.assertEqual("C:\\", window.output_edit.text())
+            self.assertEqual("unknown", window.profile_edit.text())
+            self.assertEqual("", window.openedge_executable_edit.text())
+            self.assertEqual("unknown", window.openedge_version_edit.text())
             self.assertFalse(hasattr(window, "corpus_edit"))
             self.assertEqual("Ajuda", window.help_button.text())
 
@@ -67,6 +71,24 @@ class GuiSmokeTests(unittest.TestCase):
 
             window.close()
             self.assertTrue(config_path.is_file())
+
+    def test_window_persists_runtime_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config_path = root / "config.json"
+            config = ConfigLoadResult(AppConfig.defaults(root / "install"), config_path)
+            window = MainWindow(config)
+            window.profile_edit.setText("openedge-12.2")
+            window.openedge_executable_edit.setText(str(root / "dlc" / "bin" / "_progres.exe"))
+            window.openedge_version_edit.setText("12.2")
+
+            self.assertTrue(window._save_settings())
+            saved = AppConfig.from_dict(json.loads(config_path.read_text(encoding="utf-8")))
+
+            self.assertEqual("openedge-12.2", saved.rcode_profile)
+            self.assertEqual(root / "dlc" / "bin" / "_progres.exe", saved.openedge_executable)
+            self.assertEqual("12.2", saved.openedge_version)
+            window.close()
 
     def test_two_files_binary_differential(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
