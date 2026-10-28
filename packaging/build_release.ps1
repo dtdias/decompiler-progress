@@ -10,6 +10,8 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Dist = Join-Path $Root "dist"
 $Build = Join-Path $Root "build"
 $Installer = Join-Path $Root "packaging\installer.iss"
+$Executable = Join-Path $Dist "progress-r-inspector.exe"
+$InstallerOutput = Join-Path $Root "installer-output\progress-r-inspector-setup.exe"
 
 if (-not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
     throw "Installer script missing: $Installer"
@@ -26,6 +28,11 @@ if ($LASTEXITCODE -ne 0) {
     (Join-Path $Root "packaging\progress_r_inspector.spec")
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
+}
+
+& $Python (Join-Path $Root "packaging\verify_release.py") --artifact $Executable
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller artifact verification failed with exit code $LASTEXITCODE"
 }
 
 $resolvedIscc = $null
@@ -53,5 +60,10 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE"
 }
 
-Write-Output "Release built: $Dist\progress-r-inspector.exe"
-Write-Output "Installer built under: $(Join-Path $Root 'installer-output')"
+& $Python (Join-Path $Root "packaging\verify_release.py") --artifact $Executable --artifact $InstallerOutput
+if ($LASTEXITCODE -ne 0) {
+    throw "Installer artifact verification failed with exit code $LASTEXITCODE"
+}
+
+Write-Output "Release built: $Executable"
+Write-Output "Installer built: $InstallerOutput"
