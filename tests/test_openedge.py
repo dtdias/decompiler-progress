@@ -336,9 +336,9 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 module._compile_one_with_oracles = original
 
         self.assertEqual("metadata", report["result_class"])
-        self.assertEqual(240, len(report["runs"]))
-        self.assertEqual(240, report["scheduled_slots"])
-        self.assertEqual(240, report["accepted_observations"])
+        self.assertEqual(280, len(report["runs"]))
+        self.assertEqual(280, report["scheduled_slots"])
+        self.assertEqual(280, report["accepted_observations"])
         self.assertTrue(report["complete"])
         self.assertEqual({"normal", "min-size"}, set(report["profiles"]))
         self.assertEqual("min-size", report["profiles"]["min-size"]["compile_mode"])

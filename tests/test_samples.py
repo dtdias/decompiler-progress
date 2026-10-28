@@ -100,9 +100,9 @@ class ControlledSampleTests(unittest.TestCase):
                 encoding="cp850"
             )
 
-        self.assertEqual("controlled-abl-assign-instruction-frame-v3", manifest["format"])
-        self.assertEqual(12, len(manifest["cases"]))
-        self.assertEqual(10, len(manifest["comparisons"]))
+        self.assertEqual("controlled-abl-assign-instruction-frame-v4", manifest["format"])
+        self.assertEqual(14, len(manifest["cases"]))
+        self.assertEqual(12, len(manifest["comparisons"]))
         self.assertEqual(["normal", "min-size"], manifest["compile_modes"])
         self.assertIn("ASSIGN sampleA = 101", alpha_source)
         self.assertIn("ASSIGN sampleB = 257", alpha_source)
@@ -111,7 +111,7 @@ class ControlledSampleTests(unittest.TestCase):
         self.assertEqual(2, none_source.count("RETURN."))
         self.assertIn("ASSIGN sampleB = 101", target_swap_source)
         self.assertIn("ASSIGN sampleA = 257", target_swap_source)
-        self.assertEqual("controlled-abl-assign-instruction-frame-holdout-v3", holdouts["format"])
+        self.assertEqual("controlled-abl-assign-instruction-frame-holdout-v4", holdouts["format"])
         self.assertEqual(2, len(holdouts["cases"]))
         self.assertEqual(
             {item["case_id"] for item in holdouts["cases"]},
