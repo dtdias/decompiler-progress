@@ -316,6 +316,7 @@ def _instruction_source(
     declaration_order: tuple[str, ...],
     alpha_operations: tuple[tuple[str, int], ...],
     beta_operations: tuple[tuple[str, int], ...],
+    source_prefix: str = "",
 ) -> str:
     declarations = "".join(
         f"DEFINE VARIABLE {name} AS INTEGER NO-UNDO.\r\n"
@@ -327,7 +328,7 @@ def _instruction_source(
         body += "  RETURN.\r\n"
         return f"PROCEDURE {name}:\r\n{body}END PROCEDURE.\r\n"
 
-    return declarations + procedure(alpha_name, alpha_operations) + procedure(beta_name, beta_operations)
+    return source_prefix + declarations + procedure(alpha_name, alpha_operations) + procedure(beta_name, beta_operations)
 
 
 def _assign_instruction_case(
@@ -340,6 +341,7 @@ def _assign_instruction_case(
     declaration_order: tuple[str, ...] = _INSTRUCTION_VARIABLES,
     alpha_operations: tuple[tuple[str, int], ...] = (),
     beta_operations: tuple[tuple[str, int], ...] = (),
+    source_prefix: str = "",
 ) -> AssignInstructionCase:
     return AssignInstructionCase(
         case_id=case_id,
@@ -356,6 +358,7 @@ def _assign_instruction_case(
             declaration_order=declaration_order,
             alpha_operations=alpha_operations,
             beta_operations=beta_operations,
+            source_prefix=source_prefix,
         ),
     )
 
@@ -418,6 +421,20 @@ ASSIGN_INSTRUCTION_DERIVATION_CASES = (
         alpha_name="FrameGamma",
         alpha_operations=(("sampleA", 101),),
     ),
+    _assign_instruction_case(
+        "assign_instruction_one_comment_changed",
+        "derivation",
+        "comment",
+        alpha_operations=(("sampleA", 101),),
+        source_prefix="/* SOURCE-CONTROL-COMMENT-ALPHA */\r\n",
+    ),
+    _assign_instruction_case(
+        "assign_instruction_one_whitespace_changed",
+        "derivation",
+        "whitespace",
+        alpha_operations=(("sampleA", 101),),
+        source_prefix="\r\n\r\n",
+    ),
 )
 
 
@@ -476,6 +493,20 @@ ASSIGN_INSTRUCTION_COMPARISONS = (
         "left_case": "assign_instruction_one_alpha",
         "right_case": "assign_instruction_one_renamed",
         "axis": "procedure_name",
+        "role": "diagnostic",
+    },
+    {
+        "comparison_id": "comment_one_alpha",
+        "left_case": "assign_instruction_one_alpha",
+        "right_case": "assign_instruction_one_comment_changed",
+        "axis": "comment",
+        "role": "diagnostic",
+    },
+    {
+        "comparison_id": "whitespace_one_alpha",
+        "left_case": "assign_instruction_one_alpha",
+        "right_case": "assign_instruction_one_whitespace_changed",
+        "axis": "whitespace",
         "role": "diagnostic",
     },
 )
@@ -729,7 +760,7 @@ def write_assign_instruction_experiments(
         write_reconstructed_source(source_path, case.source)
         cases.append(_assign_instruction_manifest_case(case, source_path))
     manifest = {
-        "format": "controlled-abl-assign-instruction-frame-v2",
+        "format": "controlled-abl-assign-instruction-frame-v3",
         "source_encoding": "cp850",
         "claim": "Fixed-inventory ASSIGN frame inputs; sources are not recovered output.",
         "oracle_policy": {
@@ -759,7 +790,7 @@ def write_assign_instruction_holdouts(
         write_reconstructed_source(source_path, case.source)
         cases.append(_assign_instruction_manifest_case(case, source_path))
     manifest = {
-        "format": "controlled-abl-assign-instruction-frame-holdout-v2",
+        "format": "controlled-abl-assign-instruction-frame-holdout-v3",
         "source_encoding": "cp850",
         "claim": "Blind ASSIGN frame inputs; sources are not recovered output.",
         "oracle_policy": {
