@@ -28,6 +28,7 @@ import ghidra.program.model.listing.Listing;
 import ghidra.program.model.symbol.FlowType;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.mem.MemoryBlockSourceInfo;
 
 public class ghidra_export_native_evidence extends GhidraScript {
     private static String escape(String value) {
@@ -39,6 +40,34 @@ public class ghidra_export_native_evidence extends GhidraScript {
 
     private static String quote(String value) {
         return "\"" + escape(value == null ? "" : value) + "\"";
+    }
+
+    private String addressJson(Address address) {
+        long value = address.getOffset();
+        long imageBase = currentProgram.getImageBase().getOffset();
+        long rva = value - imageBase;
+        MemoryBlock block = currentProgram.getMemory().getBlock(address);
+        String blockName = block == null ? "" : block.getName();
+        long blockOffset = block == null ? -1 : address.subtract(block.getStart());
+        String fileOffset = "null";
+        if (block != null) {
+            for (MemoryBlockSourceInfo sourceInfo : block.getSourceInfos()) {
+                if (sourceInfo.contains(address)) {
+                    long valueAtFile = sourceInfo.getFileBytesOffset(address);
+                    if (valueAtFile >= 0) {
+                        fileOffset = Long.toString(valueAtFile);
+                        break;
+                    }
+                }
+            }
+        }
+        return "{\"va\":" + quote(address.toString())
+            + ",\"rva\":\""
+            + String.format(Locale.ROOT, "0x%08x", rva)
+            + "\",\"block\":" + quote(blockName)
+            + ",\"block_offset\":" + blockOffset
+            + ",\"file_offset\":" + fileOffset
+            + "}";
     }
 
     private static String hex(byte[] bytes) {
@@ -92,11 +121,16 @@ public class ghidra_export_native_evidence extends GhidraScript {
         return unsigned >= 0x20 && unsigned <= 0x7e;
     }
 
-    private static String asciiContext(byte[] data, int offset) throws Exception {
+    private static int printableStart(byte[] data, int offset) {
         int start = offset;
         while (start > 0 && isPrintable(data[start - 1])) {
             start--;
         }
+        return start;
+    }
+
+    private static String asciiContext(byte[] data, int offset) throws Exception {
+        int start = printableStart(data, offset);
         int end = offset;
         while (end < data.length && isPrintable(data[end]) && end - start < 256) {
             end++;
@@ -160,6 +194,12 @@ public class ghidra_export_native_evidence extends GhidraScript {
                     if (matchesIgnoreCase(bytes, offset, needle)) {
                         matches.add("{\"address\":"
                             + quote(block.getStart().add(offset).toString())
+                            + ",\"address_location\":"
+                            + addressJson(block.getStart().add(offset))
+                            + ",\"string_start\":"
+                            + quote(block.getStart().add(printableStart(bytes, offset)).toString())
+                            + ",\"string_start_location\":"
+                            + addressJson(block.getStart().add(printableStart(bytes, offset)))
                             + ",\"term\":" + quote(term)
                             + ",\"value\":" + quote(asciiContext(bytes, offset)) + "}");
                         if (matches.size() >= 1000) {
@@ -172,8 +212,8 @@ public class ghidra_export_native_evidence extends GhidraScript {
         return matches;
     }
 
-    private Map<Integer, String> rawStringAddresses(List<String> terms) throws Exception {
-        Map<Integer, String> addresses = new HashMap<>();
+    private Map<Integer, Address> rawStringAddresses(List<String> terms) throws Exception {
+        Map<Integer, Address> addresses = new HashMap<>();
         Memory memory = currentProgram.getMemory();
         for (MemoryBlock block : memory.getBlocks()) {
             if (!block.isInitialized() || block.getSize() > Integer.MAX_VALUE) {
@@ -188,8 +228,8 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 }
                 for (int offset = 0; offset <= bytes.length - needle.length; offset++) {
                     if (matchesIgnoreCase(bytes, offset, needle)) {
-                        Address address = block.getStart().add(offset);
-                        addresses.put((int) address.getOffset(), address.toString());
+                        Address address = block.getStart().add(printableStart(bytes, offset));
+                        addresses.put((int) address.getOffset(), address);
                     }
                 }
             }
@@ -199,7 +239,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
 
     private List<String> rawXrefJson(List<String> terms) throws Exception {
         List<String> matches = new ArrayList<>();
-        Map<Integer, String> targets = rawStringAddresses(terms);
+        Map<Integer, Address> targets = rawStringAddresses(terms);
         Set<Integer> targetValues = new HashSet<>(targets.keySet());
         Memory memory = currentProgram.getMemory();
         for (MemoryBlock block : memory.getBlocks()) {
@@ -220,7 +260,12 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 System.arraycopy(bytes, contextStart, context, 0, context.length);
                 matches.add("{\"address\":"
                     + quote(block.getStart().add(offset).toString())
-                    + ",\"target\":" + quote(targets.get(value))
+                    + ",\"address_location\":"
+                    + addressJson(block.getStart().add(offset))
+                    + ",\"target\":" + quote(targets.get(value).toString())
+                    + ",\"target_location\":" + addressJson(targets.get(value))
+                    + ",\"instruction\":"
+                    + instructionContainingJson(block.getStart().add(offset))
                     + ",\"bytes_hex\":" + quote(hex(context)) + "}");
                 if (matches.size() >= 2000) {
                     return matches;
@@ -230,10 +275,10 @@ public class ghidra_export_native_evidence extends GhidraScript {
         return matches;
     }
 
-    private Map<Integer, String> rawPointerTargets(List<String> terms) throws Exception {
-        Map<Integer, String> targets = rawStringAddresses(terms);
+    private Map<Integer, Address> rawPointerTargets(List<String> terms) throws Exception {
+        Map<Integer, Address> targets = rawStringAddresses(terms);
         Set<Integer> targetValues = new HashSet<>(targets.keySet());
-        Map<Integer, String> pointers = new HashMap<>();
+        Map<Integer, Address> pointers = new HashMap<>();
         Memory memory = currentProgram.getMemory();
         for (MemoryBlock block : memory.getBlocks()) {
             if (!block.isInitialized() || block.getSize() > Integer.MAX_VALUE) {
@@ -254,7 +299,7 @@ public class ghidra_export_native_evidence extends GhidraScript {
 
     private List<String> rawPointerXrefJson(List<String> terms) throws Exception {
         List<String> matches = new ArrayList<>();
-        Map<Integer, String> pointers = rawPointerTargets(terms);
+        Map<Integer, Address> pointers = rawPointerTargets(terms);
         Set<Integer> pointerValues = new HashSet<>(pointers.keySet());
         Memory memory = currentProgram.getMemory();
         for (MemoryBlock block : memory.getBlocks()) {
@@ -275,9 +320,14 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 System.arraycopy(bytes, contextStart, context, 0, context.length);
                 matches.add("{\"address\":"
                     + quote(block.getStart().add(offset).toString())
+                    + ",\"address_location\":"
+                    + addressJson(block.getStart().add(offset))
                     + ",\"pointer\":"
                     + quote(String.format(Locale.ROOT, "%08x", value))
-                    + ",\"target\":" + quote(pointers.get(value))
+                    + ",\"target\":" + quote(pointers.get(value).toString())
+                    + ",\"target_location\":" + addressJson(pointers.get(value))
+                    + ",\"instruction\":"
+                    + instructionContainingJson(block.getStart().add(offset))
                     + ",\"bytes_hex\":" + quote(hex(context)) + "}");
                 if (matches.size() >= 2000) {
                     return matches;
@@ -285,6 +335,11 @@ public class ghidra_export_native_evidence extends GhidraScript {
             }
         }
         return matches;
+    }
+
+    private String instructionContainingJson(Address address) throws Exception {
+        Instruction instruction = currentProgram.getListing().getInstructionContaining(address);
+        return instruction == null ? "null" : instructionJson(instruction);
     }
 
     @Override
@@ -351,10 +406,6 @@ public class ghidra_export_native_evidence extends GhidraScript {
                     + ",\"value\":" + quote(value.toString()) + "}");
             }
         }
-        List<String> rawStrings = rawStringJson(terms);
-        List<String> rawXrefs = rawXrefJson(terms);
-        List<String> rawPointerXrefs = rawPointerXrefJson(terms);
-
         List<String> instructions = new ArrayList<>();
         Function targetFunction = null;
         String targetBytesHex = "";
@@ -381,6 +432,10 @@ public class ghidra_export_native_evidence extends GhidraScript {
                 instruction = listing.getInstructionAfter(instruction.getAddress());
             }
         }
+
+        List<String> rawStrings = rawStringJson(terms);
+        List<String> rawXrefs = rawXrefJson(terms);
+        List<String> rawPointerXrefs = rawPointerXrefJson(terms);
 
         try (BufferedWriter writer = new BufferedWriter(new FileWriter(output))) {
             writer.write("{\n");
