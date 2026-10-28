@@ -1261,7 +1261,7 @@ def run_assign_instruction_experiments(
         }
     execution = _instruction_execution_summary(run_records, manifest, modes, batches, repeats)
     report: dict[str, object] = {
-        "format": "progress-r-assign-instruction-frame-experiment-result-v2",
+        "format": "progress-r-assign-instruction-frame-experiment-result-v3",
         "result_class": "metadata",
         "claim": "Controlled ASSIGN frame differentials only; no opcode or source reconstruction claimed.",
         "oracle_policy": manifest["oracle_policy"],
@@ -1418,7 +1418,7 @@ def run_assign_instruction_holdouts(
     else:
         status = "mixed_holdout_results"
     return {
-        "format": "progress-r-assign-instruction-frame-holdout-result-v2",
+        "format": "progress-r-assign-instruction-frame-holdout-result-v3",
         "result_class": "metadata",
         "claim": "Blind test of frozen frame locators only; no opcode or source reconstruction.",
         "oracle_policy": rule["oracle_policy"],

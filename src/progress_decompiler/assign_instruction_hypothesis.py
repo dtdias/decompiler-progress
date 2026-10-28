@@ -11,13 +11,13 @@ from .literal_hypothesis import profile_fingerprint
 from .samples import assert_safe_output_directory
 
 
-RULE_FORMAT = "progress-r-frozen-assign-instruction-frame-v2"
-RULE_ID = "oe-12.2.15-assign-instruction-frame-candidate-v2"
+RULE_FORMAT = "progress-r-frozen-assign-instruction-frame-v3"
+RULE_ID = "oe-12.2.15-assign-instruction-frame-candidate-v3"
 REQUIRED_AXES = ("presence", "procedure", "order", "operand", "target")
-CONTROL_AXES = ("declaration", "procedure_name")
+CONTROL_AXES = ("declaration", "procedure_name", "comment", "whitespace")
 COMPILE_MODES = ("normal", "min-size")
 CROSS_PAIR_SUPPORT = 100
-DERIVATION_CASE_COUNT = 10
+DERIVATION_CASE_COUNT = 12
 OBSERVATIONS_PER_CASE = 10
 HOLDOUT_OBSERVATIONS_PER_CASE = 20
 DERIVATION_CASE_IDS = {
@@ -31,6 +31,8 @@ DERIVATION_CASE_IDS = {
     "assign_instruction_three_aba",
     "assign_instruction_two_decl_reordered",
     "assign_instruction_one_renamed",
+    "assign_instruction_one_comment_changed",
+    "assign_instruction_one_whitespace_changed",
 }
 HOLDOUT_CASE_IDS = {"assign_instruction_h1_one_beta", "assign_instruction_h2_three_bab"}
 EXPECTED_COMPARISONS = {
@@ -60,6 +62,18 @@ EXPECTED_COMPARISONS = {
         "assign_instruction_one_alpha",
         "assign_instruction_one_renamed",
         "procedure_name",
+        "diagnostic",
+    ),
+    "comment_one_alpha": (
+        "assign_instruction_one_alpha",
+        "assign_instruction_one_comment_changed",
+        "comment",
+        "diagnostic",
+    ),
+    "whitespace_one_alpha": (
+        "assign_instruction_one_alpha",
+        "assign_instruction_one_whitespace_changed",
+        "whitespace",
         "diagnostic",
     ),
 }
@@ -356,7 +370,7 @@ def _validate_derivation_report(report: dict[str, object]) -> None:
     if report.get("result_class") != "metadata":
         raise ValueError("instruction-frame evidence report must remain metadata")
     manifest = report.get("manifest", {})
-    if manifest.get("format") != "controlled-abl-assign-instruction-frame-v2":
+    if manifest.get("format") != "controlled-abl-assign-instruction-frame-v3":
         raise ValueError("unsupported instruction-frame derivation manifest")
     derivation_cases = [item for item in manifest.get("cases", []) if item.get("role") == "derivation"]
     if (
@@ -458,7 +472,7 @@ def build_frozen_rule(
     holdouts = [item for item in holdout_manifest.get("cases", []) if item.get("role") == "holdout"]
     if len(holdouts) != 2 or {item.get("case_id") for item in holdouts} != HOLDOUT_CASE_IDS:
         raise ValueError("unexpected sealed instruction-frame holdouts")
-    if holdout_manifest.get("format") != "controlled-abl-assign-instruction-frame-holdout-v2":
+    if holdout_manifest.get("format") != "controlled-abl-assign-instruction-frame-holdout-v3":
         raise ValueError("unsupported instruction-frame holdout manifest")
     profiles = report.get("profiles", {})
     if set(profiles) != set(COMPILE_MODES):
