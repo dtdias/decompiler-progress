@@ -14,6 +14,7 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - PySide6 queue, drag/drop, all 7 PRD Section 7 detail tabs (Metadados, Hexdump, Símbolos, Código `.p`, Evidências, Diferenças, Erros), help dialog, logs, progress, cancel, output selection, and report export.
 - Persistent config at `%APPDATA%\ProgressRInspector\config.json` with `C:\` output default.
 - CLI and desktop inspection work without a reference corpus; `--corpus` remains an internal research option.
+- Internal `--inspect-corpus` exports recursive corpus coverage without exposing the corpus through desktop/product configuration.
 - Main page keeps output, recursion, and conflict controls; evidence tabs show inspected-file facts only.
 - CP850 writer remains strict; metadata-only inspections never emit `.p` source.
 - Python module entrypoint: `python -m progress_decompiler`.
