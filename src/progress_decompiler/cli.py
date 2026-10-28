@@ -78,7 +78,11 @@ def main() -> int:
     research_corpus = args.corpus or Path("referencias")
 
     if args.inspect_corpus:
-        report = {"result_class": "metadata", "corpus": inspect_corpus(research_corpus)}
+        try:
+            corpus_report = inspect_corpus(research_corpus)
+        except ValueError as error:
+            parser.error(str(error))
+        report = {"result_class": "metadata", "corpus": corpus_report}
         write_json_report(args.output, report, corpus_directory=research_corpus)
         coverage = report["corpus"]["coverage"]
         print(

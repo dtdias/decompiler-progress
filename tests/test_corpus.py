@@ -1,5 +1,6 @@
 from pathlib import Path
 from hashlib import sha256
+import io
 import json
 import tempfile
 import unittest
@@ -96,6 +97,12 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual([], matching["pairs"])
         self.assertEqual(1, len(matching["ambiguous"]))
 
+    def test_index_rejects_missing_corpus_directory(self) -> None:
+        missing = REPO_ROOT / "missing-corpus-directory"
+
+        with self.assertRaisesRegex(ValueError, "corpus directory not found"):
+            index_corpus(missing)
+
     def test_source_oracle_procedure_parser_uses_declarations_only(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             source = Path(temporary_directory) / "program.p"
@@ -145,3 +152,15 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual("metadata", writer.call_args.args[1]["result_class"])
         self.assertEqual(expected, writer.call_args.args[1]["corpus"])
         self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
+
+    def test_cli_rejects_missing_corpus_directory(self) -> None:
+        error_output = io.StringIO()
+        with (
+            patch("sys.argv", ["progress-decompiler", "--inspect-corpus", "--corpus", "missing-corpus"]),
+            patch("sys.stderr", error_output),
+            self.assertRaises(SystemExit) as result,
+        ):
+            cli.main()
+
+        self.assertEqual(2, result.exception.code)
+        self.assertIn("corpus directory not found: missing-corpus", error_output.getvalue())
