@@ -48,6 +48,8 @@ def _detect_source_encoding(data: bytes) -> str:
 
 def index_corpus(root: Path) -> list[CorpusFile]:
     """Index all supported corpus files recursively without mutating them."""
+    if not root.is_dir():
+        raise ValueError(f"corpus directory not found: {root}")
     files: list[CorpusFile] = []
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in TRACKED_SUFFIXES:
