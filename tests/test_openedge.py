@@ -62,6 +62,7 @@ class OpenEdgeExperimentTests(unittest.TestCase):
 
         self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
         writer.assert_called_once()
+        self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
 
     def test_assign_operand_holdout_cli_uses_internal_corpus_default(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -81,6 +82,27 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 self.assertEqual(0, cli.main())
 
         self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
+
+    def test_default_corpus_blocks_cli_report_output_inside_references(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            left = root / "left.r"
+            right = root / "right.r"
+            left.write_bytes(b"left")
+            right.write_bytes(b"right")
+            arguments = [
+                "progress-decompiler",
+                "--diff-r-code",
+                str(left),
+                str(right),
+                "--output",
+                "referencias/blocked-report.json",
+            ]
+            with patch.object(sys, "argv", arguments):
+                with self.assertRaisesRegex(ValueError, "output directory must not be inside referencias"):
+                    cli.main()
+
+        self.assertFalse((Path("referencias") / "blocked-report.json").exists())
 
     def test_instruction_holdout_records_bytes_without_claiming_semantics(self) -> None:
         observation = _observe_instruction_frames(
