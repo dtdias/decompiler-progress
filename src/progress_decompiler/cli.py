@@ -73,6 +73,7 @@ def main() -> int:
     args = parser.parse_args()
     settings = load_config(args.config, persist_missing=False).settings
     args.output = args.output or settings.output_directory / "relatorio.json"
+    research_corpus = args.corpus or Path("referencias")
 
     if args.write_controlled_samples:
         manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=args.corpus)
@@ -186,7 +187,7 @@ def main() -> int:
                     timeout_seconds=args.openedge_timeout,
                     version=args.openedge_version,
                 ),
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except OpenEdgeConfigurationError as error:
             parser.error(str(error))
@@ -209,7 +210,7 @@ def main() -> int:
                 ),
                 repeats=args.openedge_repeats,
                 batches=args.openedge_batches,
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
@@ -232,7 +233,7 @@ def main() -> int:
                 ),
                 repeats=args.openedge_repeats,
                 batches=args.openedge_batches,
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
@@ -255,7 +256,7 @@ def main() -> int:
                 ),
                 repeats=args.openedge_repeats,
                 batches=args.openedge_batches,
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
@@ -282,7 +283,7 @@ def main() -> int:
                     timeout_seconds=args.openedge_timeout,
                     version=args.openedge_version,
                 ),
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
@@ -316,7 +317,7 @@ def main() -> int:
                 ),
                 repeats=args.openedge_repeats,
                 batches=args.openedge_batches,
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
@@ -351,7 +352,7 @@ def main() -> int:
                 ),
                 repeats=args.openedge_repeats,
                 batches=args.openedge_batches,
-                corpus_directory=args.corpus,
+                corpus_directory=research_corpus,
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
