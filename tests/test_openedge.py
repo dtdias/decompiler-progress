@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from progress_decompiler.openedge import (
     OpenEdgeConfig,
@@ -19,6 +20,7 @@ from progress_decompiler.openedge import (
 )
 from progress_decompiler.literal_hypothesis import profile_fingerprint, write_rule
 from progress_decompiler.samples import write_stability_holdout
+from progress_decompiler import cli
 
 
 FAKE_COMPILER = (
@@ -32,6 +34,35 @@ FAKE_COMPILER = (
 
 
 class OpenEdgeExperimentTests(unittest.TestCase):
+    def test_assign_instruction_cli_uses_internal_corpus_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-assign-instruction-frame",
+                str(root / "samples"),
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            report = {"instruction_evidence": {"status": "inconclusive"}}
+            with (
+                patch.object(sys, "argv", arguments),
+                patch("progress_decompiler.cli.run_assign_instruction_experiments", return_value=report) as runner,
+                patch("progress_decompiler.cli.write_json_report") as writer,
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
+        writer.assert_called_once()
+
     def test_instruction_holdout_records_bytes_without_claiming_semantics(self) -> None:
         observation = _observe_instruction_frames(
             b"HEAD\x01\x02TAIL",

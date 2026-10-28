@@ -60,3 +60,9 @@ No further static claim is warranted from this path without solving the exact in
 ## REA Retry
 
 On 2026-10-27, REA reopened the same SHA-pinned `_progres.exe` through Ghidra `12.1.4` without launching it. A named-procedure regex search for `opcode`, `dispatch`, `interpreter`, and `execute` timed out. Typed references to `rlOpcode` at `0x00db7e2a`, a 32-byte read at that address, a 32-byte read of the candidate indirect slot `0x00c539d0`, and single-instruction inspection at `0x00868820` also each timed out with `MCP error -32001`. The session was closed. This retry adds a provider-availability limitation only; it supplies no dispatcher, byte, instruction, opcode, or operand evidence.
+
+## Authorized ASSIGN Matrix Retry
+
+On 2026-10-27, the authorized OpenEdge `12.2` compiler ran the fixed ASSIGN instruction-frame matrix in isolated temporary directories. The report is outside the repository at `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-20261027\report.json`, 1,382,848 bytes, SHA-256 `6d7f5316f8a508bc4a24266b95e2920ed9ec447deb4973beb8b4d2814803a9bc`.
+
+The matrix scheduled and accepted all 200 observations across normal and `MIN-SIZE` modes. Three first attempts returned `runtime_failed` and were accepted on isolated retries; they remain recorded as infrastructure failures. Candidate frames for procedure and operand axes survived both modes, but presence, order, and target axes did not survive identically. Declaration and procedure-name controls also failed mode survival, and at least one candidate overlapped a source-metadata control signature. The report declares `opcode: not_identified` and `procedure_body_recovery: not_identified`. This result remains insufficient for decoder, IR, or reconstructed ABL claims.
