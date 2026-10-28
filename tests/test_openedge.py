@@ -63,6 +63,25 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
         writer.assert_called_once()
 
+    def test_assign_operand_holdout_cli_uses_internal_corpus_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--write-assign-operand-holdouts",
+                str(root / "holdouts"),
+            ]
+            manifest = {"cases": []}
+            with (
+                patch.object(sys, "argv", arguments),
+                patch("progress_decompiler.samples.write_assign_operand_holdouts", return_value=manifest) as writer,
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
+
     def test_instruction_holdout_records_bytes_without_claiming_semantics(self) -> None:
         observation = _observe_instruction_frames(
             b"HEAD\x01\x02TAIL",

@@ -76,13 +76,13 @@ def main() -> int:
     research_corpus = args.corpus or Path("referencias")
 
     if args.write_controlled_samples:
-        manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=args.corpus)
+        manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=research_corpus)
         print(f"Wrote {len(manifest['samples'])} CP850 controlled samples to {args.write_controlled_samples}")
         return 0
     if args.write_assign_operand_holdouts:
         from .samples import write_assign_operand_holdouts
 
-        manifest = write_assign_operand_holdouts(args.write_assign_operand_holdouts, corpus_directory=args.corpus)
+        manifest = write_assign_operand_holdouts(args.write_assign_operand_holdouts, corpus_directory=research_corpus)
         print(f"Wrote {len(manifest['cases'])} sealed ASSIGN operand holdouts to {args.write_assign_operand_holdouts}")
         return 0
     if args.write_assign_instruction_holdouts:
@@ -90,7 +90,7 @@ def main() -> int:
 
         manifest = write_assign_instruction_holdouts(
             args.write_assign_instruction_holdouts,
-            corpus_directory=args.corpus,
+            corpus_directory=research_corpus,
         )
         print(
             f"Wrote {len(manifest['cases'])} sealed ASSIGN instruction holdouts "
@@ -103,7 +103,7 @@ def main() -> int:
         from .literal_hypothesis import build_frozen_rule, file_sha256, write_rule
         report = __import__("json").loads(args.stability_report.read_text(encoding="utf-8"))
         rule = build_frozen_rule(report, file_sha256(args.stability_report))
-        digest = write_rule(args.literal_rule_output, rule, corpus_directory=args.corpus)
+        digest = write_rule(args.literal_rule_output, rule, corpus_directory=research_corpus)
         print(f"Wrote frozen literal rule {args.literal_rule_output}: {digest}")
         return 0
     if args.freeze_assign_operand_hypothesis:
@@ -122,7 +122,7 @@ def main() -> int:
         report = __import__("json").loads(args.assign_operand_evidence_report.read_text(encoding="utf-8"))
         holdout_manifest = __import__("json").loads(args.assign_operand_holdout_manifest.read_text(encoding="utf-8"))
         rule = build_frozen_rule(report, file_sha256(args.assign_operand_evidence_report), holdout_manifest)
-        digest = write_rule(args.assign_operand_rule_output, rule, corpus_directory=args.corpus)
+        digest = write_rule(args.assign_operand_rule_output, rule, corpus_directory=research_corpus)
         print(f"Wrote frozen ASSIGN operand rule {args.assign_operand_rule_output}: {digest}")
         return 0
     if args.freeze_assign_instruction_frame:
@@ -142,7 +142,7 @@ def main() -> int:
         report = __import__("json").loads(args.assign_instruction_evidence_report.read_text(encoding="utf-8"))
         holdout_manifest = __import__("json").loads(args.assign_instruction_holdout_manifest.read_text(encoding="utf-8"))
         rule = build_frozen_rule(report, file_sha256(args.assign_instruction_evidence_report), holdout_manifest)
-        digest = write_rule(args.assign_instruction_rule_output, rule, corpus_directory=args.corpus)
+        digest = write_rule(args.assign_instruction_rule_output, rule, corpus_directory=research_corpus)
         print(f"Wrote frozen ASSIGN instruction-frame rule {args.assign_instruction_rule_output}: {digest}")
         return 0
     if args.compare_controlled_samples:
