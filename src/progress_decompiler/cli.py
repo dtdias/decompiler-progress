@@ -164,7 +164,7 @@ def main() -> int:
         if args.compiled_r_code_dir is None:
             parser.error("--compiled-r-code-dir is required with --compare-controlled-samples")
         results = compare_compiled_samples(args.compare_controlled_samples, args.compiled_r_code_dir)
-        write_json_report(args.output, {"result_class": "metadata", "samples": results}, corpus_directory=args.corpus)
+        write_json_report(args.output, {"result_class": "metadata", "samples": results}, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(results)} controlled-sample comparisons")
         return 0
     if args.validate_controlled_samples:
@@ -174,7 +174,7 @@ def main() -> int:
             results = validate_controlled_samples(args.validate_controlled_samples, args.compiler_config)
         except CompilerConfigurationError as error:
             parser.error(str(error))
-        write_json_report(args.output, {"result_class": "metadata", "samples": results}, corpus_directory=args.corpus)
+        write_json_report(args.output, {"result_class": "metadata", "samples": results}, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(results)} isolated compiler validations")
         return 0
     if args.diff_r_code:
@@ -185,7 +185,7 @@ def main() -> int:
             max_hunks=args.diff_max_hunks,
             context_bytes=args.diff_context_bytes,
         )
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(report['hunks'])} binary hunks")
         return 0
     if args.run_openedge_experiments:
@@ -206,7 +206,7 @@ def main() -> int:
             )
         except OpenEdgeConfigurationError as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(report['experiments'])} OpenEdge experiments")
         return 0
     if args.run_openedge_stability:
@@ -229,7 +229,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(report['runs'])} OpenEdge stability runs")
         return 0
     if args.run_openedge_assign_operands:
@@ -252,7 +252,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: {len(report['runs'])} ASSIGN operand runs")
         return 0
     if args.run_openedge_assign_instruction_frame:
@@ -275,7 +275,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(
             f"Wrote {args.output}: "
             f"{report['instruction_evidence']['status']} ASSIGN instruction-frame evidence"
@@ -302,7 +302,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         status = report["summary"]["status"]
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_prediction_supported" else 2
@@ -336,7 +336,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         status = report["summary"]["status"]
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_prediction_supported" else 2
@@ -371,7 +371,7 @@ def main() -> int:
             )
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
-        write_json_report(args.output, report, corpus_directory=args.corpus)
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         status = report["summary"]["status"]
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_frame_supported" else 2
@@ -379,7 +379,7 @@ def main() -> int:
     if args.r_code is None:
         parser.error("--r-code is required for inspection")
     report = build_inspection_report(args.r_code, corpus_root=args.corpus)
-    write_json_report(args.output, report, corpus_directory=args.corpus)
+    write_json_report(args.output, report, corpus_directory=research_corpus)
     print(f"Wrote {args.output}: {len(report['procedures'])} structural procedure names")
     return 0
 
