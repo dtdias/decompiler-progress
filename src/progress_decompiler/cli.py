@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .config import load_config
+from .corpus import inspect_corpus
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .validation import CompilerConfigurationError, validate_controlled_samples
@@ -26,6 +27,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Inspect Progress/OpenEdge R-code without executing it.")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--inspect-corpus", action="store_true")
     parser.add_argument("--r-code", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--write-controlled-samples", type=Path)
@@ -75,6 +77,15 @@ def main() -> int:
     args.output = args.output or settings.output_directory / "relatorio.json"
     research_corpus = args.corpus or Path("referencias")
 
+    if args.inspect_corpus:
+        report = {"result_class": "metadata", "corpus": inspect_corpus(research_corpus)}
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        coverage = report["corpus"]["coverage"]
+        print(
+            f"Wrote {args.output}: {coverage['r_code_file_count']} R-code files, "
+            f"{coverage['matched_pair_count']} matched pairs"
+        )
+        return 0
     if args.write_controlled_samples:
         manifest = write_controlled_samples(args.write_controlled_samples, corpus_directory=research_corpus)
         print(f"Wrote {len(manifest['samples'])} CP850 controlled samples to {args.write_controlled_samples}")

@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from progress_decompiler.corpus import (
     extract_procedures,
@@ -12,6 +13,7 @@ from progress_decompiler.corpus import (
     load_pair_manifest,
     match_corpus,
 )
+from progress_decompiler import cli
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -116,3 +118,30 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(12, len(matador["confirmed_names"]))
         self.assertEqual([], matador["source_names_without_marker"])
         self.assertEqual([], matador["marker_names_without_source"])
+
+    def test_inspection_exposes_honest_coverage_summary(self) -> None:
+        report = inspect_corpus(REPO_ROOT / "referencias")
+
+        self.assertEqual(12, report["coverage"]["r_code_file_count"])
+        self.assertEqual(12, report["coverage"]["matched_pair_count"])
+        self.assertEqual(104, report["coverage"]["confirmed_procedure_name_count"])
+        self.assertEqual("not_identified", report["coverage"]["instruction_semantics"])
+
+    def test_cli_writes_corpus_coverage_as_metadata(self) -> None:
+        expected = {
+            "coverage": {
+                "r_code_file_count": 1,
+                "matched_pair_count": 1,
+            }
+        }
+        with (
+            patch("sys.argv", ["progress-decompiler", "--inspect-corpus"]),
+            patch("progress_decompiler.cli.inspect_corpus", return_value=expected) as inspector,
+            patch("progress_decompiler.cli.write_json_report") as writer,
+        ):
+            self.assertEqual(0, cli.main())
+
+        inspector.assert_called_once_with(Path("referencias"))
+        self.assertEqual("metadata", writer.call_args.args[1]["result_class"])
+        self.assertEqual(expected, writer.call_args.args[1]["corpus"])
+        self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
