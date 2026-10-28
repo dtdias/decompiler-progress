@@ -268,17 +268,32 @@ def inspect_corpus(root: Path) -> dict[str, object]:
                     "r_code_offset": record.offset,
                 }
             )
+    procedure_coverage_report = procedure_coverage(root, matching)
+    signature_coverage = {
+        "procedure_count": len(signature_pairs),
+        "parameter_count": sum(item["r_code_parameter_count"] for item in signature_pairs),
+        "pairs": signature_pairs,
+    }
+    r_code_count = sum(file.kind == "r_code" for file in files)
+    source_count = sum(file.kind == "source" for file in files)
     return {
         "root": str(root.resolve()),
         "files": [asdict(file) for file in files],
         "matching": matching,
         "pair_manifest": {key: value for key, value in pair_manifest.items() if key != "pairs"},
-        "procedure_coverage": procedure_coverage(root, matching),
-        "signature_coverage": {
-            "procedure_count": len(signature_pairs),
-            "parameter_count": sum(item["r_code_parameter_count"] for item in signature_pairs),
-            "pairs": signature_pairs,
+        "procedure_coverage": procedure_coverage_report,
+        "signature_coverage": signature_coverage,
+        "coverage": {
+            "r_code_file_count": r_code_count,
+            "source_file_count": source_count,
+            "matched_pair_count": len(matching["pairs"]),
+            "ambiguous_group_count": len(matching["ambiguous"]),
+            "orphan_file_count": len(matching["orphans"]),
+            "confirmed_procedure_name_count": procedure_coverage_report["confirmed_name_count"],
+            "procedure_signature_count": signature_coverage["procedure_count"],
+            "parameter_record_count": signature_coverage["parameter_count"],
+            "instruction_semantics": "not_identified",
         },
-        "r_code_count": sum(file.kind == "r_code" for file in files),
-        "source_count": sum(file.kind == "source" for file in files),
+        "r_code_count": r_code_count,
+        "source_count": source_count,
     }

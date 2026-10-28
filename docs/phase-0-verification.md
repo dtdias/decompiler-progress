@@ -21,6 +21,7 @@
 - R-code inspection and detection use bounded binary reads: file-size limits are checked before loading and every requested range is bounds-checked.
 - Corpus pairing accepts an optional hash-pinned `manifest.json` (`progress-r-corpus-pairs-v1`) before exact-relative-stem fallback. Manifest path traversal, duplicate ownership, missing files, and digest mismatches fail closed.
 - Detection profiles require an exact byte signature, offset, family, version, output codepage, and evidence identifier. Zero or multiple matches remain `unknown`; the packaged registry has no unverified profile declarations.
+- Internal `--inspect-corpus` emits a metadata-only coverage report for the recursive corpus index: file counts, matched pairs, ambiguities, orphans, confirmed procedure names, signature/parameter records, and explicit `instruction_semantics: not_identified`.
 
 ## Known Gaps
 
@@ -49,7 +50,7 @@
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses hash-pinned explicit manifest pairs when supplied, then exact relative stems. Verified R-code metadata pairing remains unimplemented.
 - Source encoding and R-code family/version remain `unknown` until a validated, unique detection profile is recorded.
-- No desktop UI, batch worker, or executable packaging exists.
+- Desktop UI, batch worker, and executable packaging exist, but remain metadata-only and do not emit reconstructed `.p` files.
 - ASSIGN operand evidence remains profile-scoped storage/reference correlation. It does not prove that either field is an instruction operand, identify opcode bytes, recover procedure bodies, or establish functional reconstruction.
 - ASSIGN instruction-frame audit remains inconclusive: procedure and operand differentials survived both modes, presence/order frame candidates were only partial across modes, declaration/procedure-name controls were not fully anchored, and the frame candidates overlap source-metadata signatures. No instruction-frame rule was frozen.
 - Opcode-isolation gate was executed against the complete `160/160` instruction-frame report. Sealed holdout manifest SHA-256 is `6e3fa6c3a8a3672c06714fe1fd08e15ac3c84e564570c4c55b54059a9708e539`; report SHA-256 is `8012abec4efeb345942d8bdac2dfce1da24e30a609161cc230695b84f94663c3`. Freeze was refused with `instruction-frame evidence is not supported` because presence/order and both metadata controls did not survive `MIN-SIZE`, and frame candidates overlapped source-metadata signatures.
