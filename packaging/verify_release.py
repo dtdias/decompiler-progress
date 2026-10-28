@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import sys
 
@@ -25,14 +26,28 @@ def verify_release_manifest(root: Path) -> None:
         raise ValueError(f"release manifest includes forbidden paths: {', '.join(forbidden)}")
 
 
+def verify_release_artifact(path: Path) -> None:
+    if not path.is_file():
+        raise ValueError(f"release artifact missing: {path}")
+    if path.stat().st_size == 0:
+        raise ValueError(f"release artifact is empty: {path}")
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Verify release manifest and generated artifacts.")
+    parser.add_argument("--artifact", action="append", type=Path, default=[])
+    arguments = parser.parse_args()
     try:
         verify_release_manifest(root)
+        for artifact in arguments.artifact:
+            verify_release_artifact(artifact)
     except (OSError, ValueError) as error:
         print(f"Release manifest check failed: {error}", file=sys.stderr)
         return 1
     print("Release manifest verified: profile-only PyInstaller data; executable-only installer input.")
+    for artifact in arguments.artifact:
+        print(f"Release artifact verified: {artifact}")
     return 0
 
 
