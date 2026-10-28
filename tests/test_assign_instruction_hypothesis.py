@@ -49,7 +49,7 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
         evidence = analyze_assign_instruction_report(report)
 
         self.assertEqual("inconclusive", evidence["status"])
-        self.assertEqual(8, len(evidence["rejection_reasons"]))
+        self.assertEqual(10, len(evidence["rejection_reasons"]))
         self.assertIn("execution matrix is incomplete", evidence["rejection_reasons"])
         self.assertEqual("not_identified", evidence["opcode"])
 

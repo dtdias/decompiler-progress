@@ -67,6 +67,12 @@ On 2026-10-27, the authorized OpenEdge `12.2` compiler ran the fixed ASSIGN inst
 
 The matrix scheduled and accepted all 200 observations across normal and `MIN-SIZE` modes. Three first attempts returned `runtime_failed` and were accepted on isolated retries; they remain recorded as infrastructure failures. Candidate frames for procedure and operand axes survived both modes, but presence, order, and target axes did not survive identically. Declaration and procedure-name controls also failed mode survival, and at least one candidate overlapped a source-metadata control signature. The report declares `opcode: not_identified` and `procedure_body_recovery: not_identified`. This result remains insufficient for decoder, IR, or reconstructed ABL claims.
 
+## ASSIGN Frame V3 Source Controls
+
+On 2026-10-27, the authorized OpenEdge `12.2` compiler ran a V3 fixed-inventory ASSIGN matrix with two additional diagnostic controls: a source-comment change and leading-whitespace change. The report is outside the repository at `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-v3-20261027\report.json`, 1,653,694 bytes, SHA-256 `49c39eea8b3af4d8eafabf68752135b5aa240ce9a0dc37fd8445527b966eb262`.
+
+All 240 observations were accepted: 12 derivation cases, normal and `MIN-SIZE` modes, two batches, and five repeats. Every comparison had full intra-mode cross-pair support. Procedure and operand candidates again survived identically across modes. Presence, order, and target candidates remained only partial across modes. Declaration, procedure-name, comment, and whitespace controls were each mode-dependent; source-control changes therefore still cannot be excluded from candidate frame bytes. The report remains `inconclusive`, declares `opcode: not_identified`, and blocks rule freeze, holdouts, decoder, IR, and reconstructed ABL claims.
+
 ## Frozen ASSIGN Operand Holdout
 
 On 2026-10-27, the operand-reference candidate profile derived from the authorized ASSIGN matrix was frozen before any holdout compilation. The frozen rule is outside the repository at `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-operand-freeze-20261027\rule.json`, SHA-256 `a689f07e0c664d133ed16c3bde9695f4962461c39a3b64445dbd1772af0293cb`. Two sealed holdout sources were then compiled in five batches with two repeats each, producing 20 accepted observations.
