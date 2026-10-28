@@ -22,6 +22,7 @@
 - Corpus pairing accepts an optional hash-pinned `manifest.json` (`progress-r-corpus-pairs-v1`) before exact-relative-stem fallback. Manifest path traversal, duplicate ownership, missing files, and digest mismatches fail closed.
 - Detection profiles require an exact byte signature, offset, family, version, output codepage, and evidence identifier. Zero or multiple matches remain `unknown`; the packaged registry has no unverified profile declarations.
 - Internal `--inspect-corpus` emits a metadata-only coverage report for the recursive corpus index: file counts, matched pairs, ambiguities, orphans, confirmed procedure names, signature/parameter records, and explicit `instruction_semantics: not_identified`.
+- Every CLI metadata/research report uses the effective internal corpus root as its output guard; default `referencias/` cannot receive generated reports.
 
 ## Known Gaps
 
