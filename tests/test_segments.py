@@ -157,6 +157,68 @@ class SegmentParserTests(unittest.TestCase):
             {item["range_id"] for item in evidence["ranges"]},
         )
 
+    def test_rejects_compact_table_without_marker(self) -> None:
+        data = bytearray(224)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 112)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 0, 16, 16, 0, 1)
+        struct.pack_into("<3I", data, 144, 1, 192, 16)
+
+        result = parse_segments_from_bytes(bytes(data))
+        evidence = segment_byte_evidence(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+        self.assertTrue(any("compact_min_size_segment_header_v1 rejected" in item for item in result.diagnostics))
+        self.assertEqual("unavailable", evidence["status"])
+
+    def test_rejects_truncated_compact_directory(self) -> None:
+        data = bytearray(224)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 112)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 160, 16, 16, 0, 2)
+        struct.pack_into("<3I", data, 144, 1, 192, 16)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+        self.assertTrue(any("directory incomplete" in item for item in result.diagnostics))
+
+    def test_rejects_compact_directory_overlapping_fixed_range(self) -> None:
+        data = bytearray(224)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 112)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 160, 16, 16, 0, 1)
+        struct.pack_into("<3I", data, 144, 1, 176, 16)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+        self.assertTrue(any("directory incomplete" in item for item in result.diagnostics))
+
+    def test_rejects_compact_directory_duplicate_id(self) -> None:
+        data = bytearray(256)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 112)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 160, 16, 16, 0, 2)
+        struct.pack_into("<3I", data, 144, 1, 192, 16)
+        struct.pack_into("<3I", data, 156, 1, 208, 16)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+
+    def test_rejects_compact_directory_overlapping_entries(self) -> None:
+        data = bytearray(256)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 112)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 160, 16, 16, 0, 2)
+        struct.pack_into("<3I", data, 144, 1, 192, 32)
+        struct.pack_into("<3I", data, 156, 2, 208, 16)
+
+        result = parse_segments_from_bytes(bytes(data))
+
+        self.assertIsNone(result.fixed_table)
+
     def test_rejects_ambiguous_overlapping_verified_ranges(self) -> None:
         segment_map = SegmentMap(
             header=RCodeHeader("0x56ced309", 0, 0, 1200),

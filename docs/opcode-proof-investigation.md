@@ -118,3 +118,12 @@ On 2026-10-28, the retained artifacts were rechecked against a compact structura
 - All 12 segment-local comparisons in each mode had matching verified segment identities.
 - Updated report: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-segmented-20261028-v3\report.json`; 5,849,788 bytes; SHA-256 `8b6f0d7707659ec571b5481838631eba78f7f16e288371082ee11e9d0527842d`.
 - All 280 observations and retained artifacts remain complete. The report still declares `opcode: not_identified`; segment boundaries do not establish opcode or operand semantics.
+
+## Segment Parser Revalidation
+
+On 2026-11-02, the same authorized OpenEdge `12.2` matrix was rerun after tightening compact-table admission. Compact tables now require the marker, a complete bounded directory, unique IDs, directory entries after the table, and non-overlapping directory/fixed ranges. Legacy fixed-table fixtures remain supported without requiring the optional marker.
+
+- Report: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-segmented-20261102-v4-report.json`; 5,856,745 bytes; SHA-256 `ffc58a8e6fa5f989f1cd46660271c43ee65f1a6821ae595e3b905a5041271a31`.
+- All 280 scheduled slots and observations were accepted; two transient attempts were retried and retained as failed-attempt metadata.
+- Segment evidence was observed for all 280 outputs: 140 `fixed_segment_header_v1` and 140 `compact_min_size_segment_header_v1`.
+- The report remains `inconclusive` with `opcode: not_identified`; no decoder, IR, or reconstructed ABL claim is promoted.

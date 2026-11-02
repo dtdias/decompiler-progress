@@ -128,13 +128,16 @@ def _fixed_segment_table_at(
         and 0 < s1 <= len(data) - v1
         and 0 < s2 <= len(data) - v2
         and v1 + s1 == v2
-        and (not require_marker or marker == v1)
     )
     if not first_ranges_valid:
         return None
     if v3 == 0 and s3 == 0:
+        if marker != v1:
+            return None
         rule = "compact_min_size_segment_header_v1"
     elif 0 < v3 < len(data) and 0 < s3 <= len(data) - v3:
+        if require_marker and marker != v1:
+            return None
         rule = "fixed_segment_header_v1"
     else:
         return None
@@ -149,29 +152,52 @@ def _fixed_segment_table_at(
     )
 
 
-def _has_structural_directory_after_table(data: bytes, offset: int) -> bool:
-    """Require the compact table's bounded directory to be structurally complete."""
+def _has_structural_directory_after_table(
+    data: bytes,
+    offset: int,
+    fixed_table: FixedSegmentTable,
+) -> bool:
+    """Require a compact table directory to be complete and non-overlapping."""
     if offset < 0 or offset + 32 > len(data):
         return False
     directory_count = int.from_bytes(data[offset + 28 : offset + 32], "little")
     if not 1 <= directory_count <= 64:
         return False
     cursor = offset + 32
+    directory_end = cursor + directory_count * 12
+    if directory_end > len(data):
+        return False
     seen_ids: set[int] = set()
+    seen_ranges: list[tuple[int, int]] = []
+    protected_ranges = [
+        (fixed_table.text_segment_offset, fixed_table.text_segment_offset + fixed_table.text_segment_size),
+        (fixed_table.debug_segment_offset, fixed_table.debug_segment_offset + fixed_table.debug_segment_size),
+    ]
     for _ in range(directory_count):
         if cursor + 12 > len(data):
             return False
         segment_id, segment_offset, segment_size = struct.unpack(
             "<III", data[cursor : cursor + 12]
         )
+        segment_end = segment_offset + segment_size
         if (
             not 1 <= segment_id <= 200
             or segment_id in seen_ids
             or not 0 < segment_offset < len(data)
             or not 0 < segment_size <= len(data) - segment_offset
+            or segment_offset < directory_end
+            or any(
+                segment_offset < protected_end and protected_start < segment_end
+                for protected_start, protected_end in protected_ranges
+            )
+            or any(
+                segment_offset < previous_end and previous_start < segment_end
+                for previous_start, previous_end in seen_ranges
+            )
         ):
             return False
         seen_ids.add(segment_id)
+        seen_ranges.append((segment_offset, segment_end))
         cursor += 12
     return True
 
@@ -208,15 +234,32 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
 
     fixed_table: FixedSegmentTable | None = None
     diagnostics: list[str] = []
-    rejected_fixed_table = False
+    rejected_fixed_table_reason: str | None = None
     if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
-        fixed_table = _fixed_segment_table_at(data, seg_dir_start, require_marker=False)
-        if fixed_table is None:
-            v1, v2, _, _ = struct.unpack(
+        candidate = _fixed_segment_table_at(data, seg_dir_start, require_marker=False)
+        if candidate is not None and candidate.rule == "compact_min_size_segment_header_v1":
+            if _has_structural_directory_after_table(data, seg_dir_start, candidate):
+                fixed_table = candidate
+            else:
+                rejected_fixed_table_reason = (
+                    "compact_min_size_segment_header_v1 rejected: directory incomplete or overlapping"
+                )
+        else:
+            fixed_table = candidate
+        if fixed_table is None and rejected_fixed_table_reason is None:
+            v1, v2, v3, _ = struct.unpack(
                 "<IIII", data[seg_dir_start : seg_dir_start + 16]
             )
-            s1 = int.from_bytes(data[seg_dir_start + 16 : seg_dir_start + 20], "little")
-            rejected_fixed_table = v1 + s1 == v2
+            s1, _, s3, _ = struct.unpack(
+                "<IIII", data[seg_dir_start + 16 : seg_dir_start + 32]
+            )
+            if v1 + s1 == v2:
+                if v3 == 0 and s3 == 0:
+                    rejected_fixed_table_reason = (
+                        "compact_min_size_segment_header_v1 rejected: marker or range invalid"
+                    )
+                else:
+                    rejected_fixed_table_reason = "fixed_segment_header_v1 rejected: range outside file"
 
     if fixed_table is None and not records_matches:
         compact_candidates: list[tuple[int, FixedSegmentTable]] = []
@@ -226,7 +269,7 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
             if (
                 candidate is not None
                 and candidate.rule == "compact_min_size_segment_header_v1"
-                and _has_structural_directory_after_table(data, candidate_offset)
+                and _has_structural_directory_after_table(data, candidate_offset, candidate)
             ):
                 compact_candidates.append((candidate_offset, candidate))
         if len(compact_candidates) == 1:
@@ -234,8 +277,8 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         elif len(compact_candidates) > 1:
             diagnostics.append("compact_min_size_segment_header_v1 is ambiguous")
 
-    if fixed_table is None and rejected_fixed_table and not diagnostics:
-        diagnostics.append("fixed_segment_header_v1 rejected: range outside file")
+    if fixed_table is None and rejected_fixed_table_reason and not diagnostics:
+        diagnostics.append(rejected_fixed_table_reason)
 
     records: list[SegmentRecord] = []
     if seg_dir_start > 0:
