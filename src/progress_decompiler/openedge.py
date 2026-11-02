@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import platform
@@ -40,6 +41,7 @@ from .assign_instruction_hypothesis import (
     read_frozen_rule as read_frozen_instruction_rule,
 )
 from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
+from .segments import segment_byte_evidence
 
 
 MAX_COMPILE_ATTEMPTS = 3
@@ -1170,6 +1172,159 @@ def _instruction_case_report(
     return case_reports, deltas
 
 
+def _segment_slices(data: bytes) -> tuple[dict[str, bytes], dict[str, object]]:
+    """Return structurally verified segment payloads and audit evidence."""
+    try:
+        evidence = segment_byte_evidence(data)
+    except (ValueError, OSError) as error:
+        return {}, {
+            "status": "unavailable",
+            "result_class": "metadata",
+            "claim": "Segment boundaries unavailable; no segment-local comparison admitted.",
+            "reason": str(error),
+        }
+    if evidence.get("status") != "observed":
+        return {}, evidence
+    slices = {
+        item["range_id"]: data[item["offset"] : item["end_exclusive"]]
+        for item in evidence["ranges"]
+    }
+    return slices, evidence
+
+
+def _segment_case_report(
+    manifest: dict[str, object],
+    observations: dict[str, list[dict[str, bytes]]],
+) -> list[dict[str, object]]:
+    """Compare only matching verified segment identities; never bridge unknown ranges."""
+    reports: list[dict[str, object]] = []
+    for comparison in manifest["comparisons"]:
+        left_case = comparison["left_case"]
+        right_case = comparison["right_case"]
+        left_items = observations.get(left_case, [])
+        right_items = observations.get(right_case, [])
+        if (
+            not left_items
+            or not right_items
+            or any(not item for item in left_items)
+            or any(not item for item in right_items)
+        ):
+            reports.append(
+                {
+                    "comparison_id": comparison["comparison_id"],
+                    "status": "inconclusive",
+                    "reason": "missing-or-unparseable-segment-observations",
+                    "segments": [],
+                }
+            )
+            continue
+        left_keys = {frozenset(item) for item in left_items}
+        right_keys = {frozenset(item) for item in right_items}
+        if len(left_keys) != 1 or len(right_keys) != 1 or left_keys != right_keys:
+            reports.append(
+                {
+                    "comparison_id": comparison["comparison_id"],
+                    "status": "inconclusive",
+                    "reason": "segment-inventory-mismatch",
+                    "left_inventory_count": len(left_keys),
+                    "right_inventory_count": len(right_keys),
+                    "segments": [],
+                }
+            )
+            continue
+        segment_deltas: list[dict[str, object]] = []
+        for segment_id in sorted(next(iter(left_keys))):
+            left_values = [item[segment_id] for item in left_items]
+            right_values = [item[segment_id] for item in right_items]
+            left_volatile = observed_volatile_spans(left_values)[1]
+            right_volatile = observed_volatile_spans(right_values)[1]
+            delta = derive_stable_case_deltas(
+                left_case,
+                left_values,
+                right_case,
+                right_values,
+                left_volatile,
+                right_volatile,
+                changed_axis=comparison["axis"],
+                comparison_id=comparison["comparison_id"],
+            )
+            delta["segment_id"] = segment_id
+            segment_deltas.append(delta)
+        reports.append(
+            {
+                "comparison_id": comparison["comparison_id"],
+                "status": "observed",
+                "reason": "matching-verified-segment-identities",
+                "segments": segment_deltas,
+            }
+        )
+    return reports
+
+
+def _relative_artifact_path(root: Path, path: Path) -> str:
+    return (Path(root.name) / path.relative_to(root)).as_posix()
+
+
+def _retain_file(source: Path, destination: Path, root: Path) -> dict[str, object]:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    try:
+        shutil.copyfile(source, temporary)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    data = destination.read_bytes()
+    return {
+        "path": _relative_artifact_path(root, destination),
+        "size": len(data),
+        "sha256": sha256(data).hexdigest(),
+    }
+
+
+def _retain_instruction_artifacts(
+    result: dict[str, object],
+    root: Path,
+    *,
+    mode: str,
+    batch: int,
+    repeat: int,
+    case_id: str,
+) -> dict[str, object]:
+    """Persist accepted R-code and audit sidecars before temporary cleanup."""
+    r_code = result.get("r_code")
+    if not isinstance(r_code, Path) or not r_code.is_file():
+        return {"status": "unavailable", "reason": "accepted-r-code-missing"}
+    slot_root = root / mode / f"batch-{batch}" / f"repeat-{repeat}" / case_id
+    retained_r_code = _retain_file(r_code, slot_root / "program.r", root)
+    workdir = r_code.parent.parent
+    sidecars: dict[str, object] = {}
+    for kind, metadata in sorted((result.get("oracle_files") or {}).items()):
+        if not isinstance(metadata, dict):
+            sidecars[kind] = {"status": "unavailable", "reason": "invalid-oracle-record"}
+            continue
+        filename = metadata.get("file")
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            sidecars[kind] = {"status": "unavailable", "reason": "invalid-oracle-name"}
+            continue
+        source = workdir / "oracles" / filename
+        if not source.is_file():
+            sidecars[kind] = {
+                "status": "unavailable",
+                "reason": "sidecar-missing",
+                "file": filename,
+            }
+            continue
+        sidecars[kind] = _retain_file(source, slot_root / "oracles" / filename, root)
+    data = r_code.read_bytes()
+    _slices, segment_evidence = _segment_slices(data)
+    return {
+        "status": "retained",
+        "r_code": retained_r_code,
+        "sidecars": sidecars,
+        "segment_evidence": segment_evidence,
+    }
+
+
 def run_assign_instruction_experiments(
     output_directory: Path,
     config: OpenEdgeConfig,
@@ -1177,6 +1332,7 @@ def run_assign_instruction_experiments(
     repeats: int = 5,
     batches: int = 2,
     modes: tuple[str, ...] = ("normal", "min-size"),
+    retain_artifacts: bool = True,
     corpus_directory: Path = Path("referencias"),
 ) -> dict[str, object]:
     """Run fixed-inventory ASSIGN frame derivation in both compiler modes."""
@@ -1192,7 +1348,14 @@ def run_assign_instruction_experiments(
         mode: {item["case_id"]: [] for item in manifest["cases"]}
         for mode in modes
     }
+    segment_observations: dict[str, dict[str, list[dict[str, bytes]]]] = {
+        mode: {item["case_id"]: [] for item in manifest["cases"]}
+        for mode in modes
+    }
     run_records: list[dict[str, object]] = []
+    artifact_root = output_directory / "raw-artifacts"
+    if retain_artifacts:
+        artifact_root.mkdir(parents=True, exist_ok=True)
     driver_temporary = tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-driver-")
     driver_root = Path(driver_temporary.name)
     try:
@@ -1241,12 +1404,29 @@ def run_assign_instruction_experiments(
                             if "r_code" in result:
                                 data = result["r_code"].read_bytes()
                                 observations[mode][item["case_id"]].append(data)
+                                slices, segment_evidence = _segment_slices(data)
+                                segment_observations[mode][item["case_id"]].append(slices)
                                 record.update(
                                     {
                                         "r_code_size": len(data),
                                         "r_code_sha256": sha256(data).hexdigest(),
+                                        "segment_evidence": segment_evidence,
                                     }
                                 )
+                                if retain_artifacts:
+                                    record["artifacts"] = _retain_instruction_artifacts(
+                                        result,
+                                        artifact_root,
+                                        mode=mode,
+                                        batch=batch,
+                                        repeat=repeat,
+                                        case_id=item["case_id"],
+                                    )
+                            elif retain_artifacts:
+                                record["artifacts"] = {
+                                    "status": "unavailable",
+                                    "reason": "r-code-not-produced",
+                                }
                             run_records.append(record)
     finally:
         driver_temporary.cleanup()
@@ -1258,6 +1438,10 @@ def run_assign_instruction_experiments(
             "profile": profiles[mode],
             "cases": cases,
             "case_deltas": deltas,
+            "segment_case_deltas": _segment_case_report(
+                manifest,
+                segment_observations[mode],
+            ),
         }
     execution = _instruction_execution_summary(run_records, manifest, modes, batches, repeats)
     report: dict[str, object] = {
@@ -1277,6 +1461,11 @@ def run_assign_instruction_experiments(
         "accepted_observations": execution["accepted_observations"],
         "failed_attempts": execution["failed_attempts"],
         "complete": execution["complete"],
+        "artifact_retention": {
+            "status": "enabled" if retain_artifacts else "disabled",
+            "root": artifact_root.name if retain_artifacts else None,
+            "claim": "Accepted R-code and audit sidecars are retained with hashes; no source or sidecar enters parser input.",
+        },
     }
     report["instruction_evidence"] = analyze_assign_instruction_report(report)
     return report
