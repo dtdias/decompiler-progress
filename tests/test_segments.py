@@ -5,10 +5,15 @@ import unittest
 
 from progress_decompiler.binary_reader import BinaryBoundsError
 from progress_decompiler.segments import (
+    FixedSegmentTable,
+    RCodeHeader,
+    SegmentRecord,
+    SegmentMap,
     extract_segments,
     parse_segments_from_bytes,
     RCODE_MAGIC,
-    SegmentMap,
+    segment_byte_evidence,
+    verified_segment_ranges,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -108,4 +113,63 @@ class SegmentParserTests(unittest.TestCase):
         matador_path = REPO_ROOT / "referencias" / "matador.r"
         with self.assertRaises(BinaryBoundsError):
             extract_segments(matador_path, max_file_bytes=100)
+
+    def test_segment_byte_evidence_hashes_verified_ranges(self) -> None:
+        evidence = segment_byte_evidence((REPO_ROOT / "referencias" / "matador.r").read_bytes())
+
+        self.assertEqual("observed", evidence["status"])
+        self.assertGreater(len(evidence["ranges"]), 10)
+        self.assertTrue(all(item["sha256"] for item in evidence["ranges"]))
+        self.assertTrue(all(item["end_exclusive"] <= evidence["total_file_size"] for item in evidence["ranges"]))
+
+    def test_rejects_heuristic_directory_without_fixed_table(self) -> None:
+        data = bytearray(160)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 64)
+        struct.pack_into("<3I", data, 64, 1, 96, 32)
+
+        evidence = segment_byte_evidence(bytes(data))
+
+        self.assertEqual("unavailable", evidence["status"])
+        self.assertEqual("verified fixed segment table is absent", evidence["reason"])
+        self.assertEqual([], evidence["ranges"])
+
+    def test_parses_compact_min_size_fixed_table(self) -> None:
+        data = bytearray(224)
+        data[:4] = RCODE_MAGIC
+        struct.pack_into("<I", data, 0x38, 24)
+        struct.pack_into("<8I", data, 112, 160, 176, 0, 160, 16, 16, 0, 1)
+        struct.pack_into("<3I", data, 144, 1, 192, 16)
+        data[160:176] = b"TEXT-SEGMENT-000"
+        data[176:192] = b"DEBUG-SEGMENT-00"
+        data[192:208] = b"ACTION-SEGMENT-0"
+
+        segment_map = parse_segments_from_bytes(bytes(data))
+        evidence = segment_byte_evidence(bytes(data))
+
+        self.assertEqual(112, segment_map.segment_directory_offset)
+        self.assertEqual("compact_min_size_segment_header_v1", segment_map.fixed_table.rule)
+        self.assertEqual(0, segment_map.fixed_table.init_segment_offset)
+        self.assertEqual([(1, 192, 16)], [(item.segment_id, item.offset, item.size) for item in segment_map.segments])
+        self.assertEqual("observed", evidence["status"])
+        self.assertEqual(
+            {"fixed:text", "fixed:debug", "directory:1"},
+            {item["range_id"] for item in evidence["ranges"]},
+        )
+
+    def test_rejects_ambiguous_overlapping_verified_ranges(self) -> None:
+        segment_map = SegmentMap(
+            header=RCodeHeader("0x56ced309", 0, 0, 1200),
+            segment_directory_offset=64,
+            procedure_marker_count=0,
+            segments=(
+                SegmentRecord(1, 100, 20, "action_code", "test", "structural"),
+            ),
+            text_segment=None,
+            fixed_table=FixedSegmentTable(110, 10, 120, 10, 130, 10),
+            total_file_size=200,
+        )
+
+        with self.assertRaisesRegex(ValueError, "overlapping verified segment ranges"):
+            verified_segment_ranges(segment_map)
 
