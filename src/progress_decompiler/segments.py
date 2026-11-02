@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 from pathlib import Path
 import re
 import struct
@@ -54,6 +55,33 @@ class TextSegmentEvidence:
 
 
 @dataclass(frozen=True)
+class VerifiedSegmentRange:
+    range_id: str
+    offset: int
+    size: int
+    kind: str
+    source: str
+    rule: str
+    confidence: str
+
+    @property
+    def end(self) -> int:
+        return self.offset + self.size
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "range_id": self.range_id,
+            "offset": self.offset,
+            "end_exclusive": self.end,
+            "size": self.size,
+            "kind": self.kind,
+            "source": self.source,
+            "rule": self.rule,
+            "confidence": self.confidence,
+        }
+
+
+@dataclass(frozen=True)
 class SegmentMap:
     header: RCodeHeader
     segment_directory_offset: int
@@ -79,6 +107,73 @@ class SegmentMap:
             "diagnostics": list(self.diagnostics),
             "total_file_size": self.total_file_size,
         }
+
+
+def _fixed_segment_table_at(
+    data: bytes,
+    offset: int,
+    *,
+    require_marker: bool = True,
+) -> FixedSegmentTable | None:
+    """Parse one candidate fixed table without assigning meaning to payload bytes."""
+    if offset < 0 or offset + 32 > len(data):
+        return None
+    v1, v2, v3, marker = struct.unpack("<IIII", data[offset : offset + 16])
+    s1, s2, s3, _directory_count = struct.unpack(
+        "<IIII", data[offset + 16 : offset + 32]
+    )
+    first_ranges_valid = (
+        0 < v1 < len(data)
+        and 0 < v2 < len(data)
+        and 0 < s1 <= len(data) - v1
+        and 0 < s2 <= len(data) - v2
+        and v1 + s1 == v2
+        and (not require_marker or marker == v1)
+    )
+    if not first_ranges_valid:
+        return None
+    if v3 == 0 and s3 == 0:
+        rule = "compact_min_size_segment_header_v1"
+    elif 0 < v3 < len(data) and 0 < s3 <= len(data) - v3:
+        rule = "fixed_segment_header_v1"
+    else:
+        return None
+    return FixedSegmentTable(
+        text_segment_offset=v1,
+        text_segment_size=s1,
+        debug_segment_offset=v2,
+        debug_segment_size=s2,
+        init_segment_offset=v3,
+        init_segment_size=s3,
+        rule=rule,
+    )
+
+
+def _has_structural_directory_after_table(data: bytes, offset: int) -> bool:
+    """Require the compact table's bounded directory to be structurally complete."""
+    if offset < 0 or offset + 32 > len(data):
+        return False
+    directory_count = int.from_bytes(data[offset + 28 : offset + 32], "little")
+    if not 1 <= directory_count <= 64:
+        return False
+    cursor = offset + 32
+    seen_ids: set[int] = set()
+    for _ in range(directory_count):
+        if cursor + 12 > len(data):
+            return False
+        segment_id, segment_offset, segment_size = struct.unpack(
+            "<III", data[cursor : cursor + 12]
+        )
+        if (
+            not 1 <= segment_id <= 200
+            or segment_id in seen_ids
+            or not 0 < segment_offset < len(data)
+            or not 0 < segment_size <= len(data) - segment_offset
+        ):
+            return False
+        seen_ids.add(segment_id)
+        cursor += 12
+    return True
 
 
 def parse_segments_from_bytes(data: bytes) -> SegmentMap:
@@ -113,24 +208,34 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
 
     fixed_table: FixedSegmentTable | None = None
     diagnostics: list[str] = []
+    rejected_fixed_table = False
     if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
-        v1, v2, v3, _ = struct.unpack("<IIII", data[seg_dir_start : seg_dir_start + 16])
-        s1, s2, s3, _ = struct.unpack("<IIII", data[seg_dir_start + 16 : seg_dir_start + 32])
-        fixed_ranges = ((v1, s1), (v2, s2), (v3, s3))
-        if (
-            all(0 < offset < total_size and 0 < size <= total_size - offset for offset, size in fixed_ranges)
-            and v1 + s1 == v2
-        ):
-            fixed_table = FixedSegmentTable(
-                text_segment_offset=v1,
-                text_segment_size=s1,
-                debug_segment_offset=v2,
-                debug_segment_size=s2,
-                init_segment_offset=v3,
-                init_segment_size=s3,
+        fixed_table = _fixed_segment_table_at(data, seg_dir_start, require_marker=False)
+        if fixed_table is None:
+            v1, v2, _, _ = struct.unpack(
+                "<IIII", data[seg_dir_start : seg_dir_start + 16]
             )
-        elif v1 + s1 == v2:
-            diagnostics.append("fixed_segment_header_v1 rejected: range outside file")
+            s1 = int.from_bytes(data[seg_dir_start + 16 : seg_dir_start + 20], "little")
+            rejected_fixed_table = v1 + s1 == v2
+
+    if fixed_table is None and not records_matches:
+        compact_candidates: list[tuple[int, FixedSegmentTable]] = []
+        scan_end = min(total_size - 32, 512)
+        for candidate_offset in range(0, max(0, scan_end + 1), 4):
+            candidate = _fixed_segment_table_at(data, candidate_offset)
+            if (
+                candidate is not None
+                and candidate.rule == "compact_min_size_segment_header_v1"
+                and _has_structural_directory_after_table(data, candidate_offset)
+            ):
+                compact_candidates.append((candidate_offset, candidate))
+        if len(compact_candidates) == 1:
+            seg_dir_start, fixed_table = compact_candidates[0]
+        elif len(compact_candidates) > 1:
+            diagnostics.append("compact_min_size_segment_header_v1 is ambiguous")
+
+    if fixed_table is None and rejected_fixed_table and not diagnostics:
+        diagnostics.append("fixed_segment_header_v1 rejected: range outside file")
 
     records: list[SegmentRecord] = []
     if seg_dir_start > 0:
@@ -164,7 +269,7 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
             offset=fixed_table.text_segment_offset,
             marker="TXS" if txs_pos != -1 else "TXT_TABLE",
             payload_size=fixed_table.text_segment_size,
-            rule="fixed_segment_header_v1",
+            rule=fixed_table.rule,
             confidence="structural",
         )
     elif txs_pos != -1:
@@ -196,6 +301,122 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         diagnostics=tuple(diagnostics),
         total_file_size=total_size,
     )
+
+
+def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRange, ...]:
+    """Return non-overlapping ranges whose bounds passed structural validation."""
+    ranges: list[VerifiedSegmentRange] = [
+        VerifiedSegmentRange(
+            range_id=f"directory:{segment.segment_id}",
+            offset=segment.offset,
+            size=segment.size,
+            kind=segment.kind,
+            source="segment_directory",
+            rule=segment.rule,
+            confidence=segment.confidence,
+        )
+        for segment in segment_map.segments
+    ]
+    if segment_map.fixed_table is not None:
+        fixed = segment_map.fixed_table
+        ranges.extend(
+            (
+                VerifiedSegmentRange(
+                    range_id="fixed:text",
+                    offset=fixed.text_segment_offset,
+                    size=fixed.text_segment_size,
+                    kind="text",
+                    source="fixed_segment_table",
+                    rule=fixed.rule,
+                    confidence=fixed.confidence,
+                ),
+                VerifiedSegmentRange(
+                    range_id="fixed:debug",
+                    offset=fixed.debug_segment_offset,
+                    size=fixed.debug_segment_size,
+                    kind="debug",
+                    source="fixed_segment_table",
+                    rule=fixed.rule,
+                    confidence=fixed.confidence,
+                ),
+            )
+        )
+        if fixed.init_segment_size:
+            ranges.append(
+                VerifiedSegmentRange(
+                    range_id="fixed:init",
+                    offset=fixed.init_segment_offset,
+                    size=fixed.init_segment_size,
+                    kind="init",
+                    source="fixed_segment_table",
+                    rule=fixed.rule,
+                    confidence=fixed.confidence,
+                )
+            )
+
+    if len({item.range_id for item in ranges}) != len(ranges):
+        raise ValueError("segment range identity is ambiguous")
+    ordered = sorted(ranges, key=lambda item: (item.offset, item.end, item.range_id))
+    previous: VerifiedSegmentRange | None = None
+    for item in ordered:
+        if item.offset < 0 or item.size <= 0 or item.end > segment_map.total_file_size:
+            raise ValueError(f"segment range outside file: {item.range_id}")
+        if previous is not None and item.offset < previous.end:
+            raise ValueError(
+                f"overlapping verified segment ranges: {previous.range_id}, {item.range_id}"
+            )
+        previous = item
+    return tuple(ordered)
+
+
+def segment_byte_evidence(data: bytes) -> dict[str, object]:
+    """Describe verified segment bytes without interpreting their contents."""
+    segment_map = parse_segments_from_bytes(data)
+    if segment_map.fixed_table is None:
+        return {
+            "status": "unavailable",
+            "result_class": "metadata",
+            "claim": "Segment boundaries unavailable; heuristic directory records are not admitted.",
+            "parser": "progress_decompiler.segments.segment_byte_evidence",
+            "reason": "verified fixed segment table is absent",
+            "total_file_size": len(data),
+            "segment_map": segment_map.as_dict(),
+            "ranges": [],
+            "uncovered_ranges": [],
+        }
+    ranges = verified_segment_ranges(segment_map)
+    evidence_ranges = []
+    for item in ranges:
+        payload = data[item.offset : item.end]
+        evidence_ranges.append(
+            {
+                **item.as_dict(),
+                "sha256": sha256(payload).hexdigest(),
+            }
+        )
+
+    uncovered: list[dict[str, int]] = []
+    cursor = 0
+    for item in ranges:
+        if cursor < item.offset:
+            uncovered.append(
+                {"offset": cursor, "end_exclusive": item.offset, "size": item.offset - cursor}
+            )
+        cursor = item.end
+    if cursor < len(data):
+        uncovered.append(
+            {"offset": cursor, "end_exclusive": len(data), "size": len(data) - cursor}
+        )
+    return {
+        "status": "observed",
+        "result_class": "metadata",
+        "claim": "Verified segment ranges and byte hashes only; segment contents are not interpreted.",
+        "parser": "progress_decompiler.segments.segment_byte_evidence",
+        "total_file_size": len(data),
+        "segment_map": segment_map.as_dict(),
+        "ranges": evidence_ranges,
+        "uncovered_ranges": uncovered,
+    }
 
 
 def extract_segments(
