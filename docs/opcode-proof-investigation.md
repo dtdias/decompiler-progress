@@ -97,3 +97,33 @@ The holdout report is outside the repository at `C:\Users\DANIEL~1\AppData\Local
 On 2026-10-28, the authorized OpenEdge `12.2` compiler ran a V4 fixed-inventory ASSIGN matrix with two controls appended after both procedure bodies: a trailing comment and trailing whitespace. These controls distinguish source-metadata effects from a simple source-prefix/body-offset shift. The report is outside the repository at `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-v4-20261028\report.json`, 1,877,380 bytes, SHA-256 `e6fdbdd19923853831eb8eebbd6ee29e9427b7a2d7afe9b7e05c5ce9c130dda5`.
 
 All 280 observations were accepted: 14 derivation cases, normal and `MIN-SIZE` modes, two batches, and five repeats. Both trailing controls produced anchored candidate spans in both modes, but their signatures survived only partially across modes. This shows source metadata can alter the R-code beyond a mere prefix shift, so it does not isolate an instruction frame. Procedure and operand candidates again survived; presence, order, and target did not. The report remains `inconclusive`, declares `opcode: not_identified`, and blocks rule freeze, holdouts, decoder, IR, and reconstructed ABL claims.
+
+## Segment-Aware ASSIGN Retention
+
+On 2026-10-28, the authorized synthetic ASSIGN matrix was rerun with durable raw-artifact retention and segment-local audit evidence. The run used only generated CP850 sources and compilation; no `.r` output was executed.
+
+- Report: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-segmented-20261028-v2\report.json`; SHA-256 `5807280225d6b87646755cf990747dafb2e17ab61be74fe4b6c42f3259bbcabb`.
+- All 280 slots were accepted. The output retained 280 `.r` files and 280 listing sidecars under `raw-artifacts/`, each linked from the report by relative path, size, and SHA-256.
+- Normal mode produced 140 verified segment maps from the fixed segment table. Segment-local comparisons used only matching verified range identities.
+- The then-current parser produced no verified fixed segment table for `MIN-SIZE` in 140 observations. Heuristic directory records were rejected rather than promoted to segment evidence.
+- Segment-local evidence narrows storage regions but does not identify an opcode or operand binding. The report remains `inconclusive`, declares `opcode: not_identified`, and leaves the gate blocked.
+
+## Compact MIN-SIZE Segment Table
+
+On 2026-10-28, the retained artifacts were rechecked against a compact structural table present in `MIN-SIZE` output. The table has text and debug ranges, a zero init range, a bounded directory count, and complete directory entries. It is admitted only when all bounds, contiguity, marker, and directory invariants hold; `PROC` markers remain inadmissible as a substitute.
+
+- Parser rule: `compact_min_size_segment_header_v1`.
+- All 140 normal and 140 `MIN-SIZE` artifacts parsed with `status: observed`.
+- All 140 `MIN-SIZE` tables occurred at offset `112`; all normal tables used `fixed_segment_header_v1`.
+- All 12 segment-local comparisons in each mode had matching verified segment identities.
+- Updated report: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-segmented-20261028-v3\report.json`; 5,849,788 bytes; SHA-256 `8b6f0d7707659ec571b5481838631eba78f7f16e288371082ee11e9d0527842d`.
+- All 280 observations and retained artifacts remain complete. The report still declares `opcode: not_identified`; segment boundaries do not establish opcode or operand semantics.
+
+## Segment Parser Revalidation
+
+On 2026-11-02, the same authorized OpenEdge `12.2` matrix was rerun after tightening compact-table admission. Compact tables now require the marker, a complete bounded directory, unique IDs, directory entries after the table, and non-overlapping directory/fixed ranges. Legacy fixed-table fixtures remain supported without requiring the optional marker.
+
+- Report: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-segmented-20261102-v4-report.json`; 5,856,745 bytes; SHA-256 `ffc58a8e6fa5f989f1cd46660271c43ee65f1a6821ae595e3b905a5041271a31`.
+- All 280 scheduled slots and observations were accepted; two transient attempts were retried and retained as failed-attempt metadata.
+- Segment evidence was observed for all 280 outputs: 140 `fixed_segment_header_v1` and 140 `compact_min_size_segment_header_v1`.
+- The report remains `inconclusive` with `opcode: not_identified`; no decoder, IR, or reconstructed ABL claim is promoted.

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -34,6 +35,17 @@ FAKE_COMPILER = (
 
 
 class OpenEdgeExperimentTests(unittest.TestCase):
+    @staticmethod
+    def _segmented_r_code() -> bytes:
+        data = bytearray(160)
+        data[:4] = bytes.fromhex("09d3ce56")
+        struct.pack_into("<I", data, 0x38, 64)
+        struct.pack_into("<8I", data, 64, 96, 112, 128, 0, 16, 16, 16, 0)
+        data[96:112] = b"TEXT-SEGMENT-000"
+        data[112:128] = b"DEBUG-SEGMENT-00"
+        data[128:144] = b"INIT-SEGMENT-000"
+        return bytes(data)
+
     def test_assign_instruction_cli_uses_internal_corpus_default(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -317,8 +329,11 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 output = workdir / "rcode"
                 output.mkdir(exist_ok=True)
                 r_code = output / "program.r"
-                data = b"FIXED-R-CODE-FRAME"
+                data = self._segmented_r_code()
                 r_code.write_bytes(data)
+                oracles = workdir / "oracles"
+                oracles.mkdir(exist_ok=True)
+                (oracles / "program.listing").write_bytes(b"LISTING")
                 return {
                     "status": "compiled",
                     "return_code": 0,
@@ -326,12 +341,23 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                     "r_code": r_code,
                     "r_code_size": len(data),
                     "r_code_sha256": __import__("hashlib").sha256(data).hexdigest(),
-                    "oracle_files": {},
+                    "oracle_files": {"listing": {"file": "program.listing"}},
                 }
 
             module._compile_one_with_oracles = fake_compile
             try:
                 report = run_assign_instruction_experiments(root / "samples", config)
+                first_artifacts = report["runs"][0]["artifacts"]
+                samples_root = root / "samples"
+                self.assertEqual("retained", first_artifacts["status"])
+                self.assertTrue(
+                    (samples_root / first_artifacts["r_code"]["path"]).is_file(),
+                    str(first_artifacts),
+                )
+                self.assertTrue(
+                    (samples_root / first_artifacts["sidecars"]["listing"]["path"]).is_file(),
+                    str(first_artifacts),
+                )
             finally:
                 module._compile_one_with_oracles = original
 
@@ -344,6 +370,10 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("min-size", report["profiles"]["min-size"]["compile_mode"])
         self.assertEqual("inconclusive", report["instruction_evidence"]["status"])
         self.assertTrue(all(item["status"] == "compiled" for item in report["runs"]))
+        self.assertEqual("enabled", report["artifact_retention"]["status"])
+        first_artifacts = report["runs"][0]["artifacts"]
+        self.assertEqual("observed", first_artifacts["segment_evidence"]["status"])
+        self.assertTrue(report["mode_reports"]["normal"]["segment_case_deltas"])
 
     def test_holdout_runner_uses_frozen_rule_without_fitting(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
