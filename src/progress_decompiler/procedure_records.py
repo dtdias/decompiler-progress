@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from binascii import hexlify
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import re
 
 
-PROC_RECORD = re.compile(rb"(?:^|\x00)PROC\s+([A-Za-z][A-Za-z0-9_-]*)\s+([^,\x00]+),,([^\x00]*)")
+PROC_RECORD = re.compile(
+    rb"(?:^|\x00)PROC\s+([A-Za-z][A-Za-z0-9_-]*)\s+([^,\x00]+),,([^\x00]*)(?=\x00)"
+)
 PARAMETER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 
 
@@ -29,6 +32,9 @@ class ProcedureRecord:
     raw: str
     parameters: tuple[ProcedureParameterRecord, ...]
     malformed_fields: tuple[str, ...]
+    record_start: int | None = None
+    record_end: int | None = None
+    raw_hex: str | None = None
     rule: str = "proc_signature_record_v1"
     confidence: str = "structural"
 
@@ -64,6 +70,10 @@ def parse_proc_records(data: bytes) -> list[ProcedureRecord]:
     """Parse observed PROC signature records without assigning code meanings."""
     records: list[ProcedureRecord] = []
     for match in PROC_RECORD.finditer(data):
+        record_start = match.start()
+        if data[record_start : record_start + 1] == b"\x00":
+            record_start += 1
+        record_end = match.end()
         name = match.group(1).decode("ascii")
         procedure_code = match.group(2).decode("ascii", errors="replace").strip()
         raw_tail = match.group(3)
@@ -73,11 +83,12 @@ def parse_proc_records(data: bytes) -> list[ProcedureRecord]:
                 name=name,
                 offset=match.start(1),
                 procedure_code=procedure_code,
-                raw=(b"PROC " + match.group(1) + b" " + match.group(2) + b",," + raw_tail).decode(
-                    "ascii", errors="replace"
-                ),
+                raw=data[record_start:record_end].decode("ascii", errors="replace"),
                 parameters=parameters,
                 malformed_fields=malformed,
+                record_start=record_start,
+                record_end=record_end,
+                raw_hex=hexlify(data[record_start:record_end]).decode("ascii"),
             )
         )
     return records

@@ -48,16 +48,23 @@ def _read_bounded(path: Path, max_bytes: int) -> bytes:
     return path.read_bytes()
 
 
-def _record_span(record: ProcedureRecord) -> tuple[int, int]:
-    start = max(0, record.offset - len("PROC "))
-    return start, start + len(record.raw.encode("ascii", errors="replace"))
+def _record_span(record: ProcedureRecord) -> tuple[int, int] | None:
+    if record.record_start is None or record.record_end is None:
+        return None
+    if record.record_start < 0 or record.record_start >= record.record_end:
+        return None
+    return record.record_start, record.record_end
 
 
 def _overlapping_names(records: list[ProcedureRecord], start: int, end: int) -> tuple[str, ...]:
     return tuple(
         record.name
         for record in records
-        if start < _record_span(record)[1] and end > _record_span(record)[0]
+        if (
+            (span := _record_span(record)) is not None
+            and start < span[1]
+            and end > span[0]
+        )
     )
 
 
