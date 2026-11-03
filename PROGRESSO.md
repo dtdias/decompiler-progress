@@ -14,7 +14,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   ainda não commitadas.
 - PR anterior integrado: https://github.com/dtdias/decompiler-progress/pull/50
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `204/204` testes aprovados; `compileall` e `git diff --check`
+- Suíte desta etapa: `208/208` testes aprovados; `compileall` e `git diff --check`
   limpos antes da auditoria persistente.
 - `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
@@ -920,3 +920,18 @@ Para cada entrega, acrescentar:
 - Resultado: `280/280` slots admitidos; `280` links candidate em
   `directory:43`; zero opcode/body claim.
 - Testes desta etapa: `204/204`; sem commit/PR.
+
+### 2026-11-03 — stage/0-procedure-link-admission — contrato de slots
+
+- Auditoria agora reutiliza `_declared_observation_contract` para validar
+  coordenadas, `slot_id`, slots inesperados, duplicatas e slots ausentes.
+- Runs rejeitados por hash/tamanho, path ou tabela ausente permanecem no
+  relatório com diagnóstico, mas não entram em contadores de coverage.
+- Fixtures cobrem matriz vazia, slot ausente, duplicata, hash, tamanho, path e
+  tabela fixa ausente.
+- Auditoria real: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\procedure-link-audit-admission-20261103.json`;
+  SHA-256 `41c8511616db026ba211ac651056ca9d1c0a700fc0679c997a784a36c7d22856`.
+- Resultado: contrato `declared`, `280/280` esperados/verificados/admitidos,
+  `0` rejeitados; coverage somente de runs admitidos.
+- Testes: `208/208`, incluindo execução offscreen equivalente ao F5; gate
+  permanece metadata-only.
