@@ -66,3 +66,5 @@ This log records static, reproducible observations about untrusted R-code bytes.
   exact `slot_id` values are checked. Missing, unexpected, duplicate, or
   rejected slots make the audit incomplete; coverage counters include admitted
   runs only, while rejected runs retain per-slot diagnostics.
+- An invalid declared contract fails closed: runs may retain parsed diagnostics,
+  but admission and coverage remain zero.
