@@ -62,6 +62,22 @@ No further R-code claim is warranted from this path. Preserve `0x00c539d0` as an
 
 On 2026-10-27, REA reopened the same SHA-pinned `_progres.exe` through Ghidra `12.1.4` without launching it. A named-procedure regex search for `opcode`, `dispatch`, `interpreter`, and `execute` timed out. Typed references to `rlOpcode` at `0x00db7e2a`, a 32-byte read at that address, a 32-byte read of the IAT slot `0x00c539d0`, and single-instruction inspection at `0x00868820` also each timed out with `MCP error -32001`. The session was closed. This retry adds a provider-availability limitation only; it supplies no dispatcher, byte, instruction, opcode, or operand evidence.
 
+## Bounded Native Probe Retry (2026-11-03)
+
+The same SHA-pinned `_progres.exe` was reopened through the local REA
+Ghidra provider (`ghidra 12.1.4`) without launching the target. The following
+read-only probes timed out with `MCP error -32001`:
+
+- binary overview;
+- one explicit instruction at `0x00a1333b`;
+- one explicit function analysis at `0x00a130f0`.
+
+The REA session was closed after the timeouts. No native Evidence record was
+returned by these probes. This is a provider-availability limitation, not a
+negative finding and not opcode, operand, procedure-body, or decoder evidence.
+The controlled-R-code gate therefore remains the only admissible path for
+semantic progress; no decoder or IR is opened.
+
 ## Corrected Native Address and Opcode-Like Probe
 
 On 2026-10-28, the local Ghidra exporter was corrected to preserve VA, RVA, Ghidra block offset, PE file offset, and the containing instruction for raw literal matches. Fresh no-analysis projects were used so prior speculative disassembly could not contaminate instruction boundaries. The exporter completed successfully without launching `_progres.exe`.

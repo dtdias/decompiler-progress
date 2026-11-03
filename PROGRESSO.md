@@ -8,11 +8,9 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `stage/0-procedure-code-links`, baseada no merge
-  `fd8cbd95a75ca4fdc8ad5587f9f022606cba0abd`.
-- HEAD-base: `fd8cbd95a75ca4fdc8ad5587f9f022606cba0abd`; alterações desta etapa
-  ainda não commitadas.
-- PR anterior integrado: https://github.com/dtdias/decompiler-progress/pull/50
+- Branch: `dev`, após o merge do PR #53 (`57508bc`).
+- Worktree atual limpo; última etapa integrada em `dev`.
+- PRs recentes integrados: #50, #51, #52 e #53.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
 - Suíte desta etapa: `209/209` testes aprovados; `compileall` e `git diff --check`
   limpos antes da auditoria persistente.
@@ -945,3 +943,16 @@ Para cada entrega, acrescentar:
 - Auditoria válida permanece idêntica: contrato `declared`, `280/280` admitidos,
   `0` rejeitados; SHA `41c8511616db026ba211ac651056ca9d1c0a700fc0679c997a784a36c7d22856`.
 - Testes: `209/209`; execução offscreen, `compileall` e `git diff --check` OK.
+
+### 2026-11-03 — probe nativo limitado e smoke de pacote
+
+- REA reabriu `_progres.exe` com Ghidra `12.1.4` sem executar o alvo; overview,
+  instrução `0x00a1333b` e função `0x00a130f0` expiraram com `MCP error -32001`.
+  Sessão fechada; nenhuma evidência nativa nova ou claim semântico foi criado.
+- `packaging/verify_release.py` aprovou o manifest allowlist.
+- PyInstaller `6.13.0` gerou `dist/progress-r-inspector.exe`; o processo abriu por
+  5 segundos no Windows atual e foi encerrado pelo harness.
+- Inno Setup não está instalado neste host; instalador não foi regenerado nesta
+  etapa. Homologação em Windows limpo continua pendente.
+- Gate oficial permanece `metadata-only`; decoder, IR, opcode e `.p` continuam
+  bloqueados.

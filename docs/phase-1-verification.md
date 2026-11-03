@@ -30,12 +30,12 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 112 tests passed.
-- `QT_QPA_PLATFORM=offscreen`: model, worker, and window smoke tests passed (including 7-tab verification, honest code disclaimer, and binary differential view).
+- `PYTHONPATH=src python -m unittest discover -s tests -q`: 209 tests passed in the current rerun.
+- `QT_QPA_PLATFORM=offscreen`: the same 209 tests passed, including 7-tab verification, honest code disclaimer, and binary differential view.
 - `python -m compileall -q src tests packaging`: passed.
-- `python -m PyInstaller --noconfirm --clean --distpath <temp> --workpath <temp> packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
-- Built Windows executable started successfully for an eight-second smoke run, created the default user config, and was then terminated by the test harness.
-- `powershell.exe -ExecutionPolicy Bypass -File packaging\build_release.ps1`: passed with PyInstaller 6.13.0 and Inno Setup 6.5.4; both generated artifacts passed non-empty checks.
+- `python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
+- `dist\progress-r-inspector.exe` passed `verify_release.py`, started for a five-second smoke run, and was then terminated by the test harness.
+- A previous `build_release.ps1` run passed with PyInstaller 6.13.0 and Inno Setup 6.5.4; Inno Setup is unavailable on the current host, so it was not regenerated in the latest rerun.
 - `git diff --check`: passed.
 - Release outputs use ignored `dist/`, `build/`, and `installer-output/` paths; installer source includes only the built executable.
 
