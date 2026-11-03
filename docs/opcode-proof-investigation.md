@@ -272,6 +272,85 @@ Normal and `MIN-SIZE` results do not share one stable action-code shape. Count-l
 bytes therefore remain profile/layout observations, not instruction boundaries,
 opcode or operand evidence. No rule was frozen; decoder gate remains blocked.
 
+## Aligned Count Holdout
+
+On 2026-11-03, a smaller normal-profile matrix removed the procedure-name,
+source-stem, and comment confounds from the count comparison. Derivation used
+`REPEAT 1 -> 2`; the disjoint holdout used `REPEAT 3 -> 4`. Both phases used
+`CountRepeatAligned`, `repeat_count_aligned.p`, the same fixed control prefix,
+and the same comment. All eight R-code artifacts had distinct SHA-256 values.
+
+- Derivation report: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-aligned-derivation-normal-v1-report.json`; SHA-256 `ebced9068c321195df7485bd544638711557abd7a3f2ae419f52657857d108ad`.
+- Derivation analysis: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-aligned-derivation-normal-v1-analysis.json`; SHA-256 `5c581ad281eeb0ee3e89a60bb6607c25cb2735e4e6c20adf18ab33829cbd4a00`.
+- Holdout report: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-aligned-holdout-normal-v1-report.json`; SHA-256 `efea123e7539ef9bb8e5c1a0e84d9b38c0d5f5f52d1988e5d7d9889b7ce59b7b`.
+- Holdout analysis: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-aligned-holdout-normal-v1-analysis.json`; SHA-256 `3aa2f17fa17f4e04024b438300a789e0906649389e5dae5489286ee7e579539e`.
+- Coverage: 1 experiment per phase; 4/4 compiled and retained per phase;
+  zero admission errors.
+- Derivation: `directory:1`, span `77..78`, `03 -> 04`.
+- Holdout: `directory:1`, span `69..70`, `05 -> 06`.
+- Both ranges start at file offset `1400`, but action-code sizes grow
+  `600 -> 912 -> 1224 -> 1536`; fixed-table `source_field_offsets` also move
+  by 8 bytes between the two profiles.
+
+Same name, stem, and comment do not preserve local span across count changes.
+Those phases also used different absolute source roots; `_compile_one` passes the
+absolute source path and sets `PROPATH` to its parent. The result controls source
+metadata but does not isolate count from path/layout. No opcode, width, operand,
+or decoder rule is promoted; decoder gate remains blocked.
+
+## Count-by-Path Matrix
+
+On 2026-11-03, a normal-profile `2 counts × 2 roots × 2 repeats` matrix was
+compiled before any new semantic rule was frozen. Each root reused one absolute
+source path for both counts; the two roots used identical CP850 source bytes but
+different parent paths. Every run retained compile identity fields: source and
+driver hashes, compiler hash, mode, flags, `PROPATH`, DLC, WRKDIR, and process
+cwd.
+
+- Derivation report: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-report.json`; SHA-256 `bead71c392e83edba1eec463d38eae3b5eeafb33f5d79c9e6d4f3a6bcf853dab`.
+- Derivation validation: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-validation.json`; SHA-256 `1e8e117f144cf46f014375fde161fab681a80cd43f5eb4d264779d8ce5b9f18d`; `status=pass`.
+- Holdout report: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-report.json`; SHA-256 `ee49890eb7277a3851ce7e0fb1f6c9a16c487c94df27c5edb9d3b51d47ee9814`.
+- Holdout validation: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-validation.json`; SHA-256 `903fabc761139105e199085a87c413820a134276332fb000913aa72a277d2b9d`; `status=pass`.
+- Revalidation with hardened validator: derivation `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-validation-v2.json`; holdout `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-validation-v2.json`; both `status=pass`.
+- Coverage: four cells and 8/8 accepted retained compilations; zero compile
+  errors. Source snapshots are CP850 and cross-root hashes match per count.
+- Raw repeat hashes are not identical. Exact-offset volatility was observed and
+  masked only from stable-delta comparison; no unobserved bytes were normalized.
+- Stable comparisons had full `4/4` cross-pair support for both count pairs and
+  path pairs. Count changes and path changes each produced stable byte
+  differences with candidate spans.
+
+This resolves the previous ambiguity operationally: path is a demonstrated
+active confound, not a rejected one. Count remains an observed differential only;
+the matrix still does not identify instruction boundaries, opcode, operands, or
+procedure semantics. Decoder gate remains blocked.
+
+The disjoint holdout used `REPEAT 3 -> 4` with new source hashes and the same
+two-root design. It replicated the count/path control matrix, not a frozen opcode
+prediction. Therefore it strengthens the layout diagnosis but cannot open the
+decoder gate.
+
+The same matrix was then run under `MIN-SIZE`, now passed explicitly through the
+CLI and compiler driver rather than silently using normal mode. The report is
+`C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-report.json`; SHA-256 `10d04ce855d989cf37b33ea23701449d897f9529f15f2faef112da28d63da715`.
+All 8 slots were accepted; all 4 count/path comparisons had `4/4` support. Stable
+candidate spans differ from normal profile, so no cross-profile byte rule is
+promoted. Validation is `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-validation-v2.json`; SHA-256 `280814f83ee0baea436748a540dad10fef3424d5e7dc183d8283168c4e81b464`; `status=pass`.
+
+Segment-local audit mapped candidate spans against verified ranges in normal,
+`MIN-SIZE`, and disjoint normal holdout. Candidates landed only in `fixed:text`
+or uncovered bytes; zero landed in verified `directory:43`, the procedure
+segment. Count/path matrix did not locate instruction body. Next probe returns
+to ASSIGN-specific operand/ordering cases, not decoder implementation.
+
+The temporal audit identified one uncovered normal-profile candidate at
+`[4,5)`. `segments.py` parses bytes `[4,8)` as the little-endian
+`RCodeHeader.timestamp`; observed first-byte values were `59/5a/5b/5c/5d`
+in normal and holdout runs, and `e2/e3/e4` under `MIN-SIZE`. The field varies
+with compilation time across roots and counts, so this span is temporal header
+metadata, not path or opcode evidence. Other uncovered/path candidates remain
+layout differentials with no semantic interpretation.
+
 ## Authorized ASSIGN Matrix Retry
 
 On 2026-10-27, the authorized OpenEdge `12.2` compiler ran the fixed ASSIGN instruction-frame matrix in isolated temporary directories. The report is outside the repository at `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-20261027\report.json`, 1,382,848 bytes, SHA-256 `6d7f5316f8a508bc4a24266b95e2920ed9ec447deb4973beb8b4d2814803a9bc`.
@@ -325,3 +404,29 @@ On 2026-11-02, the same authorized OpenEdge `12.2` matrix was rerun after tighte
 - All 280 scheduled slots and observations were accepted; two transient attempts were retried and retained as failed-attempt metadata.
 - Segment evidence was observed for all 280 outputs: 140 `fixed_segment_header_v1` and 140 `compact_min_size_segment_header_v1`.
 - The report remains `inconclusive` with `opcode: not_identified`; no decoder, IR, or reconstructed ABL claim is promoted.
+
+## ASSIGN Retained Revalidation
+
+On 2026-11-03, the durable segmented ASSIGN report was revalidated without
+compilation. R-code, sidecars, segment evidence, and stored normal/MIN-SIZE
+comparisons were recomputed from the retained bytes.
+
+- Revalidation: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v3.json`; SHA-256 `f1743274b7d7091af9f5f3e783ae66837a38e89b6c12343cd5b61610c6401adc`.
+- Coverage: 280/280 R-code, 1,120/1,120 sidecars, 280 observed segment maps,
+  zero errors; case and segment deltas matched in both modes.
+- Hypothesis: `inconclusive`; supported axes `procedure` and `operand`; normal
+  only also exposes `presence`, `order`, and `target` candidates.
+- Candidate locations: 2 in `directory:43`, 2 in `fixed:text`, 3 uncovered;
+  zero candidate fields in `directory:1` action code.
+- Candidate-to-range mapping now checks every retained observation for the
+  selected case; a range identity disagreement is `ambiguous`, never promoted
+  from the first repeat. Matrix validation also requires repeats `{1,2}`,
+  per-run cell labels, distinct repeat process cwd values, and the effective
+  `attempt-*` subprocess cwd is recorded for new runs.
+- `opcode` and `procedure_body_recovery` remain `not_identified`.
+
+The existing sealed ASSIGN operand holdout remains the smallest admissible
+contract for that frozen rule: 20/20 observations matched, with profile and
+source hashes matching. It supports only profile-scoped literal/target
+reference candidates. Literal-pool boundaries, instruction boundaries, opcode,
+procedure-body recovery, and functional decompilation remain unproven.

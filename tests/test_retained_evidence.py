@@ -4,11 +4,58 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from progress_decompiler.retained_evidence import revalidate_retained_assign_report
+from progress_decompiler.retained_evidence import _candidate_location, revalidate_retained_assign_report
 from progress_decompiler.segments import RCODE_MAGIC, segment_byte_evidence
 
 
 class RetainedEvidenceTests(unittest.TestCase):
+    def test_candidate_location_requires_same_range_across_observations(self) -> None:
+        field = {
+            "comparison_id": "comparison",
+            "mode": "normal",
+            "locator": {
+                "derivation_observed_span": {
+                    "left_start": 10,
+                    "left_end_exclusive": 12,
+                }
+            },
+        }
+        manifest = {
+            "comparisons": [{
+                "comparison_id": "comparison",
+                "left_case": "case",
+            }]
+        }
+        ranges = {
+            "normal": {
+                "case": [[
+                    {
+                        "range_id": "directory:1",
+                        "kind": "action_code",
+                        "source": "table",
+                        "offset": 0,
+                        "end_exclusive": 20,
+                    }
+                ], [
+                    {
+                        "range_id": "directory:43",
+                        "kind": "procedure_segment_43",
+                        "source": "table",
+                        "offset": 0,
+                        "end_exclusive": 20,
+                    }
+                ]]
+            }
+        }
+
+        result = _candidate_location(field, manifest, ranges)
+
+        self.assertEqual("ambiguous", result["status"])
+        self.assertEqual(
+            "candidate-range-identity-disagrees-across-observations",
+            result["reason"],
+        )
+
     @staticmethod
     def _rcode() -> bytes:
         data = bytearray(320)

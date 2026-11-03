@@ -164,7 +164,7 @@ def _segment_delta_summary(comparisons: list[dict[str, object]]) -> dict[str, ob
 def _candidate_location(
     field: dict[str, object],
     manifest: dict[str, object],
-    representative_ranges: dict[str, dict[str, list[dict[str, object]]]],
+    range_observations: dict[str, dict[str, list[list[dict[str, object]]]]],
 ) -> dict[str, object]:
     comparison_id = field.get("comparison_id")
     comparison = next(
@@ -185,25 +185,65 @@ def _candidate_location(
     left_case = comparison.get("left_case")
     if not isinstance(start, int) or not isinstance(end, int):
         return {"status": "unknown", "reason": "candidate-span-invalid"}
-    ranges = representative_ranges.get(str(mode), {}).get(str(left_case), [])
-    matches = [
-        item
-        for item in ranges
-        if isinstance(item, dict)
-        and isinstance(item.get("offset"), int)
-        and isinstance(item.get("end_exclusive"), int)
-        and item["offset"] <= start
-        and (start == end or end <= item["end_exclusive"])
-    ]
-    if len(matches) != 1:
+    observations = range_observations.get(str(mode), {}).get(str(left_case), [])
+    if not observations:
         return {
-            "status": "uncovered" if not matches else "ambiguous",
+            "status": "unknown",
+            "reason": "candidate-range-observations-missing",
             "span": {"start": start, "end_exclusive": end},
+        }
+    matches_by_observation = [
+        [
+            item
+            for item in ranges
+            if isinstance(item, dict)
+            and isinstance(item.get("offset"), int)
+            and isinstance(item.get("end_exclusive"), int)
+            and item["offset"] <= start
+            and (start == end or end <= item["end_exclusive"])
+        ]
+        for ranges in observations
+    ]
+    match_counts = [len(matches) for matches in matches_by_observation]
+    if any(count != 1 for count in match_counts):
+        return {
+            "status": "uncovered" if not any(match_counts) else "ambiguous",
+            "reason": "candidate-range-coverage-disagrees-across-observations",
+            "span": {"start": start, "end_exclusive": end},
+            "observation_match_counts": match_counts,
+        }
+    matches = [matches[0] for matches in matches_by_observation]
+    signatures = {
+        (
+            match.get("range_id"),
+            match.get("kind"),
+            match.get("source"),
+            match.get("offset"),
+            match.get("end_exclusive"),
+        )
+        for match in matches
+    }
+    if len(signatures) != 1:
+        return {
+            "status": "ambiguous",
+            "reason": "candidate-range-identity-disagrees-across-observations",
+            "span": {"start": start, "end_exclusive": end},
+            "observations": [
+                {
+                    "range_id": match.get("range_id"),
+                    "kind": match.get("kind"),
+                    "source": match.get("source"),
+                    "offset": match.get("offset"),
+                    "end_exclusive": match.get("end_exclusive"),
+                }
+                for match in matches
+            ],
         }
     match = matches[0]
     return {
         "status": "covered",
         "span": {"start": start, "end_exclusive": end},
+        "observation_count": len(matches),
         "range_id": match.get("range_id"),
         "kind": match.get("kind"),
         "source": match.get("source"),
@@ -215,7 +255,7 @@ def _candidate_location(
 def _hypothesis_summary(
     report: dict[str, object],
     manifest: dict[str, object],
-    representative_ranges: dict[str, dict[str, list[dict[str, object]]]],
+    range_observations: dict[str, dict[str, list[list[dict[str, object]]]]],
     recomputed_mode_reports: dict[str, dict[str, object]],
 ) -> dict[str, object]:
     analysis_report = {**report, "mode_reports": recomputed_mode_reports}
@@ -225,7 +265,7 @@ def _hypothesis_summary(
     for field in hypothesis.get("supported_candidate_fields", []):
         if not isinstance(field, dict):
             continue
-        location = _candidate_location(field, manifest, representative_ranges)
+        location = _candidate_location(field, manifest, range_observations)
         bucket = str(location.get("range_id", location.get("status", "unknown")))
         location_counts[bucket] += 1
         fields.append(
@@ -281,7 +321,7 @@ def revalidate_retained_assign_report(
     segment_observations: dict[str, dict[str, list[dict[str, bytes]]]] = {}
     mode_counts: Counter[str] = Counter()
     segment_statuses: Counter[str] = Counter()
-    representative_ranges: dict[str, dict[str, list[dict[str, object]]]] = {}
+    range_observations: dict[str, dict[str, list[list[dict[str, object]]]]] = {}
     sidecar_expected = 0
     sidecar_checked = 0
     compatibility_policy = "exact"
@@ -301,6 +341,7 @@ def revalidate_retained_assign_report(
         mode_counts[mode] += 1
         raw_observations.setdefault(mode, {}).setdefault(case_id, [])
         segment_observations.setdefault(mode, {}).setdefault(case_id, [])
+        range_observations.setdefault(mode, {}).setdefault(case_id, [])
         artifacts = run.get("artifacts")
         if not isinstance(artifacts, dict) or artifacts.get("status") != "retained":
             errors.append({"label": label, "reason": "artifacts-not-retained"})
@@ -367,7 +408,9 @@ def revalidate_retained_assign_report(
                 }
                 raw_observations[mode][case_id].append(data)
                 segment_observations[mode][case_id].append(slices)
-                representative_ranges.setdefault(mode, {}).setdefault(case_id, ranges)
+                range_observations[mode][case_id].append(
+                    [item for item in ranges if isinstance(item, dict)]
+                )
 
         sidecars = artifacts.get("sidecars")
         if not isinstance(sidecars, dict):
@@ -443,7 +486,7 @@ def revalidate_retained_assign_report(
     hypothesis_summary = _hypothesis_summary(
         report,
         manifest,
-        representative_ranges,
+        range_observations,
         recomputed_mode_reports,
     )
 
