@@ -13,6 +13,7 @@ from progress_decompiler.corpus import (
     inspect_corpus,
     load_pair_manifest,
     match_corpus,
+    segment_layout_coverage,
 )
 from progress_decompiler import cli
 
@@ -128,11 +129,47 @@ class CorpusTests(unittest.TestCase):
 
     def test_inspection_exposes_honest_coverage_summary(self) -> None:
         report = inspect_corpus(REPO_ROOT / "referencias")
+        files = index_corpus(REPO_ROOT / "referencias")
+        matching = match_corpus(files)
 
-        self.assertEqual(12, report["coverage"]["r_code_file_count"])
-        self.assertEqual(12, report["coverage"]["matched_pair_count"])
-        self.assertEqual(104, report["coverage"]["confirmed_procedure_name_count"])
+        self.assertEqual("progress-r-corpus-inspection-v2", report["inspection"]["schema"])
+        self.assertEqual("segment-layout-audit-v3", report["inspection"]["segment_layout_profile"])
+        self.assertEqual(
+            sum(file.kind == "r_code" for file in files),
+            report["coverage"]["r_code_file_count"],
+        )
+        self.assertEqual(len(matching["pairs"]), report["coverage"]["matched_pair_count"])
+        self.assertEqual(
+            report["procedure_coverage"]["confirmed_name_count"],
+            report["coverage"]["confirmed_procedure_name_count"],
+        )
         self.assertEqual("not_identified", report["coverage"]["instruction_semantics"])
+        self.assertEqual(
+            report["coverage"]["r_code_file_count"],
+            report["segment_layout"]["r_code_file_count"],
+        )
+        self.assertEqual(
+            report["segment_layout"]["fixed_table_absent_count"],
+            len(report["segment_layout"]["files_without_fixed_table"]),
+        )
+        self.assertEqual(
+            report["segment_layout"]["fixed_table_admitted_count"],
+            sum(report["segment_layout"]["fixed_table_rule_counts"].values()),
+        )
+
+    def test_layout_audit_isolates_invalid_r_code_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            invalid = root / "invalid.r"
+            invalid.write_bytes(b"X" * 64)
+
+            report = segment_layout_coverage(root, index_corpus(root))
+
+        self.assertEqual(1, report["r_code_file_count"])
+        self.assertEqual(0, report["fixed_table_admitted_count"])
+        self.assertEqual(0, report["fixed_table_absent_count"])
+        self.assertEqual(1, report["unavailable_count"])
+        self.assertIn("Unrecognized R-code magic", report["unavailable_files"][0]["reason"])
 
     def test_cli_writes_corpus_coverage_as_metadata(self) -> None:
         expected = {

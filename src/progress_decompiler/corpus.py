@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 
+from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
 from .procedure_records import extract_proc_records, source_procedure_parameters
+from .segments import segment_layout_summary
 
 
 SOURCE_SUFFIXES = {".p", ".w"}
 TRACKED_SUFFIXES = SOURCE_SUFFIXES | {".r"}
 PROC_MARKER = re.compile(rb"\x00PROC\s+([A-Za-z][A-Za-z0-9_-]*)\s")
 SOURCE_PROCEDURE = re.compile(rb"(?im)^[\t ]*PROCEDURE[\t ]+([A-Za-z][A-Za-z0-9_-]*)\b")
+CORPUS_INSPECTION_SCHEMA = "progress-r-corpus-inspection-v2"
+SEGMENT_LAYOUT_AUDIT_PROFILE = "segment-layout-audit-v3"
 
 
 @dataclass(frozen=True)
@@ -243,6 +248,68 @@ def procedure_coverage(root: Path, matching: dict[str, object]) -> dict[str, obj
     }
 
 
+def segment_layout_coverage(
+    root: Path,
+    files: list[CorpusFile],
+    *,
+    max_file_bytes: int = DEFAULT_MAX_BINARY_BYTES,
+) -> dict[str, object]:
+    """Audit every R-code layout; diagnostic candidates remain unadmitted."""
+    reports: list[dict[str, object]] = []
+    for file in files:
+        if file.kind != "r_code":
+            continue
+        path = root / file.relative_path
+        try:
+            binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
+            observed_sha256 = sha256(binary.data).hexdigest()
+            if observed_sha256 != file.sha256:
+                raise ValueError("corpus file changed between indexing and layout audit")
+            report = segment_layout_summary(binary.data)
+        except (OSError, ValueError) as error:
+            report = {
+                "status": "unavailable",
+                "reason": str(error),
+                "total_file_size": file.size,
+                "segment_directory_offset": None,
+                "segment_count": 0,
+                "text_marker": None,
+                "fixed_table": None,
+                "pre_directory_fixed_table_candidate": None,
+                "candidate_policy": None,
+                "definition_records": None,
+                "ext_record_count": 0,
+                "diagnostics": [],
+            }
+        reports.append({"r_code": file.relative_path, "sha256": file.sha256, **report})
+    fixed_table_admitted = [
+        report for report in reports if report["status"] == "fixed_table_admitted"
+    ]
+    fixed_table_absent = [
+        report for report in reports if report["status"] == "fixed_table_absent"
+    ]
+    unavailable = [report for report in reports if report["status"] == "unavailable"]
+    fixed_table_rule_counts = Counter(
+        report["fixed_table"]["rule"] for report in fixed_table_admitted
+    )
+    return {
+        "r_code_file_count": len(reports),
+        "fixed_table_admitted_count": len(fixed_table_admitted),
+        "fixed_table_absent_count": len(fixed_table_absent),
+        "unavailable_count": len(unavailable),
+        "fixed_table_rule_counts": dict(sorted(fixed_table_rule_counts.items())),
+        "pre_directory_candidate_count": sum(
+            report["pre_directory_fixed_table_candidate"] is not None
+            for report in fixed_table_absent
+        ),
+        "ext_record_file_count": sum(report.get("ext_record_count", 0) > 0 for report in reports),
+        "diagnostic_file_count": sum(bool(report["diagnostics"]) for report in reports),
+        "files_without_fixed_table": fixed_table_absent,
+        "unavailable_files": unavailable,
+        "files": reports,
+    }
+
+
 def inspect_corpus(root: Path) -> dict[str, object]:
     files = index_corpus(root)
     pair_manifest = load_pair_manifest(root, files)
@@ -275,6 +342,7 @@ def inspect_corpus(root: Path) -> dict[str, object]:
                 }
             )
     procedure_coverage_report = procedure_coverage(root, matching)
+    segment_layout_report = segment_layout_coverage(root, files)
     signature_coverage = {
         "procedure_count": len(signature_pairs),
         "parameter_count": sum(item["r_code_parameter_count"] for item in signature_pairs),
@@ -283,11 +351,17 @@ def inspect_corpus(root: Path) -> dict[str, object]:
     r_code_count = sum(file.kind == "r_code" for file in files)
     source_count = sum(file.kind == "source" for file in files)
     return {
+        "inspection": {
+            "schema": CORPUS_INSPECTION_SCHEMA,
+            "pairing_profile": "manifest-v1-or-relative-stem-v1",
+            "segment_layout_profile": SEGMENT_LAYOUT_AUDIT_PROFILE,
+        },
         "root": str(root.resolve()),
         "files": [asdict(file) for file in files],
         "matching": matching,
         "pair_manifest": {key: value for key, value in pair_manifest.items() if key != "pairs"},
         "procedure_coverage": procedure_coverage_report,
+        "segment_layout": segment_layout_report,
         "signature_coverage": signature_coverage,
         "coverage": {
             "r_code_file_count": r_code_count,

@@ -8,13 +8,14 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `dev`, após o merge do PR #53 (`57508bc`).
-- Worktree atual limpo; última etapa integrada em `dev`.
-- PRs recentes integrados: #50, #51, #52 e #53.
+- Branch: `stage/0-corpus-expandido`, derivada de `dev` após o merge do PR #54
+  (`c48c5ae`).
+- Worktree atual contém a auditoria do corpus expandido; nenhum commit criado.
+- PRs recentes integrados: #50, #51, #52, #53 e #54.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `209/209` testes aprovados; `compileall` e `git diff --check`
+- Suíte desta etapa: `217/217` testes aprovados; `compileall` e `git diff --check`
   limpos antes da auditoria persistente.
-- `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
+- `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
 - F5 equivalente com QT_QPA_PLATFORM=offscreen aprovado.
@@ -36,6 +37,31 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - [x] Relatórios preservam regras, confiança, limitações e campos desconhecidos.
 - [x] Proteção contra geração de relatórios dentro do corpus.
 - [x] Detector conservador: ausência de perfil comprovado retorna unknown.
+- [x] Inventário recursivo do corpus expandido preserva SHA-256, pareamentos por
+      nome relativo, órfãos e grupos ambíguos.
+- [x] Auditoria de layout registra tabelas fixed admitidas e mantém candidatos
+      múltiplos como diagnóstico, sem promover ranges ambíguos.
+- [x] Testes de corpus aceitam cardinalidade variável e mantêm o gate estrutural
+      de `matador.r`.
+
+### Corpus expandido observado em 2026-11-03
+
+- 618 arquivos indexados: 445 `.r`, 90 `.p`, 83 `.w`.
+- 170 pares por nome relativo; 0 grupos ambíguos; 278 arquivos órfãos.
+- 1.426 nomes confirmados, 1.241 procedures com assinatura e 991 parâmetros.
+- 445 tabelas fixed admitidas: 422 `fixed_segment_header_v1`, 13
+  `fixed_segment_header_after_record_padding_v1` e 10
+  `fixed_segment_header_after_ext_records_v1`.
+- Todos os 445 R-code têm ranges estruturais observados; regra post-`EXT` exige
+  candidato único strict após último registro `EXT` e diretório validado;
+  ambiguidade não admite.
+- 14 arquivos contêm marcador estrutural `EXT`; 10 usam a regra post-`EXT`, sem
+  diagnóstico de parser.
+- Hash-pinned report fora do repositório:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\corpus-stage0-20261103-v6.json`;
+  SHA-256 `d7230031e2124a1bc2230c87f272bddf19ab4ef719db61a55fb6553bba64b7b5`.
+- Pares pequenos com procedure confirmada e sem mismatch: `dvir02`,
+  `cad-grupo-molde`, `cad-fator-conv` e `rel-item-codbarra`.
 
 ### Aplicativo desktop
 
@@ -150,10 +176,14 @@ Antes de ampliar afirmações sobre os segmentos:
       payload além do EOF e diretório além da janela de varredura legada.
 - [x] Documentar campos ainda desconhecidos no cabeçalho normal;
       o `u32` em `table_offset + 28` não é tratado como `directory_count`.
+- [x] Restringir marcador `EXT` a início de registro ou separador NUL;
+      registros consecutivos contam separadamente e texto embutido não conta.
+- [x] Exigir diretório compacto ou legado validado nos fallbacks post-`EXT`;
+      count zero, truncamento e candidato sem entrada não são admitidos.
 
 Contagem compacta, limites, truncamentos, proveniência, scanner fixed legado,
-política de candidatos e documentação de campos desconhecidos concluídos nesta
-sessão.
+política de candidatos, fallback post-`EXT` e documentação de campos
+desconhecidos concluídos nesta sessão.
 
 ## 5. Próximo marco: provar ASSIGN
 
