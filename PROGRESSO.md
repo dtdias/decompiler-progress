@@ -8,18 +8,20 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `stage/0-segment-evidence`, baseada em `8c418e4`.
-- HEAD: `045688d` — `feat(opcode): add retained evidence gates`.
-- Worktree contém alterações locais não commitadas da matriz count alinhada,
-  documentação e testes relacionados.
-- PR entregue: https://github.com/dtdias/decompiler-progress/pull/48
-- Última suíte completa: 176 testes aprovados; validator e CLI de matriz cobertos.
+- Branch: `stage/0-assign-provenance`, baseada no merge `e6c1043`.
+- HEAD: `e6c1043` — PR #49 integrado; alterações locais ainda não commitadas.
+- Worktree contém seis arquivos modificados: auditoria bilateral, contrato de
+  slots, testes e documentação.
+- PR entregue: https://github.com/dtdias/decompiler-progress/pull/49
+- Última suíte completa: `190/190` testes aprovados; contrato de admissão coberto.
 - `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
 - F5 equivalente com QT_QPA_PLATFORM=offscreen aprovado.
 - Testes reexecutados nesta sessão após a alteração do parser, incluindo a
   desambiguação de IDs normais repetidos e diagnósticos de overlap.
+- `graphify-out/GRAPH_REPORT.md` é navegação histórica, gerado a partir de
+  `3b3aa58f`; não representa worktree atual.
 
 ## 2. Concluído
 
@@ -429,6 +431,27 @@ Revalidação ASSIGN segmentar, sem recompilar:
   registram o cwd efetivo `attempt-*`.
 - Holdout operand existente: 20/20 previsões coincidentes, perfil e hashes
   de fontes conferidos; somente referências candidatas, sem opcode.
+
+Auditoria bilateral de proveniência ASSIGN, sem recompilar:
+- Revalidação: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`.
+- SHA-256: `42ef13fe94feb90982445625636f9ab7404283110f32fdcfba7b1270a81e0ac78`.
+- Cada campo candidato agora resolve `left` e `right` separadamente, por âncora,
+  gap, repeat e range estrutural próprio; deslocamento entre repeats não vira
+  identidade de range.
+- Valida spans canônicos, spans observados, bounds/EOF, cardinalidade de âncora,
+  cobertura de range e identidade através de todas as observações. Falha em um
+  lado não promove o campo.
+- Contrato declarado agora valida todos os slots esperados, rejeita duplicatas e
+  não admite observações com identidade, sidecar ou range inválidos.
+- Resultado real: `complete=true`, zero erros; `280/280` R-code verificados e
+  admitidos, `1.120/1.120` sidecars, `280` mapas segmentares; quatro campos
+  cobertos nos dois lados (`2 directory:43`, `2 fixed:text`), três `uncovered`,
+  zero `directory:1`; hipótese continua `inconclusive`.
+- Checagem limitada dos 20 artefatos normais: em `assign_instruction_one_alpha`,
+  offsets `1391/1511` são `70/00`; em `assign_instruction_one_beta`, `00/70`.
+  Ambos permanecem dentro de `directory:43` (`alpha [1232,1664)`, `beta
+  [1232,1552)`). Observação de bytes/ranges apenas; não identifica opcode.
+- Testes: `190/190`; `compileall`; `git diff --check`; sem decoder, IR ou `.p`.
 
 - [x] Preservar evidência temporária em armazenamento local durável.
       Revalidação: 280 R-code, 1.120 sidecars, 1.260 ranges com proveniência,
@@ -851,3 +874,26 @@ Para cada entrega, acrescentar:
 - Testes: suíte completa 176/176; compileall e diff check passaram.
 - Próxima ação: congelar regra de limite/operandos, não byte local; depois prova
   independente de limites/operandos. Não abrir decoder por correlação.
+
+### 2026-11-03 — stage/0-assign-provenance — auditoria fail-closed
+
+- Objetivo: sincronizar estado e impedir que contrato/artefato inválido alimente
+  análise de candidato.
+- Arquivos: `PROGRESSO.md`, `docs/opcode-proof-investigation.md`,
+  `src/progress_decompiler/retained_evidence.py`,
+  `tests/test_retained_evidence.py`, além das alterações bilaterais já locais
+  em `assign_instruction_hypothesis.py` e seu teste.
+- Implementação: contrato inválido agora admite zero observações; cobertos
+  `slot_id`, coordenadas inesperadas, caso ausente, sidecar ausente/adulterado,
+  evidência segmentar ausente, hash R-code e duplicata de slot.
+- Evidência: revalidação v9 em
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`;
+  SHA-256 `42ef13fe94feb90982445625636f9ab7404283110f32fdcfba7b1270a81e0ac78`;
+  `complete=true`, `280/280` admitidos, `1.120/1.120` sidecars, zero erros.
+- Testes: `190/190`; `python -m compileall -q src tests packaging`;
+  `git diff --check`.
+- Commit/PR: nenhum; não solicitado.
+- Limitações: opcode, limites, operand binding, decoder, IR e `.p` funcional
+  continuam bloqueados; bytes `70↔00` em `directory:43` não provam semântica.
+- Próxima ação: corroborar leitor/intérprete ou fechar Fase 0 como
+  `inspector/partial reconstructor`; não abrir decoder por correlação local.
