@@ -36,6 +36,7 @@ from .opcode_battery import (
     validate_opcode_holdout,
 )
 from .retained_evidence import revalidate_retained_assign_report
+from .procedure_link_audit import audit_retained_procedure_links
 
 
 def main() -> int:
@@ -99,6 +100,7 @@ def main() -> int:
     parser.add_argument("--assign-instruction-rule", type=Path)
     parser.add_argument("--assign-instruction-rule-sha256")
     parser.add_argument("--revalidate-retained-report", type=Path)
+    parser.add_argument("--audit-retained-procedure-links", type=Path)
     parser.add_argument("--retained-artifacts-root", type=Path)
     parser.add_argument("--analyze-retained-openedge-report", type=Path)
     parser.add_argument("--freeze-opcode-candidate", type=Path)
@@ -122,6 +124,19 @@ def main() -> int:
         write_json_report(args.output, report, corpus_directory=research_corpus)
         status = "complete" if report["complete"] else "incomplete"
         print(f"Wrote {args.output}: retained evidence {status}")
+        return 0 if report["complete"] else 1
+
+    if args.audit_retained_procedure_links:
+        try:
+            report = audit_retained_procedure_links(
+                args.audit_retained_procedure_links,
+                artifact_root=args.retained_artifacts_root,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        status = "complete" if report["complete"] else "incomplete"
+        print(f"Wrote {args.output}: procedure-link audit {status}")
         return 0 if report["complete"] else 1
 
     if args.analyze_retained_openedge_report:

@@ -8,12 +8,14 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `stage/0-assign-provenance`, baseada no merge `e6c1043`.
-- HEAD: `e6c1043` — PR #49 integrado; alterações locais ainda não commitadas.
-- Worktree contém seis arquivos modificados: auditoria bilateral, contrato de
-  slots, testes e documentação.
-- PR entregue: https://github.com/dtdias/decompiler-progress/pull/49
-- Última suíte completa: `190/190` testes aprovados; contrato de admissão coberto.
+- Branch: `stage/0-procedure-code-links`, baseada no merge
+  `fd8cbd95a75ca4fdc8ad5587f9f022606cba0abd`.
+- HEAD-base: `fd8cbd95a75ca4fdc8ad5587f9f022606cba0abd`; alterações desta etapa
+  ainda não commitadas.
+- PR anterior integrado: https://github.com/dtdias/decompiler-progress/pull/50
+- Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
+- Suíte desta etapa: `204/204` testes aprovados; `compileall` e `git diff --check`
+  limpos antes da auditoria persistente.
 - `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
@@ -80,6 +82,13 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       sidecars e ranges conferidos por SHA-256.
 - [x] Analyzer de battery segmentar com retenção opcional e caminho de artefato
       validado por teste de hash.
+- [x] API `procedure_code_link_v1` para associação estrutural de `PROC` records
+      a ranges de código admitidos, com estados `candidate`, `ambiguous` e
+      `unresolved` e proveniência dos campos do range.
+- [x] Relatórios JSON incluem `procedure_code_links` sem promover anchors a
+      corpos de procedures.
+- [x] Auditoria CLI `--audit-retained-procedure-links` verifica artefatos retidos
+      por hash e grava links/ranges/proveniência por slot.
 - [x] Battery v4 com 11 construções, 44/44 compilações e 44/44 artefatos
       retidos; análise completa em 4 pares por construção.
 - [x] Controle fixo `FixedExperimentControl` prependido para deslocar cada
@@ -434,7 +443,7 @@ Revalidação ASSIGN segmentar, sem recompilar:
 
 Auditoria bilateral de proveniência ASSIGN, sem recompilar:
 - Revalidação: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`.
-- SHA-256: `42ef13fe94feb90982445625636f9ab7404283110f32fdcfba7b1270a81e0ac78`.
+- SHA-256: `42ef13fe94feb90982445625636f9ab7404283110f32fdcba7b1270a81e0ac78`.
 - Cada campo candidato agora resolve `left` e `right` separadamente, por âncora,
   gap, repeat e range estrutural próprio; deslocamento entre repeats não vira
   identidade de range.
@@ -888,7 +897,7 @@ Para cada entrega, acrescentar:
   evidência segmentar ausente, hash R-code e duplicata de slot.
 - Evidência: revalidação v9 em
   `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`;
-  SHA-256 `42ef13fe94feb90982445625636f9ab7404283110f32fdcfba7b1270a81e0ac78`;
+  SHA-256 `42ef13fe94feb90982445625636f9ab7404283110f32fdcba7b1270a81e0ac78`;
   `complete=true`, `280/280` admitidos, `1.120/1.120` sidecars, zero erros.
 - Testes: `190/190`; `python -m compileall -q src tests packaging`;
   `git diff --check`.
@@ -897,3 +906,17 @@ Para cada entrega, acrescentar:
   continuam bloqueados; bytes `70↔00` em `directory:43` não provam semântica.
 - Próxima ação: corroborar leitor/intérprete ou fechar Fase 0 como
   `inspector/partial reconstructor`; não abrir decoder por correlação local.
+
+### 2026-11-03 — stage/0-procedure-code-links — auditoria estrutural
+
+- Implementação: `ProcedureRecord` preserva `record_start`, `record_end` e
+  `raw_hex`; `binary_diff` usa spans parser-provided, sem reconstruir `PROC `.
+- API: `procedure_code_link_v1` admite apenas ranges verificados; anchors exigem
+  nome exato delimitado. Prefixos, bytes adulterados, overlap e provenance
+  inválida falham fechados.
+- Relatório: `procedure_code_links` incluído na inspeção metadata-only.
+- Auditoria: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-procedure-links-v1.json`;
+  SHA-256 `2d97b38337c4f0b5fbb90464edad2d3ebf25acb7d2f7a31d3de7fa892f48e2de`.
+- Resultado: `280/280` slots admitidos; `280` links candidate em
+  `directory:43`; zero opcode/body claim.
+- Testes desta etapa: `204/204`; sem commit/PR.

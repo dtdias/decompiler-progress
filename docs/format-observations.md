@@ -42,3 +42,23 @@ This log records static, reproducible observations about untrusted R-code bytes.
 - Accepted segment ranges retain the source field offsets that supplied their ID/offset/size or fixed-table offset/size values. Reused normal-directory IDs receive occurrence-qualified range IDs; unique IDs keep the stable `directory:<id>` form.
 - The final normal-header `u32` at `table_offset + 28` is observed but has no assigned meaning; it is not treated as a directory count. A valid explicit table candidate takes precedence over fallback scan candidates; multiple fallback compact candidates remain ambiguous.
 - Out-of-bounds or conflicting candidates are ignored as untrusted metadata; they are never exposed as structural evidence. Plausible legacy entries rejected for overlap emit a report diagnostic; ordinary invalid scan terminators remain silent.
+
+## Procedure-to-Code Link Audit
+
+- `procedure_code_link_v1` considers only admitted `action_code` and
+  `procedure_segment_*` ranges. The range keeps its original ID, bounds, parser
+  rule, confidence, and `source_field_offsets`.
+- A complete `PROC` record contained by one admitted code range is observed
+  metadata. It is not a procedure-body boundary.
+- An exact procedure-name byte occurrence inside one admitted code range is a
+  `candidate` anchor. Repeated anchors are `ambiguous`; no anchor is
+  `unresolved`. These states never identify an opcode, operand, body, or
+  execution order.
+- `referencias/matador.r` currently yields 3 unique name-anchor candidates, 3
+  ambiguous names, and 6 unresolved names; no body link is promoted.
+- The controlled `FrameAlpha`/`FrameBeta` sample yields one candidate anchor per
+  procedure in `directory:43`. This remains a structural candidate only.
+- `--audit-retained-procedure-links` writes `progress-r-procedure-link-audit-v1`
+  after checking every retained R-code identity and admitted segment range. The
+  audit records slot, R-code hash, record bytes, range provenance, link state,
+  and errors without executing input.

@@ -6,11 +6,16 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from .corpus import extract_procedures, inspect_corpus
-from .detector import detect_r_code
-from .procedure_records import records_as_dict, extract_proc_records
-from .r_code import inspect_r_code
-from .segments import extract_segments
+from .binary_reader import BoundedBinary
+from .corpus import extract_procedures_from_bytes, inspect_corpus
+from .detector import detect_r_code_bytes
+from .procedure_links import (
+    link_procedure_records_to_code_ranges,
+    procedure_code_links_as_dict,
+)
+from .procedure_records import parse_proc_records, records_as_dict
+from .r_code import inspect_r_code_bytes
+from .segments import parse_segments_from_bytes, verified_segment_ranges
 from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
@@ -21,11 +26,44 @@ def build_inspection_report(
     corpus_root: Path | None = None,
     corpus_snapshot: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    procedures = [asdict(item) for item in extract_procedures(r_code)]
+    binary = BoundedBinary.read(r_code)
+    data = binary.data
+    procedures = [asdict(item) for item in extract_procedures_from_bytes(data)]
+    records = parse_proc_records(data)
+    procedure_records = records_as_dict(records)
+    segments_data: dict[str, object] | None = None
+    procedure_code_links: dict[str, object] = {
+        "status": "unavailable",
+        "result_class": "metadata",
+        "claim": (
+            "Procedure-to-code links are structural candidates only; procedure bodies, "
+            "instruction boundaries, opcodes, operands, and execution order are not recovered."
+        ),
+        "links": [],
+        "reason": "bounded R-code or verified segment ranges unavailable",
+    }
     try:
-        segments_data = extract_segments(r_code).as_dict()
-    except (ValueError, OSError):
+        segment_map = parse_segments_from_bytes(data)
+        segments_data = segment_map.as_dict()
+        if segment_map.fixed_table is not None:
+            ranges = verified_segment_ranges(segment_map)
+            procedure_code_links = {
+                "status": "observed",
+                "result_class": "metadata",
+                "claim": (
+                    "Structural range associations only; name anchors are candidates, "
+                    "not procedure-body or instruction recovery."
+                ),
+                "parser": "progress_decompiler.procedure_links.link_procedure_records_to_code_ranges",
+                "links": procedure_code_links_as_dict(
+                    link_procedure_records_to_code_ranges(records, binary.data, ranges)
+                ),
+            }
+        else:
+            procedure_code_links["reason"] = "verified fixed segment table is absent"
+    except (ValueError, OSError) as error:
         segments_data = None
+        procedure_code_links["reason"] = str(error)
     return {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
@@ -37,10 +75,11 @@ def build_inspection_report(
             else None
         ),
         "r_code": str(r_code.resolve()),
-        "r_code_metadata": inspect_r_code(r_code),
-        "r_code_detection": detect_r_code(r_code).as_dict(),
+        "r_code_metadata": inspect_r_code_bytes(data, binary.path),
+        "r_code_detection": detect_r_code_bytes(data).as_dict(),
         "procedures": procedures,
-        "procedure_records": records_as_dict(extract_proc_records(r_code)),
+        "procedure_records": procedure_records,
+        "procedure_code_links": procedure_code_links,
         "segments": segments_data,
     }
 
