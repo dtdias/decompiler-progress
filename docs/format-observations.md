@@ -62,3 +62,7 @@ This log records static, reproducible observations about untrusted R-code bytes.
   after checking every retained R-code identity and admitted segment range. The
   audit records slot, R-code hash, record bytes, range provenance, link state,
   and errors without executing input.
+- When the source report declares a slot contract, expected coordinates and
+  exact `slot_id` values are checked. Missing, unexpected, duplicate, or
+  rejected slots make the audit incomplete; coverage counters include admitted
+  runs only, while rejected runs retain per-slot diagnostics.
