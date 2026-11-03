@@ -8,9 +8,9 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `stage/0-corpus-expandido`, derivada de `dev` após o merge do PR #54
-  (`c48c5ae`).
-- Worktree atual contém a auditoria do corpus expandido; nenhum commit criado.
+- Integração atual: `dev`; esta etapa registra o fechamento da Fase 0 após probe
+  nativo sem Evidence retornada.
+- O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50, #51, #52, #53 e #54.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
 - Suíte desta etapa: `217/217` testes aprovados; `compileall` e `git diff --check`
@@ -21,8 +21,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - F5 equivalente com QT_QPA_PLATFORM=offscreen aprovado.
 - Testes reexecutados nesta sessão após a alteração do parser, incluindo a
   desambiguação de IDs normais repetidos e diagnósticos de overlap.
-- `graphify-out/GRAPH_REPORT.md` é navegação histórica, gerado a partir de
-  `3b3aa58f`; não representa worktree atual.
+- `graphify-out/GRAPH_REPORT.md` é navegação auxiliar; `referencias/` continua
+  fora do grafo por regra de ignore.
 
 ## 2. Concluído
 
@@ -139,7 +139,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - [ ] Geração de .p a partir de lógica recuperada do .r.
 - [ ] Primeiro .p reconstruído recompilável e comportamento verificado.
 
-Estado oficial: inconclusive; opcode: not_identified.
+Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
+`inspector/partial reconstructor`; decoder gate continua bloqueado.
 
 Subgate legado de shape: aberto para `REPEAT loop` no perfil OpenEdge 12.2.
 Validação v2 estrita inicial: fechada por divergência de âncora; holdout v8
@@ -223,10 +224,12 @@ Aceite: hipótese que explique os controles sem confundir pools/metadados.
 
 ### C. Corroboração nativa, quando necessária
 
-- [ ] Usar REA para análise binária específica.
-- [ ] Reutilizar evidência existente; evitar buscas já esgotadas.
+- [x] Usar REA para análise binária específica; alvo admitido, probes estreitos
+      expiraram com `MCP error -32001: Request timed out`.
+- [x] Reutilizar evidência existente; evitar buscas já esgotadas.
 - [ ] Buscar vínculo entre região candidata e leitor/intérprete.
-- [ ] Registrar provider, identidade, cobertura e limitações.
+- [x] Registrar identidade do alvo, operações, timeout, cobertura ausente e
+      limitação em `docs/phase-0-closeout.md`.
 
 Histórico:
 - _progres.exe: buscas REA anteriores sofreram timeout.
@@ -236,6 +239,10 @@ Histórico:
   não foi confirmado como intérprete R-code.
 - prodbg.dll foi identificado como ponte debugger/PVM candidata,
   não fonte comprovada de opcodes.
+
+Resultado desta etapa: target `_progres.exe` admitido por SHA-256; instruction,
+procedure e assembly probes em `0x00a1333b`/`0x00a130f0` expiraram. Nenhuma
+Evidence nativa nova. Timeout não é evidência negativa sobre semântica.
 
 ### D. Regra congelada e holdout independente
 
@@ -278,6 +285,7 @@ Aceite: primeiro .r → .p funcional, sem consultar fonte-oráculo na geração.
 - [ ] Validação de empacotamento em ambiente limpo/CI.
 - [ ] Homologação de instalação e uso em Windows-alvo.
 - [ ] Documentação operacional, diagnóstico e limitações finais.
+- [x] Registrar blocker nativo e fechamento honesto da Fase 0.
 
 Fases:
 0: evidência estrutural avançada; semântica ainda em investigação.
@@ -285,6 +293,21 @@ Fases:
 2: reconstrução funcional bloqueada pela prova de opcode.
 3: ampliação pendente.
 4: produção/homologação pendente.
+
+### 2026-11-03 — stage/0-phase0-closeout — probe nativo bloqueado
+
+- Target `_progres.exe` aberto somente leitura; PE x86; SHA-256
+  `96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277`.
+- `rea_inspect_native_instruction(0x00a1333b)`,
+  `rea_procedure_info(0x00a130f0)` e
+  `rea_procedure_assembly(0x00a130f0)` retornaram
+  `MCP error -32001: Request timed out`.
+- Nenhum Evidence nativo novo. Timeout classificado como limitação de provider;
+  não como ausência de leitor, opcode ou intérprete.
+- Fase 0 encerrada como `inspector/partial reconstructor`; decoder, IR e `.p`
+  funcional continuam bloqueados.
+- Relatório: `docs/phase-0-closeout.md`.
+- Baseline: `217/217` testes; compileall e `git diff --check` passaram após edição.
 
 ## 7. Evidências e referências
 
