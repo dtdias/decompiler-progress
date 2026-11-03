@@ -1,9 +1,12 @@
 from pathlib import Path
+from hashlib import sha256
 import os
 import tempfile
 import unittest
 
 from progress_decompiler.samples import (
+    OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS,
+    OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS,
     OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
     OPCODE_COUNT_DERIVATION_EXPERIMENTS,
     OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
@@ -15,6 +18,7 @@ from progress_decompiler.samples import (
     write_assign_operand_holdouts,
     write_controlled_samples,
     write_controlled_experiments,
+    write_opcode_count_path_matrix,
     write_stability_experiments,
 )
 
@@ -138,6 +142,45 @@ class ControlledSampleTests(unittest.TestCase):
         )
         self.assertIn("CountNameHoldoutAlpha", name_control.baseline_source)
         self.assertIn("CountNameHoldoutBravo", name_control.variant_source)
+
+    def test_aligned_count_holdout_preserves_layout_identity_without_reusing_sources(self) -> None:
+        derivation = OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS[0]
+        holdout = OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS[0]
+        sources = {
+            sha256(source.encode("cp850")).hexdigest()
+            for experiment in (derivation, holdout)
+            for source in (experiment.baseline_source, experiment.variant_source)
+        }
+
+        self.assertEqual("CountRepeatAligned", derivation.procedure_name)
+        self.assertEqual(derivation.procedure_name, holdout.procedure_name)
+        self.assertEqual("repeat_count_aligned", derivation.source_stem)
+        self.assertEqual(derivation.source_stem, holdout.source_stem)
+        self.assertEqual(4, len(sources))
+        self.assertIn("REPEAT:\r\n    LEAVE.", holdout.baseline_source)
+        self.assertEqual(3, holdout.baseline_source.count("REPEAT:"))
+        self.assertEqual(4, holdout.variant_source.count("REPEAT:"))
+
+    def test_count_path_matrix_reuses_compile_path_across_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "matrix"
+            manifest = write_opcode_count_path_matrix(output)
+
+            cells = {item["cell_id"]: item for item in manifest["cells"]}
+            source_a_one = (output / cells["path-a/count-one"]["source_snapshot"]).read_bytes()
+            source_a_two = (output / cells["path-a/count-two"]["source_snapshot"]).read_bytes()
+
+        self.assertEqual("controlled-abl-opcode-count-path-matrix-v1", manifest["format"])
+        self.assertEqual(4, len(manifest["cells"]))
+        self.assertEqual(
+            cells["path-a/count-one"]["compile_source"],
+            cells["path-a/count-two"]["compile_source"],
+        )
+        self.assertNotEqual(source_a_one, source_a_two)
+        self.assertEqual(
+            cells["path-a/count-one"]["source_sha256"],
+            cells["path-b/count-one"]["source_sha256"],
+        )
 
     def test_comparison_requires_compiled_input_and_keeps_structural_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

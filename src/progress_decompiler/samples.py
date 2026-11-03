@@ -543,6 +543,7 @@ _COUNT_DECLARATION = "DEFINE VARIABLE sampleValue AS INTEGER NO-UNDO.\r\n"
 _REPEAT_ONE = "  REPEAT:\r\n    LEAVE.\r\n  END.\r\n"
 _REPEAT_TWO = _REPEAT_ONE + _REPEAT_ONE
 _REPEAT_THREE = _REPEAT_TWO + _REPEAT_ONE
+_REPEAT_FOUR = _REPEAT_THREE + _REPEAT_ONE
 _REPEAT_NESTED = (
     "  REPEAT:\r\n"
     "    REPEAT:\r\n"
@@ -585,6 +586,7 @@ def _count_experiment(
     variant_procedure_name: str | None = None,
     baseline_comment: str | None = None,
     variant_comment: str | None = None,
+    source_stem: str | None = None,
 ) -> ControlledExperiment:
     comment = baseline_comment or f"Count matrix {identifier}."
     return ControlledExperiment(
@@ -597,6 +599,7 @@ def _count_experiment(
             variant_body,
             variant_comment or comment,
         ),
+        source_stem=source_stem,
     )
 
 
@@ -714,6 +717,46 @@ OPCODE_COUNT_HOLDOUT_EXPERIMENTS = (
         variant_procedure_name="CountNameHoldoutBravo",
     ),
 )
+
+
+_ALIGNED_COUNT_COMMENT = "Count matrix aligned profile."
+
+
+OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS = (
+    _count_experiment(
+        "repeat_count_aligned_1_2_derivation",
+        "REPEAT count one to two aligned derivation",
+        "CountRepeatAligned",
+        _REPEAT_ONE,
+        _REPEAT_TWO,
+        baseline_comment=_ALIGNED_COUNT_COMMENT,
+        source_stem="repeat_count_aligned",
+    ),
+)
+
+
+OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS = (
+    _count_experiment(
+        "repeat_count_aligned_3_4_holdout",
+        "REPEAT count three to four aligned holdout",
+        "CountRepeatAligned",
+        _REPEAT_THREE,
+        _REPEAT_FOUR,
+        baseline_comment=_ALIGNED_COUNT_COMMENT,
+        source_stem="repeat_count_aligned",
+    ),
+)
+
+
+OPCODE_COUNT_PATH_MATRIX_CASES = (
+    ("count-one", 1, _REPEAT_ONE),
+    ("count-two", 2, _REPEAT_TWO),
+)
+OPCODE_COUNT_PATH_MATRIX_HOLDOUT_CASES = (
+    ("count-three", 3, _REPEAT_THREE),
+    ("count-four", 4, _REPEAT_FOUR),
+)
+OPCODE_COUNT_PATH_MATRIX_ROOTS = ("path-a", "path-b")
 
 
 _FIXED_EXPERIMENT_CONTROL = (
@@ -1190,6 +1233,68 @@ def write_controlled_experiments(
         "claim": manifest_claim,
         "fixed_control_procedure": "FixedExperimentControl",
         "experiments": manifest_experiments,
+    }
+    _write_manifest(output_directory, manifest)
+    return manifest
+
+
+def write_opcode_count_path_matrix(
+    output_directory: Path,
+    *,
+    corpus_directory: Path = Path("referencias"),
+    cases: tuple[tuple[str, int, str], ...] | None = None,
+    phase: str = "derivation",
+) -> dict[str, object]:
+    """Write source snapshots for the count-by-source-path confound matrix."""
+    assert_safe_output_directory(output_directory, corpus_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    selected_cases = OPCODE_COUNT_PATH_MATRIX_CASES if cases is None else cases
+    source_snapshots: list[dict[str, object]] = []
+    cells: list[dict[str, object]] = []
+    for path_label in OPCODE_COUNT_PATH_MATRIX_ROOTS:
+        compile_source = Path(path_label) / "repeat_count_path_matrix.p"
+        for count_label, count, source in selected_cases:
+            full_source = _FIXED_EXPERIMENT_CONTROL + source
+            snapshot = Path("source-snapshots") / path_label / f"{count_label}.p"
+            snapshot_path = output_directory / snapshot
+            write_reconstructed_source(snapshot_path, full_source)
+            source_sha256 = _source_sha256(full_source)
+            source_snapshots.append(
+                {
+                    "path_label": path_label,
+                    "count_label": count_label,
+                    "count": count,
+                    "path": snapshot.as_posix(),
+                    "sha256": source_sha256,
+                }
+            )
+            cells.append(
+                {
+                    "cell_id": f"{path_label}/{count_label}",
+                    "path_label": path_label,
+                    "count_label": count_label,
+                    "count": count,
+                    "compile_source": compile_source.as_posix(),
+                    "source_snapshot": snapshot.as_posix(),
+                    "source_sha256": source_sha256,
+                }
+            )
+    manifest = {
+        "format": "controlled-abl-opcode-count-path-matrix-v1",
+        "source_encoding": "cp850",
+        "claim": "Count-by-source-path control matrix; not recovered output.",
+        "fixed_control_procedure": "FixedExperimentControl",
+        "procedure_name": "CountRepeatAligned",
+        "source_stem": "repeat_count_path_matrix",
+        "roots": list(OPCODE_COUNT_PATH_MATRIX_ROOTS),
+        "counts": [
+            {"label": label, "count": count, "source_sha256": _source_sha256(_FIXED_EXPERIMENT_CONTROL + source)}
+            for label, count, source in selected_cases
+        ],
+        "source_snapshots": source_snapshots,
+        "cells": cells,
+        "repeats": 2,
+        "phase": phase,
     }
     _write_manifest(output_directory, manifest)
     return manifest

@@ -20,6 +20,11 @@ from .openedge import (
     run_assign_operand_holdouts,
     run_openedge_experiments,
     run_opcode_boundary_holdout_experiments,
+    run_opcode_count_aligned_derivation_experiments,
+    run_opcode_count_aligned_holdout_experiments,
+    run_opcode_count_path_matrix_experiments,
+    run_opcode_count_path_matrix_holdout_experiments,
+    validate_opcode_count_path_matrix,
     run_opcode_count_derivation_experiments,
     run_opcode_count_holdout_experiments,
     run_opcode_holdout_experiments,
@@ -54,6 +59,11 @@ def main() -> int:
     parser.add_argument("--run-openedge-opcode-boundary-holdout", type=Path)
     parser.add_argument("--run-openedge-opcode-count-derivation", type=Path)
     parser.add_argument("--run-openedge-opcode-count-holdout", type=Path)
+    parser.add_argument("--run-openedge-opcode-count-aligned-derivation", type=Path)
+    parser.add_argument("--run-openedge-opcode-count-aligned-holdout", type=Path)
+    parser.add_argument("--run-openedge-opcode-count-path-matrix", type=Path)
+    parser.add_argument("--run-openedge-opcode-count-path-holdout", type=Path)
+    parser.add_argument("--validate-opcode-count-path-matrix", type=Path)
     parser.add_argument("--opcode-count-compile-mode", choices=("normal", "min-size"), default="normal")
     parser.add_argument("--openedge-executable", type=Path)
     parser.add_argument("--openedge-dlc", type=Path)
@@ -126,6 +136,18 @@ def main() -> int:
         status = "complete" if report["complete"] else "incomplete"
         print(f"Wrote {args.output}: opcode battery analysis {status}")
         return 0 if report["complete"] else 1
+
+    if args.validate_opcode_count_path_matrix:
+        try:
+            report = validate_opcode_count_path_matrix(
+                args.validate_opcode_count_path_matrix,
+                artifact_root=args.retained_artifacts_root,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        print(f"Wrote {args.output}: count/path matrix {report['status']}")
+        return 0 if report["status"] == "pass" else 1
 
     if args.freeze_opcode_candidate:
         if args.opcode_candidate_rule_output is None:
@@ -340,22 +362,22 @@ def main() -> int:
             f"{len(report['experiments'])} opcode boundary holdout experiments"
         )
         return 0
-    if args.run_openedge_opcode_count_derivation or args.run_openedge_opcode_count_holdout:
-        if args.run_openedge_opcode_count_derivation and args.run_openedge_opcode_count_holdout:
-            parser.error("choose one opcode count phase")
+    path_matrix_phases = (
+        (args.run_openedge_opcode_count_path_matrix, run_opcode_count_path_matrix_experiments, "derivation"),
+        (
+            args.run_openedge_opcode_count_path_holdout,
+            run_opcode_count_path_matrix_holdout_experiments,
+            "holdout",
+        ),
+    )
+    selected_path_matrix_phases = [item for item in path_matrix_phases if item[0] is not None]
+    if selected_path_matrix_phases:
+        if len(selected_path_matrix_phases) != 1:
+            parser.error("choose one opcode count/path matrix phase")
         required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
         if any(value is None for value in required):
             parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
-        runner = (
-            run_opcode_count_derivation_experiments
-            if args.run_openedge_opcode_count_derivation
-            else run_opcode_count_holdout_experiments
-        )
-        output_directory = (
-            args.run_openedge_opcode_count_derivation
-            if args.run_openedge_opcode_count_derivation
-            else args.run_openedge_opcode_count_holdout
-        )
+        output_directory, runner, phase = selected_path_matrix_phases[0]
         try:
             report = runner(
                 output_directory,
@@ -372,7 +394,49 @@ def main() -> int:
         except (OpenEdgeConfigurationError, ValueError) as error:
             parser.error(str(error))
         write_json_report(args.output, report, corpus_directory=research_corpus)
-        phase = "derivation" if args.run_openedge_opcode_count_derivation else "holdout"
+        print(
+            f"Wrote {args.output}: "
+            f"{len(report['manifest']['cells'])} opcode count/path {phase} cells"
+        )
+        return 0
+    count_phases = (
+        (args.run_openedge_opcode_count_derivation, run_opcode_count_derivation_experiments, "derivation"),
+        (args.run_openedge_opcode_count_holdout, run_opcode_count_holdout_experiments, "holdout"),
+        (
+            args.run_openedge_opcode_count_aligned_derivation,
+            run_opcode_count_aligned_derivation_experiments,
+            "aligned-derivation",
+        ),
+        (
+            args.run_openedge_opcode_count_aligned_holdout,
+            run_opcode_count_aligned_holdout_experiments,
+            "aligned-holdout",
+        ),
+    )
+    selected_count_phases = [item for item in count_phases if item[0] is not None]
+    if selected_count_phases:
+        if len(selected_count_phases) != 1:
+            parser.error("choose one opcode count phase")
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+        if any(value is None for value in required):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+        output_directory, runner, phase = selected_count_phases[0]
+        try:
+            report = runner(
+                output_directory,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                compile_mode=args.opcode_count_compile_mode,
+                corpus_directory=research_corpus,
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
         print(
             f"Wrote {args.output}: {len(report['experiments'])} opcode count {phase} experiments "
             f"({args.opcode_count_compile_mode})"

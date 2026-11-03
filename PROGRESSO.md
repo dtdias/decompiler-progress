@@ -1,6 +1,6 @@
 # Progresso — Progress R-Code Decompiler
 
-Atualizado: 2026-11-02.
+Atualizado: 2026-11-03.
 Documento de continuidade para Build com GPT Luna.
 Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
@@ -8,13 +8,12 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code, metadata-only.
 - Descompilação funcional ainda não demonstrada.
-- Branch: `stage/0-segment-evidence`, baseada em `8c418e4`; alterações locais não commitadas.
-- HEAD: 8c418e4 — merge do PR #48.
-- Worktree contém alterações locais não commitadas desta sessão em
-  `PROGRESSO.md`, documentação, parser segmentar, retenção de evidência,
-  battery de opcodes e testes relacionados.
+- Branch: `stage/0-segment-evidence`, baseada em `8c418e4`.
+- HEAD: `045688d` — `feat(opcode): add retained evidence gates`.
+- Worktree contém alterações locais não commitadas da matriz count alinhada,
+  documentação e testes relacionados.
 - PR entregue: https://github.com/dtdias/decompiler-progress/pull/48
-- Última suíte executada: 167 testes aprovados.
+- Última suíte completa: 176 testes aprovados; validator e CLI de matriz cobertos.
 - `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
@@ -86,6 +85,12 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - [x] Matriz count discriminante separou derivação/holdout e perfis normal/
       MIN-SIZE: 15 experimentos por perfil, 120/120 compilações e artefatos
       retidos.
+- [x] Matriz count alinhada removeu confounds de nome, stem e comentário;
+      8/8 compilações e artefatos retidos. Como roots e `PROPATH` diferiram,
+      não isola causalidade da contagem.
+- [x] Matriz count×path controlada: 4 células, 8/8 compilações e artefatos
+      retidos; mesma fonte usa mesmo caminho dentro de cada root, enquanto os
+      roots diferem. Comparações estáveis observaram efeitos de count e path.
 
 ## 3. O que ainda NÃO está provado
 
@@ -167,6 +172,9 @@ Aceite: relatório reproduzível sem promover metadados a instruções.
 - [x] Congelar hipótese de localização, bytes e âncora antes do holdout.
 - [x] Executar matriz count com derivação/holdout disjuntos, `REPEAT`/`DO`/
       `ASSIGN`, contrastes sequencial/nested e controles de fonte.
+- [x] Repetir `REPEAT` com nome, stem e comentário idênticos entre fases;
+      diferença de span persistiu. A matriz não controlava path/`PROPATH`, então
+      o resultado não separava layout por contagem de layout por caminho.
 - [ ] Provar hipótese de posição, largura, opcode e operandos.
 - [x] Tratar normal e MIN-SIZE como perfis explícitos.
       Bytes iguais entre perfis não são requisito universal;
@@ -196,7 +204,8 @@ Histórico:
 - [x] Usar casos disjuntos da derivação.
 - [x] Exigir localização única e shape exato.
 - [x] Incluir rejeição de entradas inválidas na admissão e paths duplicados.
-- [ ] Se falhar, revisar hipótese e reservar novos casos independentes.
+- [x] Revisar hipótese após holdout alinhado, reservar nova prova independente:
+      span local não é identidade; próxima prova usa campos/ranges estruturais.
 
 Aceite: opcode/operandos comprovados, não apenas correlação de armazenamento.
 
@@ -403,6 +412,23 @@ Matriz count discriminante, roots independentes:
 Resultado: normal repetiu `02 -> 03 -> 04 -> 05` em `directory:1` na derivação;
 holdout mudou span. MIN-SIZE não reteve candidato action-code no holdout.
 Perfil/layout dependente; sem boundary/opcode/operando provado. Sem regra nova.
+
+Revalidação ASSIGN segmentar, sem recompilar:
+
+- Relatório: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-report.json`.
+- Revalidação: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v3.json`.
+- SHA-256 revalidação: `f1743274b7d7091af9f5f3e783ae66837a38e89b6c12343cd5b61610c6401adc`.
+- 280/280 R-code, 1.120/1.120 sidecars, 280 mapas segmentares observados,
+  zero erro; deltas armazenados coincidiram.
+- Hipótese: `inconclusive`; eixos suportados `procedure` e `operand`.
+  Candidatos: 2 em `directory:43`, 2 em `fixed:text`, 3 uncovered;
+  zero em `directory:1` action code.
+- Mapeamento agora valida todas as 10 inventories por caso; divergência de
+  range vira `ambiguous`, nunca usa somente o primeiro repeat. Validator exige
+  repeats `{1,2}`, labels por célula e cwd de subprocesso distinto; novos runs
+  registram o cwd efetivo `attempt-*`.
+- Holdout operand existente: 20/20 previsões coincidentes, perfil e hashes
+  de fontes conferidos; somente referências candidatas, sem opcode.
 
 - [x] Preservar evidência temporária em armazenamento local durável.
       Revalidação: 280 R-code, 1.120 sidecars, 1.260 ranges com proveniência,
@@ -731,3 +757,97 @@ Para cada entrega, acrescentar:
 - Validação: `status=pass`, `candidate_gate=open`, `decoder_gate=blocked`.
 - Testes: suíte completa — 162/162; compileall — passou; diff check — passou.
 - Commit/PR: nenhum; proibido nesta sessão.
+
+### 2026-11-03 — stage/0-segment-evidence — décima quarta entrega
+
+- Objetivo: separar contagem de layout com holdout alinhado, sem recompilar
+  matriz ampla.
+- Implementação: novas matrizes/runners `opcode-count-aligned`, mantendo
+  procedure name, source stem e comentário idênticos entre fases; fontes dos
+  quatro casos permanecem distintas por SHA-256.
+- Resultado: derivação `REPEAT 1 -> 2` e holdout disjunto `REPEAT 3 -> 4`;
+  8/8 compilações e retenções; zero erros de admissão.
+- Derivação: `directory:1`, `77..78`, `03 -> 04`.
+- Holdout: `directory:1`, `69..70`, `05 -> 06`.
+- Ranges começam em `1400`; tamanho `action_code` cresce
+  `600 -> 912 -> 1224 -> 1536`; campos da tabela também mudam.
+- Decisão corrigida: nome/stem/comentário controlados, mas source path e
+  `PROPATH` diferiram; shape local não prova causalidade da contagem. Opcode,
+  largura, operandos e decoder continuam desconhecidos.
+- Testes focados: 34/34; suíte completa: 170/170; compileall e diff check
+  passaram.
+- Commit/PR: alteração local não commitada.
+- Próxima ação: mapear identidade por campos/ranges estruturais; não usar span
+  local como opcode candidate.
+
+### 2026-11-03 — stage/0-segment-evidence — décima quinta entrega
+
+- Objetivo: revalidar ASSIGN retido e escolher menor holdout admissível.
+- Revalidação sem compilação: 280/280 R-code, 1.120/1.120 sidecars, 280 mapas
+  observados, zero erro; comparações normal/MIN-SIZE coincidiram.
+- Hipótese de frame: `inconclusive`; eixos `procedure` e `operand` suportados;
+  zero candidato em `directory:1` action code.
+- Holdout operand congelado: 20/20 previsões coincidentes, perfil/hash de fonte
+  válidos; resultado limitado a referências candidatas.
+- Decisão: não recompilar matriz ASSIGN ampla; opcode, limites e corpo ainda
+  desconhecidos.
+- Testes: suíte completa 170/170; compileall e diff check passaram.
+- Commit/PR: alterações locais não commitadas.
+- Próxima ação: mapear candidato por campos/ranges ou fechar Fase 0 como
+  inspector/partial reconstructor; decoder não autorizado.
+
+### 2026-11-03 — stage/0-segment-evidence — décima sexta entrega
+
+- Objetivo: separar count de source path antes de promover qualquer shape.
+- Implementação: `compile_identity` agora retém source/driver/compiler hashes,
+  modo, flags, `PROPATH`, DLC, WRKDIR e o cwd efetivo `attempt-*` por compilação.
+- Matriz: `2 counts × 2 roots × 2 repeats = 8` compilações normais; 8/8
+  aceitas e retidas. Mesmo count em roots distintos; counts distintas no mesmo
+  caminho por root.
+- Derivação: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-report.json`;
+  SHA-256 `bead71c392e83edba1eec463d38eae3b5eeafb33f5d79c9e6d4f3a6bcf853dab`.
+- Holdout disjunto: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-report.json`;
+  SHA-256 `ee49890eb7277a3851ce7e0fb1f6c9a16c487c94df27c5edb9d3b51d47ee9814`.
+- Validações de identidade: derivação `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-validation.json`,
+  SHA-256 `1e8e117f144cf46f014375fde161fab681a80cd43f5eb4d264779d8ce5b9f18d`;
+  holdout `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-validation.json`,
+  SHA-256 `903fabc761139105e199085a87c413820a134276332fb000913aa72a277d2b9d`;
+  ambos `status=pass`.
+- Repetições têm volatilidade exata, não hashes idênticos; análise mascarou
+  somente spans observados. As quatro comparações estáveis tiveram suporte
+  `4/4`: count e path alteraram bytes candidatos.
+- Decisão: confound de path permanece demonstrado, não resolvido; nenhum byte
+  promovido a opcode. Gates de shape permanecem profile-scoped; decoder/IR
+  continuam bloqueados.
+- Commit/PR: alterações locais não commitadas.
+- Holdout 3→4 repetiu o desenho em roots novos; controle count/path passou a
+  validação, mas isso continua sendo diferencial estrutural, não previsão de
+  opcode.
+- Validator CLI adicionado: `--validate-opcode-count-path-matrix`; verifica
+  identidade de compilação, hashes, roots, `PROPATH`, slots e artifacts sem
+  interpretar opcode.
+- Validator endurecido contra schema, células/slots extras, paths escapados,
+  source snapshots e artifacts adulterados.
+- Validator também exige repeats distintos `{1,2}`, labels consistentes por célula
+  e cwd de processo distinto entre repeats.
+- Matriz `MIN-SIZE` executada com compile mode explícito: 8/8 aceitas, 4/4
+  comparações count/path suportadas. Report:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-report.json`,
+  SHA-256 `10d04ce855d989cf37b33ea23701449d897f9529f15f2faef112da28d63da715`.
+- Validação `MIN-SIZE`: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-validation-v2.json`,
+  SHA-256 `280814f83ee0baea436748a540dad10fef3424d5e7dc183d8283168c4e81b464`,
+  `status=pass`. Candidatos diferem do perfil normal; sem regra cross-profile.
+- Auditoria segment-local: candidatos normal/MIN-SIZE/holdout caíram somente em
+  `fixed:text` ou bytes sem cobertura; zero em `directory:43`, segmento de
+  procedure verificado. Matriz count/path não localizou corpo de instrução.
+- Auditoria temporal: candidato normal em `[4,5)` coincide com o primeiro byte
+  de `RCodeHeader.timestamp`, campo little-endian `[4,8)`. Valores variaram
+  `59/5a/5b/5c/5d` em normal/holdout e `e2/e3/e4` em `MIN-SIZE`; classificado
+  como metadata temporal, não path nem opcode. Demais candidatos continuam
+  diferenciais de layout sem semântica.
+- Revalidação ASSIGN v3 consulta todas as inventories de range por caso; divergência
+  vira `ambiguous`, sem usar apenas o primeiro repeat. Resultado: 2 candidatos em
+  `directory:43`, 2 em `fixed:text`, 3 uncovered, zero em `directory:1`.
+- Testes: suíte completa 176/176; compileall e diff check passaram.
+- Próxima ação: congelar regra de limite/operandos, não byte local; depois prova
+  independente de limites/operandos. Não abrir decoder por correlação.
