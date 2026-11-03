@@ -16,11 +16,20 @@ from typing import Callable
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
 from .samples import (
+    OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS,
+    OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS,
+    OPCODE_COUNT_PATH_MATRIX_HOLDOUT_CASES,
+    OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+    OPCODE_COUNT_DERIVATION_EXPERIMENTS,
+    OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
+    OPCODE_HOLDOUT_EXPERIMENTS,
+    ControlledExperiment,
     write_assign_instruction_experiments,
     write_assign_instruction_holdouts,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
     write_controlled_experiments,
+    write_opcode_count_path_matrix,
     write_stability_experiments,
     write_stability_holdout,
 )
@@ -74,6 +83,7 @@ QUIT.
 
 
 ASSIGN_COMPILER_FLAGS = ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"]
+CONTROLLED_COMPILER_FLAGS = ["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"]
 
 
 ASSIGN_DRIVER_SOURCE = """DEFINE VARIABLE sourcePath AS CHARACTER NO-UNDO.
@@ -158,6 +168,19 @@ def assign_instruction_driver_source(compile_mode: str) -> str:
     return source
 
 
+def controlled_driver_source(compile_mode: str) -> str:
+    """Return controlled-pair compiler driver for explicit output profile."""
+    if compile_mode not in {"normal", "min-size"}:
+        raise ValueError("compile_mode must be normal or min-size")
+    if compile_mode == "normal":
+        return DRIVER_SOURCE
+    return DRIVER_SOURCE.replace(
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) NO-ERROR.",
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) MIN-SIZE = TRUE NO-ERROR.",
+        1,
+    )
+
+
 @dataclass(frozen=True)
 class OpenEdgeConfig:
     executable: Path
@@ -180,6 +203,40 @@ def validate_openedge_config(config: OpenEdgeConfig) -> None:
         raise OpenEdgeConfigurationError(f"OpenEdge WRKDIR not found: {config.wrkdir}")
     if not 1 <= config.timeout_seconds <= 3600:
         raise OpenEdgeConfigurationError("timeout_seconds must be from 1 to 3600")
+
+
+def _compile_identity(
+    source: Path,
+    driver: Path,
+    config: OpenEdgeConfig,
+    workdir: Path,
+    *,
+    compile_mode: str,
+    flags: list[str],
+) -> dict[str, object]:
+    """Record every input that can alter a controlled compilation."""
+    return {
+        "source_path": str(source.resolve()),
+        "source_sha256": sha256(source.read_bytes()).hexdigest(),
+        "driver_path": str(driver.resolve()),
+        "driver_sha256": sha256(driver.read_bytes()).hexdigest(),
+        "compiler_path": str(config.executable.resolve()),
+        "compiler_sha256": sha256(config.executable.read_bytes()).hexdigest(),
+        "dlc_path": str(config.dlc.resolve()),
+        "wrkdir_path": str(config.wrkdir.resolve()),
+        "propath": str(source.parent.resolve()),
+        "process_cwd": str(workdir.resolve()),
+        "compile_mode": compile_mode,
+        "flags": list(flags),
+    }
+
+
+def _effective_compile_cwd(result: dict[str, object], fallback: Path) -> Path:
+    """Return the subprocess cwd recorded by the retry wrapper."""
+    value = result.get("process_cwd")
+    if isinstance(value, str) and Path(value).is_absolute():
+        return Path(value)
+    return fallback
 
 
 def _decode_process_output(value: bytes | str | None) -> str:
@@ -212,17 +269,14 @@ def _compile_one(source: Path, driver: Path, config: OpenEdgeConfig, workdir: Pa
     status_path.unlink(missing_ok=True)
     command = [
         str(config.executable),
-        "-b",
+        *CONTROLLED_COMPILER_FLAGS[:1],
         "-p",
         str(driver),
         "-param",
         "|".join((str(source), str(output_directory), str(status_path))),
         "-T",
         str(workdir / "temp"),
-        "-cpinternal",
-        "IBM850",
-        "-cpstream",
-        "IBM850",
+        *CONTROLLED_COMPILER_FLAGS[1:],
     ]
     environment = os.environ.copy()
     environment.update(
@@ -467,7 +521,8 @@ def _compile_with_retries(
             tempfile.mkdtemp(prefix=f"attempt-{attempt}-", dir=workdir)
         )
         (attempt_workdir / "temp").mkdir(parents=True, exist_ok=True)
-        result = runner(source, driver, config, attempt_workdir)
+        result = dict(runner(source, driver, config, attempt_workdir))
+        result.setdefault("process_cwd", str(attempt_workdir.resolve()))
         failure_class = _compile_failure_class(result)
         if failure_class == "accepted":
             attempts.append(_attempt_record(result, attempt, "accepted"))
@@ -662,12 +717,26 @@ def run_openedge_experiments(
     config: OpenEdgeConfig,
     *,
     corpus_directory: Path = Path("referencias"),
+    retain_artifacts: bool = False,
+    experiments: tuple[ControlledExperiment, ...] | None = None,
+    manifest_format: str = "controlled-abl-experiments-v1",
+    manifest_claim: str = "Paired inputs for controlled compilation; not recovered output.",
+    compile_mode: str = "normal",
 ) -> dict[str, object]:
-    """Compile paired sources twice, compare outputs, then delete temporary R-code."""
+    """Compile paired sources twice, compare outputs, and optionally retain R-code."""
     validate_openedge_config(config)
-    manifest = write_controlled_experiments(output_directory, corpus_directory=corpus_directory)
+    manifest = write_controlled_experiments(
+        output_directory,
+        corpus_directory=corpus_directory,
+        experiments=experiments,
+        manifest_format=manifest_format,
+        manifest_claim=manifest_claim,
+    )
     driver_source = output_directory / "_compile_driver.p"
-    driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
+    driver_source.write_bytes(controlled_driver_source(compile_mode).encode("cp850"))
+    artifact_root = output_directory / "raw-artifacts"
+    if retain_artifacts:
+        artifact_root.mkdir(parents=True, exist_ok=True)
     experiments: list[dict[str, object]] = []
     with tempfile.TemporaryDirectory(prefix="progress-r-openedge-") as temporary_directory:
         root = Path(temporary_directory)
@@ -686,9 +755,38 @@ def run_openedge_experiments(
                         workdir,
                         compiler=_compile_one,
                     )
-                    runs[side].append({key: value for key, value in result.items() if key != "r_code"})
+                    run_record = {key: value for key, value in result.items() if key != "r_code"}
+                    run_record["compile_identity"] = _compile_identity(
+                        source,
+                        driver_source,
+                        config,
+                        _effective_compile_cwd(result, workdir),
+                        compile_mode=compile_mode,
+                        flags=CONTROLLED_COMPILER_FLAGS,
+                    )
                     if "r_code" in result:
                         paths[side].append(result["r_code"])
+                        if retain_artifacts:
+                            data = result["r_code"].read_bytes()
+                            retained = _retain_file(
+                                result["r_code"],
+                                artifact_root / item["identifier"] / side / f"repeat-{repeat}" / "program.r",
+                                artifact_root,
+                            )
+                            _, segment_evidence = _segment_slices(data)
+                            run_record["r_code_size"] = len(data)
+                            run_record["r_code_sha256"] = sha256(data).hexdigest()
+                            run_record["artifacts"] = {
+                                "status": "retained",
+                                "r_code": retained,
+                                "segment_evidence": segment_evidence,
+                            }
+                    elif retain_artifacts:
+                        run_record["artifacts"] = {
+                            "status": "unavailable",
+                            "reason": "r-code-not-produced",
+                        }
+                    runs[side].append(run_record)
             summary: dict[str, object] = {
                 "identifier": item["identifier"],
                 "construct": item["construct"],
@@ -717,9 +815,15 @@ def run_openedge_experiments(
             "dlc": str(config.dlc),
             "wrkdir": str(config.wrkdir),
             "timeout_seconds": config.timeout_seconds,
+            "compile_mode": compile_mode,
         },
         "manifest": manifest,
         "experiments": experiments,
+        "artifact_retention": {
+            "status": "enabled" if retain_artifacts else "disabled",
+            "root": artifact_root.name if retain_artifacts else None,
+            "claim": "Retained R-code and segment evidence are audit artifacts; R-code is never executed.",
+        },
     }
 
 
@@ -777,6 +881,14 @@ def run_stability_experiments(
                             "source_sha256": item["source_sha256"],
                             **{key: value for key, value in result.items() if key != "r_code"},
                         }
+                        record["compile_identity"] = _compile_identity(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            _effective_compile_cwd(result, workdir),
+                            compile_mode="normal",
+                            flags=CONTROLLED_COMPILER_FLAGS,
+                        )
                         if "r_code" in result:
                             data = result["r_code"].read_bytes()
                             observations[item["case_id"]].append(data)
@@ -897,6 +1009,14 @@ def run_assign_operand_experiments(
                             "source_sha256": item["source_sha256"],
                             **{key: value for key, value in result.items() if key != "r_code"},
                         }
+                        record["compile_identity"] = _compile_identity(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            _effective_compile_cwd(result, workdir),
+                            compile_mode="normal",
+                            flags=ASSIGN_COMPILER_FLAGS,
+                        )
                         if "r_code" in result:
                             data = result["r_code"].read_bytes()
                             observations[item["case_id"]].append(data)
@@ -1024,6 +1144,14 @@ def run_assign_operand_holdouts(
                             "oracle_files": result.get("oracle_files", {}),
                             **_compile_audit_fields(result),
                         }
+                        record["compile_identity"] = _compile_identity(
+                            canonical_source,
+                            driver_source,
+                            config,
+                            _effective_compile_cwd(result, workdir),
+                            compile_mode="normal",
+                            flags=ASSIGN_COMPILER_FLAGS,
+                        )
                         if "r_code" not in result:
                             record["outcome"] = "inconclusive_compilation"
                         else:
@@ -1281,6 +1409,688 @@ def _retain_file(source: Path, destination: Path, root: Path) -> dict[str, objec
     }
 
 
+def run_opcode_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint opcode-shape holdouts with retained audit artifacts."""
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=OPCODE_HOLDOUT_EXPERIMENTS,
+        manifest_format="controlled-abl-opcode-holdouts-v1",
+        manifest_claim="Disjoint opcode-shape holdouts; not recovered output.",
+    )
+
+
+def run_opcode_boundary_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile boundary-oriented REPEAT holdouts without assigning semantics."""
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+        manifest_format="controlled-abl-opcode-boundary-holdouts-v1",
+        manifest_claim="Boundary-oriented REPEAT holdouts; not recovered output.",
+    )
+
+
+def _run_opcode_count_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    experiments: tuple[ControlledExperiment, ...],
+    phase: str,
+    compile_mode: str,
+    corpus_directory: Path,
+) -> dict[str, object]:
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=experiments,
+        manifest_format=f"controlled-abl-opcode-count-{phase}-v1",
+        manifest_claim=f"Count-discrimination {phase} matrix; not recovered output.",
+        compile_mode=compile_mode,
+    )
+
+
+def run_opcode_count_derivation_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile count-axis derivation pairs with retained audit artifacts."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_DERIVATION_EXPERIMENTS,
+        phase="derivation",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
+
+
+def run_opcode_count_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint count-axis holdouts with retained audit artifacts."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
+        phase="holdout",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
+
+
+def run_opcode_count_aligned_derivation_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile count derivation with layout identity fixed across the pair."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS,
+        phase="aligned-derivation",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
+
+
+def run_opcode_count_aligned_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint count holdout with layout identity fixed across profiles."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS,
+        phase="aligned-holdout",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
+
+
+def run_opcode_count_path_matrix_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+    cases: tuple[tuple[str, int, str], ...] | None = None,
+    phase: str = "derivation",
+) -> dict[str, object]:
+    """Compile two counts through two stable source paths, twice per cell."""
+    if compile_mode not in {"normal", "min-size"}:
+        raise ValueError("compile_mode must be normal or min-size")
+    validate_openedge_config(config)
+    manifest = write_opcode_count_path_matrix(
+        output_directory,
+        corpus_directory=corpus_directory,
+        cases=cases,
+        phase=phase,
+    )
+    driver_source = output_directory / "_compile_driver.p"
+    driver_source.write_bytes(controlled_driver_source(compile_mode).encode("cp850"))
+    artifact_root = output_directory / "raw-artifacts"
+    artifact_root.mkdir(parents=True, exist_ok=True)
+    cells: dict[str, list[dict[str, object]]] = {}
+    observations: dict[str, list[bytes]] = {}
+    retained_paths: dict[str, list[Path]] = {}
+    source_paths: dict[str, str] = {}
+    accepted = 0
+    try:
+        with tempfile.TemporaryDirectory(prefix="progress-r-opcode-count-path-matrix-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for cell in manifest["cells"]:
+                cell_id = str(cell["cell_id"])
+                source_path = output_directory / str(cell["compile_source"])
+                snapshot_path = output_directory / str(cell["source_snapshot"])
+                source_data = snapshot_path.read_bytes()
+                if sha256(source_data).hexdigest() != cell["source_sha256"]:
+                    raise ValueError(f"source snapshot SHA-256 mismatch: {cell_id}")
+                source_path.parent.mkdir(parents=True, exist_ok=True)
+                source_path.write_bytes(source_data)
+                source_paths[cell_id] = str(source_path.resolve())
+                cells[cell_id] = []
+                observations[cell_id] = []
+                retained_paths[cell_id] = []
+                for repeat in (1, 2):
+                    workdir = outer / cell_id / f"repeat-{repeat}"
+                    workdir.mkdir(parents=True, exist_ok=True)
+                    (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                    result = _compile_with_retries(
+                        source_path,
+                        driver_source,
+                        config,
+                        workdir,
+                        compiler=_compile_one,
+                    )
+                    record: dict[str, object] = {
+                        "cell_id": cell_id,
+                        "path_label": cell["path_label"],
+                        "count_label": cell["count_label"],
+                        "count": cell["count"],
+                        "repeat": repeat,
+                        "source_sha256": cell["source_sha256"],
+                        **{key: value for key, value in result.items() if key != "r_code"},
+                    }
+                    record["compile_identity"] = _compile_identity(
+                        source_path,
+                        driver_source,
+                        config,
+                        _effective_compile_cwd(result, workdir),
+                        compile_mode=compile_mode,
+                        flags=CONTROLLED_COMPILER_FLAGS,
+                    )
+                    if "r_code" in result:
+                        accepted += 1
+                        data = result["r_code"].read_bytes()
+                        observations[cell_id].append(data)
+                        retained = _retain_file(
+                            result["r_code"],
+                            artifact_root / cell_id / f"repeat-{repeat}" / "program.r",
+                            artifact_root,
+                        )
+                        retained_path = artifact_root / cell_id / f"repeat-{repeat}" / "program.r"
+                        retained_paths[cell_id].append(retained_path)
+                        _slices, segment_evidence = _segment_slices(data)
+                        record.update(
+                            {
+                                "r_code_size": len(data),
+                                "r_code_sha256": sha256(data).hexdigest(),
+                                "artifacts": {
+                                    "status": "retained",
+                                    "r_code": retained,
+                                    "segment_evidence": segment_evidence,
+                                },
+                            }
+                        )
+                    else:
+                        record["artifacts"] = {
+                            "status": "unavailable",
+                            "reason": "r-code-not-produced",
+                        }
+                    cells[cell_id].append(record)
+    finally:
+        driver_source.unlink(missing_ok=True)
+
+    repeatability: dict[str, dict[str, object]] = {}
+    case_reports: dict[str, dict[str, object]] = {}
+    volatility: dict[str, list] = {}
+    for cell_id, runs in cells.items():
+        paths = retained_paths[cell_id]
+        case_report = analyze_case(cell_id, observations[cell_id]) if observations[cell_id] else {
+            "case_id": cell_id,
+            "observation_count": 0,
+            "status": "no-observations",
+        }
+        case_reports[cell_id] = case_report
+        volatility[cell_id] = observed_volatile_spans(observations[cell_id])[1] if observations[cell_id] else []
+        repeatability[cell_id] = {
+            "deterministic": len(runs) == 2
+            and len(paths) == 2
+            and runs[0].get("r_code_sha256") == runs[1].get("r_code_sha256"),
+            "r_code_sha256": [run.get("r_code_sha256") for run in runs],
+            "coordinate_model": case_report.get("coordinate_model"),
+            "stable_span_digest": case_report.get("stable_span_digest"),
+        }
+
+    count_labels = [str(item["count_label"]) for item in manifest["cells"] if item["path_label"] == "path-a"]
+    if len(count_labels) != 2:
+        raise ValueError("count/path matrix requires exactly two count cases")
+    comparison_pairs = (
+        ("count_path_a", f"path-a/{count_labels[0]}", f"path-a/{count_labels[1]}", "count"),
+        ("count_path_b", f"path-b/{count_labels[0]}", f"path-b/{count_labels[1]}", "count"),
+        ("path_count_first", f"path-a/{count_labels[0]}", f"path-b/{count_labels[0]}", "path"),
+        ("path_count_second", f"path-a/{count_labels[1]}", f"path-b/{count_labels[1]}", "path"),
+    )
+    comparisons: list[dict[str, object]] = []
+    for comparison_id, left_cell, right_cell, axis in comparison_pairs:
+        left_paths = retained_paths.get(left_cell, [])
+        right_paths = retained_paths.get(right_cell, [])
+        if len(left_paths) != 2 or len(right_paths) != 2:
+            comparisons.append(
+                {
+                    "comparison_id": comparison_id,
+                    "axis": axis,
+                    "left_cell": left_cell,
+                    "right_cell": right_cell,
+                    "status": "inconclusive",
+                    "reason": "missing-retained-r-code",
+                }
+            )
+            continue
+        diff = diff_r_code(left_paths[0], right_paths[0])
+        stable_delta = derive_stable_case_deltas(
+            left_cell,
+            observations[left_cell],
+            right_cell,
+            observations[right_cell],
+            volatility[left_cell],
+            volatility[right_cell],
+            changed_axis=axis,
+            comparison_id=comparison_id,
+        )
+        comparisons.append(
+            {
+                "comparison_id": comparison_id,
+                "axis": axis,
+                "left_cell": left_cell,
+                "right_cell": right_cell,
+                "status": "observed",
+                "diff": _summarize_diff(diff, left_cell, right_cell),
+                "stable_delta": stable_delta,
+                "repeat_pair_hashes": {
+                    "left": [run.get("r_code_sha256") for run in cells[left_cell]],
+                    "right": [run.get("r_code_sha256") for run in cells[right_cell]],
+                },
+            }
+        )
+    return {
+        "format": "progress-r-opcode-count-path-matrix-result-v1",
+        "result_class": "metadata",
+        "claim": "Count-by-source-path byte differential evidence; no opcode interpretation claimed.",
+        "openedge": {
+            "executable": str(config.executable),
+            "executable_sha256": sha256(config.executable.read_bytes()).hexdigest(),
+            "dlc": str(config.dlc),
+            "wrkdir": str(config.wrkdir),
+            "timeout_seconds": config.timeout_seconds,
+            "compile_mode": compile_mode,
+            "flags": CONTROLLED_COMPILER_FLAGS,
+        },
+        "manifest": manifest,
+        "source_paths": source_paths,
+        "cells": cells,
+        "cases": case_reports,
+        "repeatability": repeatability,
+        "comparisons": comparisons,
+        "execution": {
+            "scheduled_slots": len(manifest["cells"]) * 2,
+            "accepted_observations": accepted,
+            "complete": accepted == len(manifest["cells"]) * 2,
+        },
+        "artifact_retention": {
+            "status": "enabled",
+            "root": artifact_root.name,
+            "claim": "Retained R-code and segment evidence are audit artifacts; R-code is never executed.",
+        },
+    }
+
+
+def run_opcode_count_path_matrix_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint count/path controls without fitting a byte rule."""
+    return run_opcode_count_path_matrix_experiments(
+        output_directory,
+        config,
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+        cases=OPCODE_COUNT_PATH_MATRIX_HOLDOUT_CASES,
+        phase="holdout",
+    )
+
+
+def validate_opcode_count_path_matrix(
+    report_path: Path,
+    *,
+    artifact_root: Path | None = None,
+) -> dict[str, object]:
+    """Verify count/path identity before admitting matrix comparisons."""
+    report_path = report_path.resolve()
+    report_data = report_path.read_bytes()
+    report = json.loads(report_data.decode("utf-8"))
+    errors: list[dict[str, object]] = []
+
+    def valid_sha256(value: object) -> bool:
+        return (
+            isinstance(value, str)
+            and len(value) == 64
+            and all(character in "0123456789abcdefABCDEF" for character in value)
+        )
+
+    def safe_relative(value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        path = Path(value)
+        return not path.is_absolute() and ".." not in path.parts
+
+    if not isinstance(report, dict) or report.get("format") != "progress-r-opcode-count-path-matrix-result-v1":
+        errors.append({"reason": "invalid-count-path-matrix-format"})
+        report = {}
+    manifest = report.get("manifest") if isinstance(report, dict) else None
+    cells = manifest.get("cells") if isinstance(manifest, dict) else None
+    runs_by_cell = report.get("cells") if isinstance(report, dict) else None
+    if not isinstance(cells, list) or len(cells) != 4:
+        errors.append({"reason": "matrix-cell-count", "expected": 4})
+        cells = []
+    if not isinstance(runs_by_cell, dict):
+        errors.append({"reason": "matrix-runs-missing"})
+        runs_by_cell = {}
+    expected_cells: dict[str, dict[str, object]] = {}
+    for item in cells:
+        if not isinstance(item, dict):
+            errors.append({"reason": "matrix-cell-invalid"})
+            continue
+        cell_id = item.get("cell_id")
+        if not isinstance(cell_id, str) or not cell_id:
+            errors.append({"reason": "matrix-cell-id-invalid"})
+            continue
+        if cell_id in expected_cells:
+            errors.append({"reason": "matrix-cell-id-duplicate", "cell_id": cell_id})
+            continue
+        expected_cells[cell_id] = item
+    if set(runs_by_cell) != set(expected_cells):
+        errors.append({
+            "reason": "matrix-cell-key-mismatch",
+            "manifest_cells": sorted(expected_cells),
+            "run_cells": sorted(str(key) for key in runs_by_cell),
+        })
+
+    path_labels = {item.get("path_label") for item in expected_cells.values()}
+    count_labels = {item.get("count_label") for item in expected_cells.values()}
+    if path_labels != {"path-a", "path-b"}:
+        errors.append({"reason": "matrix-path-labels-invalid", "observed": sorted(str(item) for item in path_labels)})
+    if len(count_labels) != 2 or None in count_labels:
+        errors.append({"reason": "matrix-count-labels-invalid", "observed": sorted(str(item) for item in count_labels)})
+    combinations = {
+        (item.get("path_label"), item.get("count_label"))
+        for item in expected_cells.values()
+    }
+    if len(combinations) != 4:
+        errors.append({"reason": "matrix-axis-combinations-invalid"})
+
+    openedge = report.get("openedge") if isinstance(report, dict) else None
+    compile_mode = openedge.get("compile_mode") if isinstance(openedge, dict) else None
+    if compile_mode not in {"normal", "min-size"}:
+        errors.append({"reason": "matrix-compile-mode-invalid"})
+
+    source_snapshots = manifest.get("source_snapshots") if isinstance(manifest, dict) else None
+    if not isinstance(source_snapshots, list):
+        errors.append({"reason": "source-snapshots-missing"})
+        source_snapshots = []
+    snapshot_by_cell: dict[tuple[object, object], dict[str, object]] = {}
+    for snapshot in source_snapshots:
+        if not isinstance(snapshot, dict):
+            errors.append({"reason": "source-snapshot-invalid"})
+            continue
+        key = (snapshot.get("path_label"), snapshot.get("count_label"))
+        if key in snapshot_by_cell:
+            errors.append({"reason": "source-snapshot-duplicate", "key": [*key]})
+            continue
+        snapshot_by_cell[key] = snapshot
+
+    for cell_id, cell in expected_cells.items():
+        required_cell_fields = (
+            "path_label",
+            "count_label",
+            "count",
+            "compile_source",
+            "source_snapshot",
+            "source_sha256",
+        )
+        missing = [key for key in required_cell_fields if key not in cell]
+        if missing:
+            errors.append({"reason": "matrix-cell-fields-missing", "cell_id": cell_id, "fields": missing})
+            continue
+        if not isinstance(cell["count"], int) or isinstance(cell["count"], bool):
+            errors.append({"reason": "matrix-count-invalid", "cell_id": cell_id})
+        for key in ("compile_source", "source_snapshot"):
+            if not safe_relative(cell[key]):
+                errors.append({"reason": "matrix-relative-path-invalid", "cell_id": cell_id, "field": key})
+        if not valid_sha256(cell["source_sha256"]):
+            errors.append({"reason": "matrix-source-hash-invalid", "cell_id": cell_id})
+        snapshot = snapshot_by_cell.get((cell.get("path_label"), cell.get("count_label")))
+        if snapshot is None:
+            errors.append({"reason": "source-snapshot-missing-from-manifest", "cell_id": cell_id})
+        else:
+            if snapshot.get("path") != cell.get("source_snapshot"):
+                errors.append({"reason": "source-snapshot-path-mismatch", "cell_id": cell_id})
+            if snapshot.get("sha256") != cell.get("source_sha256"):
+                errors.append({"reason": "source-snapshot-hash-mismatch-in-manifest", "cell_id": cell_id})
+
+    identities: list[dict[str, object]] = []
+    for cell_id, cell in expected_cells.items():
+        runs = runs_by_cell.get(cell_id)
+        if not isinstance(runs, list) or len(runs) != 2:
+            errors.append({"reason": "matrix-repeat-count", "cell_id": cell_id})
+            continue
+        observed_repeats = [
+            run.get("repeat")
+            for run in runs
+            if isinstance(run, dict)
+        ]
+        valid_repeats = [
+            repeat
+            for repeat in observed_repeats
+            if isinstance(repeat, int) and not isinstance(repeat, bool)
+        ]
+        if len(valid_repeats) != 2 or set(valid_repeats) != {1, 2}:
+            errors.append({
+                "reason": "matrix-repeat-identities-invalid",
+                "cell_id": cell_id,
+                "observed": observed_repeats,
+            })
+        for run in runs:
+            if not isinstance(run, dict):
+                errors.append({"reason": "matrix-run-invalid", "cell_id": cell_id})
+                continue
+            for field, expected in (
+                ("cell_id", cell_id),
+                ("path_label", cell.get("path_label")),
+                ("count_label", cell.get("count_label")),
+            ):
+                if run.get(field) != expected:
+                    errors.append({
+                        "reason": "matrix-run-cell-metadata-mismatch",
+                        "cell_id": cell_id,
+                        "field": field,
+                    })
+            if run.get("accepted") is not True:
+                errors.append({"reason": "matrix-run-not-accepted", "cell_id": cell_id})
+            artifact_record = run.get("artifacts")
+            if not isinstance(artifact_record, dict) or artifact_record.get("status") != "retained":
+                errors.append({"reason": "retained-r-code-not-admitted", "cell_id": cell_id})
+            identity = run.get("compile_identity") if isinstance(run, dict) else None
+            if not isinstance(identity, dict):
+                errors.append({"reason": "compile-identity-missing", "cell_id": cell_id})
+                continue
+            required = (
+                "source_path",
+                "source_sha256",
+                "driver_path",
+                "driver_sha256",
+                "compiler_path",
+                "compiler_sha256",
+                "dlc_path",
+                "wrkdir_path",
+                "propath",
+                "process_cwd",
+                "compile_mode",
+                "flags",
+            )
+            missing = [key for key in required if key not in identity]
+            if missing:
+                errors.append({"reason": "compile-identity-fields-missing", "cell_id": cell_id, "fields": missing})
+                continue
+            for key in (
+                "source_path",
+                "driver_path",
+                "compiler_path",
+                "dlc_path",
+                "wrkdir_path",
+                "propath",
+                "process_cwd",
+            ):
+                if not isinstance(identity[key], str) or not Path(identity[key]).is_absolute():
+                    errors.append({"reason": "compile-identity-path-invalid", "cell_id": cell_id, "field": key})
+            for key in ("source_sha256", "driver_sha256", "compiler_sha256"):
+                if not valid_sha256(identity[key]):
+                    errors.append({"reason": "compile-identity-hash-invalid", "cell_id": cell_id, "field": key})
+            if not isinstance(identity["flags"], list) or not all(
+                isinstance(flag, str) for flag in identity["flags"]
+            ):
+                errors.append({"reason": "compile-identity-flags-invalid", "cell_id": cell_id})
+            if identity["source_sha256"] != cell.get("source_sha256"):
+                errors.append({"reason": "compile-source-hash-mismatch", "cell_id": cell_id})
+            if identity["compile_mode"] != compile_mode:
+                errors.append({"reason": "matrix-compile-mode-mismatch", "cell_id": cell_id})
+            if identity["propath"] != str(Path(str(identity["source_path"])).parent):
+                errors.append({"reason": "propath-source-parent-mismatch", "cell_id": cell_id})
+            source_paths = report.get("source_paths") if isinstance(report, dict) else None
+            if isinstance(source_paths, dict) and source_paths.get(cell_id) != identity["source_path"]:
+                errors.append({"reason": "source-path-record-mismatch", "cell_id": cell_id})
+            identities.append({"cell_id": cell_id, **identity})
+
+        cell_identities = [
+            item for item in identities if item.get("cell_id") == cell_id
+        ]
+        process_cwds = [item.get("process_cwd") for item in cell_identities]
+        if len(process_cwds) == 2 and process_cwds[0] == process_cwds[1]:
+            errors.append({"reason": "matrix-repeat-process-cwd-reused", "cell_id": cell_id})
+
+    if identities:
+        reference = identities[0]
+        for identity in identities[1:]:
+            for key in (
+                "driver_path",
+                "driver_sha256",
+                "compiler_path",
+                "compiler_sha256",
+                "dlc_path",
+                "wrkdir_path",
+                "flags",
+                "compile_mode",
+            ):
+                if identity[key] != reference[key]:
+                    errors.append({"reason": "compile-environment-mismatch", "field": key})
+        by_cell = {
+            cell_id: next(item for item in identities if item["cell_id"] == cell_id)
+            for cell_id in expected_cells
+            if any(item["cell_id"] == cell_id for item in identities)
+        }
+        for path_label in ("path-a", "path-b"):
+            path_cells = [item for item in expected_cells.values() if item.get("path_label") == path_label]
+            path_ids = [str(item["cell_id"]) for item in path_cells]
+            if len(path_ids) == 2 and all(cell_id in by_cell for cell_id in path_ids):
+                if by_cell[path_ids[0]]["source_path"] != by_cell[path_ids[1]]["source_path"]:
+                    errors.append({"reason": "count-axis-source-path-changed", "path_label": path_label})
+        for count_label in count_labels:
+            count_cells = [item for item in expected_cells.values() if item.get("count_label") == count_label]
+            count_ids = [str(item["cell_id"]) for item in count_cells]
+            if len(count_ids) == 2 and all(cell_id in by_cell for cell_id in count_ids):
+                if by_cell[count_ids[0]]["source_path"] == by_cell[count_ids[1]]["source_path"]:
+                    errors.append({"reason": "path-axis-source-path-reused", "count_label": count_label})
+                if by_cell[count_ids[0]]["source_sha256"] != by_cell[count_ids[1]]["source_sha256"]:
+                    errors.append({"reason": "path-axis-source-bytes-differ", "count_label": count_label})
+
+    expected_slots = len(expected_cells) * 2
+    execution = report.get("execution") if isinstance(report, dict) else None
+    if not isinstance(execution, dict) or execution.get("scheduled_slots") != expected_slots:
+        errors.append({"reason": "matrix-scheduled-slot-count", "expected": expected_slots})
+    if not isinstance(execution, dict) or execution.get("accepted_observations") != expected_slots:
+        errors.append({"reason": "matrix-accepted-observation-count", "expected": expected_slots})
+
+    output_root: Path | None = None
+    if artifact_root is not None:
+        candidate_root = artifact_root.resolve()
+        output_root = candidate_root.parent if candidate_root.name == "raw-artifacts" else candidate_root
+        raw_root = candidate_root if candidate_root.name == "raw-artifacts" else candidate_root / "raw-artifacts"
+        for cell_id, runs in runs_by_cell.items():
+            if not isinstance(runs, list):
+                continue
+            for run in runs:
+                artifact = run.get("artifacts", {}).get("r_code") if isinstance(run, dict) else None
+                if not isinstance(artifact, dict) or not isinstance(artifact.get("path"), str):
+                    errors.append({"reason": "retained-r-code-missing", "cell_id": cell_id})
+                    continue
+                if not safe_relative(artifact["path"]):
+                    errors.append({"reason": "retained-r-code-path-invalid", "cell_id": cell_id})
+                    continue
+                relative = Path(artifact["path"])
+                if relative.parts and relative.parts[0] == raw_root.name:
+                    relative = Path(*relative.parts[1:])
+                retained = (raw_root / relative).resolve()
+                if not retained.is_relative_to(raw_root):
+                    errors.append({"reason": "retained-r-code-path-escape", "cell_id": cell_id})
+                    continue
+                expected_path = raw_root / cell_id / f"repeat-{run.get('repeat')}" / "program.r"
+                if retained != expected_path.resolve():
+                    errors.append({"reason": "retained-r-code-path-mismatch", "cell_id": cell_id})
+                    continue
+                if not retained.is_file():
+                    errors.append({"reason": "retained-r-code-not-found", "cell_id": cell_id})
+                else:
+                    data = retained.read_bytes()
+                    if (
+                        not isinstance(artifact.get("size"), int)
+                        or not valid_sha256(artifact.get("sha256"))
+                        or len(data) != artifact.get("size")
+                        or sha256(data).hexdigest() != artifact.get("sha256")
+                    ):
+                        errors.append({"reason": "retained-r-code-hash-mismatch", "cell_id": cell_id})
+        if isinstance(manifest, dict):
+            for snapshot in manifest.get("source_snapshots", []):
+                if not isinstance(snapshot, dict):
+                    continue
+                if not safe_relative(snapshot.get("path")):
+                    errors.append({"reason": "source-snapshot-path-invalid", "path": str(snapshot.get("path"))})
+                    continue
+                snapshot_path = (output_root / str(snapshot.get("path"))).resolve()
+                if not snapshot_path.is_relative_to(output_root):
+                    errors.append({"reason": "source-snapshot-path-escape", "path": str(snapshot_path)})
+                    continue
+                if not snapshot_path.is_file():
+                    errors.append({"reason": "source-snapshot-not-found", "path": str(snapshot_path)})
+                else:
+                    data = snapshot_path.read_bytes()
+                    if not valid_sha256(snapshot.get("sha256")) or sha256(data).hexdigest() != snapshot.get("sha256"):
+                        errors.append({"reason": "source-snapshot-hash-mismatch", "path": str(snapshot_path)})
+
+    return {
+        "format": "progress-r-opcode-count-path-matrix-validation-v1",
+        "result_class": "metadata",
+        "status": "pass" if not errors else "inconclusive",
+        "claim": "Compilation identity and count/path control checks only; no opcode interpretation claimed.",
+        "report": {"path": str(report_path), "sha256": sha256(report_data).hexdigest()},
+        "artifact_check": "performed" if artifact_root is not None else "not-requested",
+        "errors": errors,
+    }
+
+
 def _retain_instruction_artifacts(
     result: dict[str, object],
     root: Path,
@@ -1401,6 +2211,14 @@ def run_assign_instruction_experiments(
                                 "accepted_observation": bool(result.get("accepted")),
                                 **{key: value for key, value in result.items() if key != "r_code"},
                             }
+                            record["compile_identity"] = _compile_identity(
+                                canonical_source,
+                                drivers[mode],
+                                config,
+                                _effective_compile_cwd(result, workdir),
+                                compile_mode=mode,
+                                flags=ASSIGN_COMPILER_FLAGS,
+                            )
                             if "r_code" in result:
                                 data = result["r_code"].read_bytes()
                                 observations[mode][item["case_id"]].append(data)
@@ -1579,6 +2397,14 @@ def run_assign_instruction_holdouts(
                                 "oracle_files": result.get("oracle_files", {}),
                                 **_compile_audit_fields(result),
                             }
+                            record["compile_identity"] = _compile_identity(
+                                canonical_source,
+                                drivers[mode],
+                                config,
+                                _effective_compile_cwd(result, workdir),
+                                compile_mode=mode,
+                                flags=ASSIGN_COMPILER_FLAGS,
+                            )
                             if "r_code" not in result:
                                 record["outcome"] = "inconclusive_compilation"
                             else:

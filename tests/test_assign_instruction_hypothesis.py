@@ -156,6 +156,9 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
         self.assertEqual(["procedure"], evidence["normal_supported_axes"])
         self.assertEqual(1, len(evidence["supported_candidate_fields"]))
         self.assertEqual("not_identified", evidence["opcode"])
+        self.assertEqual("supported", evidence["profile_gates"]["normal"]["required_axes"]["procedure"])
+        self.assertEqual("inconclusive", evidence["profile_gates"]["normal"]["shape_gate"])
+        self.assertEqual("blocked", evidence["profile_gates"]["normal"]["decoder_gate"])
 
     def test_controls_require_anchored_evidence_in_both_modes(self) -> None:
         comparisons = [

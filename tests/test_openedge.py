@@ -14,6 +14,14 @@ from progress_decompiler.openedge import (
     _observe_instruction_frames,
     _profile,
     _status_value,
+    controlled_driver_source,
+    run_opcode_count_aligned_derivation_experiments,
+    run_opcode_count_aligned_holdout_experiments,
+    run_opcode_count_path_matrix_experiments,
+    validate_opcode_count_path_matrix,
+    run_opcode_boundary_holdout_experiments,
+    run_opcode_count_derivation_experiments,
+    run_opcode_count_holdout_experiments,
     run_assign_instruction_experiments,
     run_openedge_experiments,
     run_stability_experiments,
@@ -95,6 +103,210 @@ class OpenEdgeExperimentTests(unittest.TestCase):
 
         self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
 
+    def test_opcode_boundary_runner_uses_boundary_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root)
+            with patch(
+                "progress_decompiler.openedge.run_openedge_experiments",
+                return_value={"experiments": []},
+            ) as runner:
+                result = run_opcode_boundary_holdout_experiments(root / "output", config)
+
+        self.assertEqual([], result["experiments"])
+        self.assertEqual(
+            "controlled-abl-opcode-boundary-holdouts-v1",
+            runner.call_args.kwargs["manifest_format"],
+        )
+
+    def test_opcode_count_runners_keep_phases_and_compile_mode_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root)
+            with patch(
+                "progress_decompiler.openedge.run_openedge_experiments",
+                return_value={"experiments": []},
+            ) as runner:
+                self.assertEqual(
+                    [],
+                    run_opcode_count_derivation_experiments(
+                        root / "derivation", config, compile_mode="min-size"
+                    )["experiments"],
+                )
+                self.assertEqual(
+                    [],
+                    run_opcode_count_holdout_experiments(
+                        root / "holdout", config, compile_mode="normal"
+                    )["experiments"],
+                )
+
+        calls = runner.call_args_list
+        self.assertEqual(2, len(calls))
+        self.assertEqual("controlled-abl-opcode-count-derivation-v1", calls[0].kwargs["manifest_format"])
+        self.assertEqual("min-size", calls[0].kwargs["compile_mode"])
+        self.assertEqual("controlled-abl-opcode-count-holdout-v1", calls[1].kwargs["manifest_format"])
+        self.assertEqual("normal", calls[1].kwargs["compile_mode"])
+
+    def test_aligned_opcode_count_runners_keep_layout_phase_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root)
+            with patch(
+                "progress_decompiler.openedge.run_openedge_experiments",
+                return_value={"experiments": []},
+            ) as runner:
+                self.assertEqual(
+                    [],
+                    run_opcode_count_aligned_derivation_experiments(
+                        root / "derivation", config, compile_mode="normal"
+                    )["experiments"],
+                )
+                self.assertEqual(
+                    [],
+                    run_opcode_count_aligned_holdout_experiments(
+                        root / "holdout", config, compile_mode="normal"
+                    )["experiments"],
+                )
+
+        calls = runner.call_args_list
+        self.assertEqual(2, len(calls))
+        self.assertEqual(
+            "controlled-abl-opcode-count-aligned-derivation-v1",
+            calls[0].kwargs["manifest_format"],
+        )
+        self.assertEqual(
+            "controlled-abl-opcode-count-aligned-holdout-v1",
+            calls[1].kwargs["manifest_format"],
+        )
+
+    def test_controlled_driver_source_selects_min_size(self) -> None:
+        self.assertIn("SAVE INTO VALUE(outputDirectory) NO-ERROR.", controlled_driver_source("normal"))
+        self.assertIn(
+            "SAVE INTO VALUE(outputDirectory) MIN-SIZE = TRUE NO-ERROR.",
+            controlled_driver_source("min-size"),
+        )
+
+    def test_opcode_count_cli_selects_phase_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-opcode-count-holdout",
+                str(root / "holdout"),
+                "--opcode-count-compile-mode",
+                "min-size",
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(cli, "run_opcode_count_holdout_experiments", return_value={"experiments": []}) as runner,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual("min-size", runner.call_args.kwargs["compile_mode"])
+
+    def test_aligned_opcode_count_cli_selects_aligned_holdout(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-opcode-count-aligned-holdout",
+                str(root / "holdout"),
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(
+                    cli,
+                    "run_opcode_count_aligned_holdout_experiments",
+                    return_value={"experiments": []},
+                ) as runner,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path(temporary_directory) / "holdout", runner.call_args.args[0])
+
+    def test_count_path_matrix_cli_selects_controlled_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-opcode-count-path-matrix",
+                str(root / "matrix"),
+                "--opcode-count-compile-mode",
+                "min-size",
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(
+                    cli,
+                    "run_opcode_count_path_matrix_experiments",
+                    return_value={"manifest": {"cells": []}},
+                ) as runner,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path(temporary_directory) / "matrix", runner.call_args.args[0])
+        self.assertEqual("min-size", runner.call_args.kwargs["compile_mode"])
+
+    def test_count_path_matrix_validation_cli_selects_validator(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--validate-opcode-count-path-matrix",
+                str(root / "matrix-report.json"),
+                "--retained-artifacts-root",
+                str(root / "matrix"),
+                "--output",
+                str(root / "validation.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(cli, "validate_opcode_count_path_matrix", return_value={"status": "pass"}) as validator,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path(temporary_directory) / "matrix-report.json", validator.call_args.args[0])
+        self.assertEqual(
+            Path(temporary_directory) / "matrix",
+            validator.call_args.kwargs["artifact_root"],
+        )
+
     def test_default_corpus_blocks_cli_report_output_inside_references(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -174,6 +386,7 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual("infrastructure", result["attempts"][0]["outcome"])
         self.assertEqual("accepted", result["attempts"][1]["outcome"])
         self.assertNotEqual(calls[0], calls[1])
+        self.assertEqual(str(calls[1].resolve()), result["process_cwd"])
 
     def test_compiler_error_is_not_retried(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -267,13 +480,145 @@ class OpenEdgeExperimentTests(unittest.TestCase):
             module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
             module._compile_one = fake_compile
             try:
-                report = run_openedge_experiments(root / "samples", config)
+                report = run_openedge_experiments(
+                    root / "samples",
+                    config,
+                    retain_artifacts=True,
+                )
+                retained = report["experiments"][0]["runs"]["baseline"][0]["artifacts"]["r_code"]["path"]
+                retained_exists = (root / "samples" / Path(retained)).is_file()
             finally:
                 module._compile_one = original
 
         self.assertEqual("metadata", report["result_class"])
-        self.assertEqual(3, len(report["experiments"]))
+        self.assertEqual(11, len(report["experiments"]))
         self.assertTrue(all(item["baseline_repeatability"]["deterministic"] for item in report["experiments"]))
+        self.assertEqual("enabled", report["artifact_retention"]["status"])
+        self.assertTrue(retained_exists)
+        identity = report["experiments"][0]["runs"]["baseline"][0]["compile_identity"]
+        self.assertTrue(Path(identity["source_path"]).is_absolute())
+        self.assertEqual(str((root / "samples" / "baseline").resolve()), identity["propath"])
+        self.assertTrue(Path(identity["process_cwd"]).name.startswith("attempt-"))
+        self.assertEqual("normal", identity["compile_mode"])
+        self.assertEqual(["-b", "-cpinternal", "IBM850", "-cpstream", "IBM850"], identity["flags"])
+
+    def test_count_path_matrix_reuses_path_within_count_axis(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10)
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
+            original = module._compile_one
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / f"{source.stem}.r"
+                count = source.read_bytes().count(b"REPEAT:")
+                data = b"\x00PROC CountRepeatAligned " + str(count).encode("ascii") + b",,\x00"
+                r_code.write_bytes(data)
+                return {
+                    "status": "compiled",
+                    "return_code": 0,
+                    "source": source.name,
+                    "r_code": r_code,
+                }
+
+            module._compile_one = fake_compile
+            try:
+                report = run_opcode_count_path_matrix_experiments(
+                    root / "matrix",
+                    config,
+                    compile_mode="min-size",
+                )
+            finally:
+                module._compile_one = original
+
+        self.assertEqual("metadata", report["result_class"])
+        self.assertEqual("min-size", report["openedge"]["compile_mode"])
+        self.assertEqual(4, len(report["manifest"]["cells"]))
+        self.assertEqual(8, report["execution"]["scheduled_slots"])
+        self.assertEqual(8, report["execution"]["accepted_observations"])
+        self.assertTrue(all(item["deterministic"] for item in report["repeatability"].values()))
+        identities = {
+            cell_id: [run["compile_identity"]["source_path"] for run in runs]
+            for cell_id, runs in report["cells"].items()
+        }
+        self.assertEqual(identities["path-a/count-one"][0], identities["path-a/count-two"][0])
+        self.assertEqual(identities["path-b/count-one"][0], identities["path-b/count-two"][0])
+        self.assertNotEqual(identities["path-a/count-one"][0], identities["path-b/count-one"][0])
+        self.assertEqual({"count", "path"}, {item["axis"] for item in report["comparisons"]})
+
+    def test_count_path_matrix_validator_rejects_identity_tampering(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10)
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
+            original = module._compile_one
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / f"{source.stem}.r"
+                r_code.write_bytes(b"\x00PROC CountRepeatAligned 1,,\x00")
+                return {"status": "compiled", "return_code": 0, "source": source.name, "r_code": r_code}
+
+            module._compile_one = fake_compile
+            try:
+                matrix_root = root / "matrix"
+                report = run_opcode_count_path_matrix_experiments(matrix_root, config)
+            finally:
+                module._compile_one = original
+
+            report_path = root / "matrix-report.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            valid = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+            baseline = json.loads(json.dumps(report))
+
+            identity_tampered = json.loads(json.dumps(baseline))
+            identity_tampered["cells"]["path-a/count-one"][0]["compile_identity"]["propath"] = "tampered"
+            report_path.write_text(json.dumps(identity_tampered), encoding="utf-8")
+            invalid_identity = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+
+            repeat_tampered = json.loads(json.dumps(baseline))
+            repeat_tampered["cells"]["path-a/count-one"][1]["repeat"] = 1
+            report_path.write_text(json.dumps(repeat_tampered), encoding="utf-8")
+            invalid_repeats = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+
+            cell_metadata_tampered = json.loads(json.dumps(baseline))
+            cell_metadata_tampered["cells"]["path-a/count-one"][0]["path_label"] = "path-b"
+            report_path.write_text(json.dumps(cell_metadata_tampered), encoding="utf-8")
+            invalid_cell_metadata = validate_opcode_count_path_matrix(
+                report_path,
+                artifact_root=matrix_root,
+            )
+
+            key_tampered = json.loads(json.dumps(baseline))
+            key_tampered["cells"]["unexpected"] = []
+            report_path.write_text(json.dumps(key_tampered), encoding="utf-8")
+            invalid_keys = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+
+            artifact_tampered = json.loads(json.dumps(baseline))
+            artifact_tampered["cells"]["path-a/count-one"][0]["artifacts"]["r_code"]["path"] = "../../escape.r"
+            report_path.write_text(json.dumps(artifact_tampered), encoding="utf-8")
+            invalid_path = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+
+            artifact = baseline["cells"]["path-a/count-one"][0]["artifacts"]["r_code"]
+            artifact_path = matrix_root / "raw-artifacts" / Path(artifact["path"]).relative_to("raw-artifacts")
+            artifact_path.write_bytes(b"tampered")
+            report_path.write_text(json.dumps(baseline), encoding="utf-8")
+            invalid_artifact = validate_opcode_count_path_matrix(report_path, artifact_root=matrix_root)
+
+        self.assertEqual("pass", valid["status"])
+        self.assertEqual("inconclusive", invalid_identity["status"])
+        self.assertIn("propath-source-parent-mismatch", {item["reason"] for item in invalid_identity["errors"]})
+        self.assertIn("matrix-repeat-identities-invalid", {item["reason"] for item in invalid_repeats["errors"]})
+        self.assertIn(
+            "matrix-run-cell-metadata-mismatch",
+            {item["reason"] for item in invalid_cell_metadata["errors"]},
+        )
+        self.assertIn("matrix-cell-key-mismatch", {item["reason"] for item in invalid_keys["errors"]})
+        self.assertIn("retained-r-code-path-invalid", {item["reason"] for item in invalid_path["errors"]})
+        self.assertIn("retained-r-code-hash-mismatch", {item["reason"] for item in invalid_artifact["errors"]})
 
     def test_stability_runner_records_batches_without_opcode_claim(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

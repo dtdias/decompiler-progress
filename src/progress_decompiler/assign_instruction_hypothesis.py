@@ -266,6 +266,28 @@ def _normal_axis_supported(items: list[dict[str, object]]) -> bool:
     )
 
 
+def _profile_axis_support(
+    items: list[dict[str, object]],
+    mode: str,
+    *,
+    require_candidate: bool,
+) -> str:
+    """Assess one compiler profile without requiring cross-profile survival."""
+    if not items:
+        return "missing"
+    prefix = "min_size" if mode == "min-size" else mode
+    classification_key = f"{prefix}_classification"
+    support_key = f"{prefix}_cross_pair_support"
+    candidate_key = f"{prefix}_candidate_count"
+    supported = all(
+        item[classification_key] == "observed"
+        and item[support_key] == CROSS_PAIR_SUPPORT
+        and (not require_candidate or item[candidate_key] > 0)
+        for item in items
+    )
+    return "supported" if supported else "inconclusive"
+
+
 def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, object]:
     """Assess frame controls; never label stable bytes as decoded opcodes."""
     comparisons = list(report.get("manifest", {}).get("comparisons", []))
@@ -366,6 +388,28 @@ def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, ob
     supported_controls = [
         axis for axis in CONTROL_AXES if support_summary["control_axes"][axis] == "supported"
     ]
+    profile_gates: dict[str, dict[str, object]] = {}
+    for mode in COMPILE_MODES:
+        required = {
+            axis: _profile_axis_support(by_axis[axis], mode, require_candidate=True)
+            for axis in REQUIRED_AXES
+        }
+        controls = {
+            axis: _profile_axis_support(by_axis[axis], mode, require_candidate=False)
+            for axis in CONTROL_AXES
+        }
+        profile_gates[mode] = {
+            "shape_gate": (
+                "open"
+                if all(value == "supported" for value in (*required.values(), *controls.values()))
+                else "inconclusive"
+            ),
+            "required_axes": required,
+            "control_axes": controls,
+            "supported_axes": [axis for axis, value in required.items() if value == "supported"],
+            "supported_controls": [axis for axis, value in controls.items() if value == "supported"],
+            "decoder_gate": "blocked",
+        }
     status = "supported" if not rejection_reasons else "inconclusive"
     return {
         "status": status,
@@ -381,6 +425,7 @@ def analyze_assign_instruction_report(report: dict[str, object]) -> dict[str, ob
         "supported_axes": supported_axes,
         "normal_supported_axes": normal_supported_axes,
         "supported_controls": supported_controls,
+        "profile_gates": profile_gates,
         "rejection_reasons": rejection_reasons,
         "opcode": "not_identified",
         "procedure_body_recovery": "not_identified",
