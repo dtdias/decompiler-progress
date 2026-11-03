@@ -27,6 +27,8 @@
 - `--audit-retained-procedure-links` verifies hash-pinned retained R-code and emits per-slot procedure-link evidence without executing artifacts.
 - Declared retained-run contracts are enforced when present: missing or
   duplicate slots fail closed, and link coverage excludes rejected artifacts.
+- Invalid declared contracts also fail closed; parsed run diagnostics never
+  become admitted link coverage.
 
 ## Known Gaps
 

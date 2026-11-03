@@ -165,6 +165,33 @@ class ProcedureLinkAuditTests(unittest.TestCase):
         self.assertEqual({"expected": 1, "checked": 0, "admitted": 0, "rejected": 0}, result["runs"])
         self.assertTrue(any(item["reason"] == "declared-slots-missing" for item in result["errors"]))
 
+    def test_invalid_declared_contract_fails_closed_and_excludes_coverage(self) -> None:
+        data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
+        source_report = self._declared_report([self._declared_run(data)], ["matador"])
+        source_report["modes"] = ["normal", "normal"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "matador.r").write_bytes(data)
+            source = root / "source-report.json"
+            source.write_text(json.dumps(source_report), encoding="utf-8")
+
+            result = audit_retained_procedure_links(source, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertEqual("invalid", result["slot_contract"]["status"])
+        self.assertEqual(1, result["runs"]["checked"])
+        self.assertEqual(0, result["runs"]["admitted"])
+        self.assertEqual(1, result["runs"]["rejected"])
+        self.assertEqual({}, result["coverage"]["link_status_counts"])
+        self.assertTrue(
+            any(
+                item["reason"] == "declared-slot-contract-invalid"
+                and item.get("slot_id") == "normal/batch-1/repeat-1/matador"
+                for item in result["errors"]
+            )
+        )
+
     def test_size_mismatch_blocks_admission_and_coverage(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         source_report = {
