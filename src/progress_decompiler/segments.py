@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
 
 RCODE_MAGIC = bytes.fromhex("09d3ce56")
 RECORD_PATTERN = re.compile(rb"(?:MAIN|PROC|FUNC|TAB)\s+[^\x00\r\n]+\x00+")
+EXT_RECORD_PATTERN = re.compile(rb"(?<![^\x00])EXT\s+[^\x00\r\n]+\x00")
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,59 @@ def _fixed_segment_table_at(
     )
 
 
+def _padded_fixed_segment_table_after_records(
+    data: bytes,
+    segment_directory_offset: int,
+    records_matches: list[re.Match[bytes]],
+) -> FixedSegmentTable | None:
+    """Admit table beginning at one NUL consumed by the final record marker."""
+    if not records_matches:
+        return None
+    candidate_offset = segment_directory_offset - 4
+    if candidate_offset < 0 or data[candidate_offset : candidate_offset + 1] != b"\x00":
+        return None
+    if records_matches[-1].end() != candidate_offset + 1:
+        return None
+    candidate = _fixed_segment_table_at(data, candidate_offset, require_marker=True)
+    if candidate is None or candidate.rule != "fixed_segment_header_v1":
+        return None
+    return replace(candidate, rule="fixed_segment_header_after_record_padding_v1")
+
+
+def _fixed_segment_table_candidates_after_ext_records(
+    data: bytes,
+) -> tuple[list[FixedSegmentTable], tuple[str, ...]]:
+    """Find strict fixed-table candidates after the final EXT record only."""
+    ext_matches = list(EXT_RECORD_PATTERN.finditer(data[: min(32768, len(data))]))
+    if not ext_matches:
+        return [], ()
+    scan_start = (ext_matches[-1].end() + 3) & ~3
+    scan_end = min(len(data) - 32, 32768)
+    candidates: list[FixedSegmentTable] = []
+    rejection_diagnostics: set[str] = set()
+    for candidate_offset in range(scan_start, scan_end + 1, 4):
+        candidate = _fixed_segment_table_at(data, candidate_offset, require_marker=True)
+        if candidate is None:
+            continue
+        if candidate.rule == "compact_min_size_segment_header_v1":
+            directory_records = _compact_directory_entries_after_table(
+                data, candidate_offset, candidate
+            )
+            if directory_records is None:
+                rejection_diagnostics.add(
+                    "compact_min_size_segment_header_v1 rejected: post-EXT fallback requires validated directory"
+                )
+            else:
+                candidates.append(candidate)
+        elif _validated_legacy_directory_after_table(data, candidate) is None:
+            rejection_diagnostics.add(
+                "fixed_segment_header_v1 rejected: post-EXT fallback requires validated directory"
+            )
+        else:
+            candidates.append(candidate)
+    return candidates, tuple(sorted(rejection_diagnostics))
+
+
 def _fixed_protected_ranges(fixed_table: FixedSegmentTable) -> list[tuple[int, int]]:
     protected = [
         (
@@ -282,6 +337,35 @@ def _legacy_directory_record_at(
     )
 
 
+def _validated_legacy_directory_after_table(
+    data: bytes,
+    fixed_table: FixedSegmentTable,
+) -> tuple[SegmentRecord, ...] | None:
+    """Require at least one contiguous legacy directory record after a table."""
+    if fixed_table.table_offset is None:
+        return None
+    cursor = fixed_table.table_offset + 32
+    max_scan = min(cursor + 512, len(data))
+    protected_ranges = _fixed_protected_ranges(fixed_table)
+    seen_ranges: list[tuple[int, int]] = []
+    entries: list[SegmentRecord] = []
+    while cursor + 12 <= max_scan:
+        record, rejection_reason = _legacy_directory_record_at(
+            data,
+            cursor,
+            protected_ranges=protected_ranges,
+            seen_ranges=seen_ranges,
+        )
+        if record is None:
+            if rejection_reason is not None:
+                return None
+            break
+        entries.append(record)
+        seen_ranges.append((record.offset, record.offset + record.size))
+        cursor += 12
+    return tuple(entries) if entries else None
+
+
 def parse_segments_from_bytes(data: bytes) -> SegmentMap:
     """Parse header and segment directory from untrusted R-code bytes; never execute."""
     total_size = len(data)
@@ -364,6 +448,28 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
             seg_dir_start, fixed_table, compact_directory_records = compact_candidates[0]
         elif len(compact_candidates) > 1:
             diagnostics.append("compact_min_size_segment_header_v1 is ambiguous")
+
+    if fixed_table is None and records_matches:
+        padded_table = _padded_fixed_segment_table_after_records(
+            data,
+            seg_dir_start,
+            records_matches,
+        )
+        if padded_table is not None:
+            fixed_table = padded_table
+            seg_dir_start = padded_table.table_offset or 0
+
+    if fixed_table is None:
+        ext_candidates, ext_rejection_diagnostics = _fixed_segment_table_candidates_after_ext_records(data)
+        diagnostics.extend(ext_rejection_diagnostics)
+        if len(ext_candidates) == 1:
+            fixed_table = replace(
+                ext_candidates[0],
+                rule="fixed_segment_header_after_ext_records_v1",
+            )
+            seg_dir_start = ext_candidates[0].table_offset or 0
+        elif len(ext_candidates) > 1:
+            diagnostics.append("fixed_segment_header_after_ext_records_v1 is ambiguous")
 
     if fixed_table is None and rejected_fixed_table_reason and not diagnostics:
         diagnostics.append(rejected_fixed_table_reason)
@@ -589,6 +695,46 @@ def segment_byte_evidence(data: bytes) -> dict[str, object]:
         "segment_map": segment_map.as_dict(),
         "ranges": evidence_ranges,
         "uncovered_ranges": uncovered,
+    }
+
+
+def segment_layout_summary(data: bytes) -> dict[str, object]:
+    """Summarize admitted layout and diagnostic candidates without expanding scope."""
+    segment_map = parse_segments_from_bytes(data)
+    definition_records = list(RECORD_PATTERN.finditer(data[: min(32768, len(data))]))
+    record_tags = Counter(
+        match.group(0).split(None, 1)[0].decode("ascii") for match in definition_records
+    )
+    pre_directory_candidate = None
+    if segment_map.fixed_table is None:
+        candidate_offset = segment_map.segment_directory_offset - 4
+        candidate = _fixed_segment_table_at(
+            data,
+            candidate_offset,
+            require_marker=False,
+        )
+        if candidate is not None:
+            pre_directory_candidate = asdict(candidate)
+    return {
+        "status": "fixed_table_admitted" if segment_map.fixed_table else "fixed_table_absent",
+        "segment_directory_offset": segment_map.segment_directory_offset,
+        "segment_count": len(segment_map.segments),
+        "text_marker": segment_map.text_segment.marker if segment_map.text_segment else None,
+        "fixed_table": asdict(segment_map.fixed_table) if segment_map.fixed_table else None,
+        "pre_directory_fixed_table_candidate": pre_directory_candidate,
+        "candidate_policy": (
+            "diagnostic_only; candidate is not admitted as a fixed table"
+            if pre_directory_candidate is not None
+            else None
+        ),
+        "definition_records": {
+            "count": len(definition_records),
+            "first_end": definition_records[0].end() if definition_records else None,
+            "last_end": definition_records[-1].end() if definition_records else None,
+            "tag_counts": dict(sorted(record_tags.items())),
+        },
+        "ext_record_count": len(EXT_RECORD_PATTERN.findall(data[: min(32768, len(data))])),
+        "diagnostics": list(segment_map.diagnostics),
     }
 
 
