@@ -31,6 +31,7 @@ class SegmentRecord:
     kind: str
     rule: str
     confidence: str
+    source_field_offsets: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class FixedSegmentTable:
     init_segment_size: int
     rule: str = "fixed_segment_header_v1"
     confidence: str = "structural"
+    table_offset: int | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ class VerifiedSegmentRange:
     source: str
     rule: str
     confidence: str
+    source_field_offsets: tuple[int, ...] = ()
 
     @property
     def end(self) -> int:
@@ -78,6 +81,7 @@ class VerifiedSegmentRange:
             "source": self.source,
             "rule": self.rule,
             "confidence": self.confidence,
+            "source_field_offsets": list(self.source_field_offsets),
         }
 
 
@@ -149,33 +153,55 @@ def _fixed_segment_table_at(
         init_segment_offset=v3,
         init_segment_size=s3,
         rule=rule,
+        table_offset=offset,
     )
 
 
-def _has_structural_directory_after_table(
+def _fixed_protected_ranges(fixed_table: FixedSegmentTable) -> list[tuple[int, int]]:
+    protected = [
+        (
+            fixed_table.text_segment_offset,
+            fixed_table.text_segment_offset + fixed_table.text_segment_size,
+        ),
+        (
+            fixed_table.debug_segment_offset,
+            fixed_table.debug_segment_offset + fixed_table.debug_segment_size,
+        ),
+    ]
+    if fixed_table.init_segment_size:
+        protected.append(
+            (
+                fixed_table.init_segment_offset,
+                fixed_table.init_segment_offset + fixed_table.init_segment_size,
+            )
+        )
+    if fixed_table.table_offset is not None:
+        protected.append((fixed_table.table_offset, fixed_table.table_offset + 32))
+    return protected
+
+
+def _compact_directory_entries_after_table(
     data: bytes,
     offset: int,
     fixed_table: FixedSegmentTable,
-) -> bool:
-    """Require a compact table directory to be complete and non-overlapping."""
+) -> tuple[SegmentRecord, ...] | None:
+    """Return exactly the validated entries declared by a compact table."""
     if offset < 0 or offset + 32 > len(data):
-        return False
+        return None
     directory_count = int.from_bytes(data[offset + 28 : offset + 32], "little")
     if not 1 <= directory_count <= 64:
-        return False
+        return None
     cursor = offset + 32
     directory_end = cursor + directory_count * 12
     if directory_end > len(data):
-        return False
+        return None
     seen_ids: set[int] = set()
     seen_ranges: list[tuple[int, int]] = []
-    protected_ranges = [
-        (fixed_table.text_segment_offset, fixed_table.text_segment_offset + fixed_table.text_segment_size),
-        (fixed_table.debug_segment_offset, fixed_table.debug_segment_offset + fixed_table.debug_segment_size),
-    ]
+    protected_ranges = _fixed_protected_ranges(fixed_table)
+    entries: list[SegmentRecord] = []
     for _ in range(directory_count):
         if cursor + 12 > len(data):
-            return False
+            return None
         segment_id, segment_offset, segment_size = struct.unpack(
             "<III", data[cursor : cursor + 12]
         )
@@ -195,11 +221,65 @@ def _has_structural_directory_after_table(
                 for previous_start, previous_end in seen_ranges
             )
         ):
-            return False
+            return None
         seen_ids.add(segment_id)
         seen_ranges.append((segment_offset, segment_end))
+        entries.append(
+            SegmentRecord(
+                segment_id=segment_id,
+                offset=segment_offset,
+                size=segment_size,
+                kind="action_code" if segment_id == 1 else f"procedure_segment_{segment_id}",
+                rule="segment_directory_entry_v1",
+                confidence="structural",
+                source_field_offsets=(cursor, cursor + 4, cursor + 8),
+            )
+        )
         cursor += 12
-    return True
+    return tuple(entries)
+
+
+def _legacy_directory_record_at(
+    data: bytes,
+    cursor: int,
+    *,
+    protected_ranges: list[tuple[int, int]],
+    seen_ranges: list[tuple[int, int]],
+) -> tuple[SegmentRecord | None, str | None]:
+    if cursor < 0 or cursor + 12 > len(data):
+        return None, None
+    segment_id, segment_offset, segment_size = struct.unpack(
+        "<III", data[cursor : cursor + 12]
+    )
+    segment_end = segment_offset + segment_size
+    if (
+        not 1 <= segment_id <= 200
+        or not 0 < segment_offset < len(data)
+        or not 0 < segment_size <= len(data) - segment_offset
+    ):
+        return None, None
+    if any(
+        segment_offset < protected_end and protected_start < segment_end
+        for protected_start, protected_end in protected_ranges
+    ):
+        return None, "payload overlaps fixed range"
+    if any(
+        segment_offset < previous_end and previous_start < segment_end
+        for previous_start, previous_end in seen_ranges
+    ):
+        return None, "payload overlaps admitted segment range"
+    return (
+        SegmentRecord(
+            segment_id=segment_id,
+            offset=segment_offset,
+            size=segment_size,
+            kind="action_code" if segment_id == 1 else f"procedure_segment_{segment_id}",
+            rule="segment_directory_entry_v1",
+            confidence="structural",
+            source_field_offsets=(cursor, cursor + 4, cursor + 8),
+        ),
+        None,
+    )
 
 
 def parse_segments_from_bytes(data: bytes) -> SegmentMap:
@@ -233,13 +313,18 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
         seg_dir_start = 0
 
     fixed_table: FixedSegmentTable | None = None
+    compact_directory_records: tuple[SegmentRecord, ...] | None = None
     diagnostics: list[str] = []
     rejected_fixed_table_reason: str | None = None
     if seg_dir_start > 0 and seg_dir_start + 32 <= total_size:
         candidate = _fixed_segment_table_at(data, seg_dir_start, require_marker=False)
         if candidate is not None and candidate.rule == "compact_min_size_segment_header_v1":
-            if _has_structural_directory_after_table(data, seg_dir_start, candidate):
+            directory_records = _compact_directory_entries_after_table(
+                data, seg_dir_start, candidate
+            )
+            if directory_records is not None:
                 fixed_table = candidate
+                compact_directory_records = directory_records
             else:
                 rejected_fixed_table_reason = (
                     "compact_min_size_segment_header_v1 rejected: directory incomplete or overlapping"
@@ -262,44 +347,52 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
                     rejected_fixed_table_reason = "fixed_segment_header_v1 rejected: range outside file"
 
     if fixed_table is None and not records_matches:
-        compact_candidates: list[tuple[int, FixedSegmentTable]] = []
+        compact_candidates: list[
+            tuple[int, FixedSegmentTable, tuple[SegmentRecord, ...]]
+        ] = []
         scan_end = min(total_size - 32, 512)
         for candidate_offset in range(0, max(0, scan_end + 1), 4):
             candidate = _fixed_segment_table_at(data, candidate_offset)
-            if (
-                candidate is not None
-                and candidate.rule == "compact_min_size_segment_header_v1"
-                and _has_structural_directory_after_table(data, candidate_offset, candidate)
-            ):
-                compact_candidates.append((candidate_offset, candidate))
+            if candidate is None or candidate.rule != "compact_min_size_segment_header_v1":
+                continue
+            directory_records = _compact_directory_entries_after_table(
+                data, candidate_offset, candidate
+            )
+            if directory_records is not None:
+                compact_candidates.append((candidate_offset, candidate, directory_records))
         if len(compact_candidates) == 1:
-            seg_dir_start, fixed_table = compact_candidates[0]
+            seg_dir_start, fixed_table, compact_directory_records = compact_candidates[0]
         elif len(compact_candidates) > 1:
             diagnostics.append("compact_min_size_segment_header_v1 is ambiguous")
 
     if fixed_table is None and rejected_fixed_table_reason and not diagnostics:
         diagnostics.append(rejected_fixed_table_reason)
 
-    records: list[SegmentRecord] = []
-    if seg_dir_start > 0:
+    records: list[SegmentRecord] = list(compact_directory_records or ())
+    if compact_directory_records is None and seg_dir_start > 0:
         cur = seg_dir_start + 32 if fixed_table else seg_dir_start
         max_scan = min(seg_dir_start + 512, total_size)
+        protected_ranges = _fixed_protected_ranges(fixed_table) if fixed_table else []
+        seen_ranges = [
+            (record.offset, record.offset + record.size) for record in records
+        ]
         while cur + 12 <= max_scan:
-            v1, v2, v3 = struct.unpack("<III", data[cur : cur + 12])
-            # A valid record stays fully within the untrusted input.
-            if 1 <= v1 <= 200 and 0 < v2 < total_size and 0 < v3 <= total_size - v2:
-                records.append(
-                    SegmentRecord(
-                        segment_id=v1,
-                        offset=v2,
-                        size=v3,
-                        kind="action_code" if v1 == 1 else f"procedure_segment_{v1}",
-                        rule="segment_directory_entry_v1",
-                        confidence="structural",
-                    )
-                )
+            record, rejection_reason = _legacy_directory_record_at(
+                data,
+                cur,
+                protected_ranges=protected_ranges,
+                seen_ranges=seen_ranges,
+            )
+            if record is not None:
+                records.append(record)
+                seen_ranges.append((record.offset, record.offset + record.size))
                 cur += 12
             else:
+                if rejection_reason is not None:
+                    diagnostics.append(
+                        f"segment_directory_entry_v1 rejected at offset {cur}: {rejection_reason}"
+                    )
+                    break
                 if records:
                     break
                 cur += 4
@@ -348,18 +441,31 @@ def parse_segments_from_bytes(data: bytes) -> SegmentMap:
 
 def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRange, ...]:
     """Return non-overlapping ranges whose bounds passed structural validation."""
-    ranges: list[VerifiedSegmentRange] = [
-        VerifiedSegmentRange(
-            range_id=f"directory:{segment.segment_id}",
-            offset=segment.offset,
-            size=segment.size,
-            kind=segment.kind,
-            source="segment_directory",
-            rule=segment.rule,
-            confidence=segment.confidence,
+    segment_id_counts: dict[int, int] = {}
+    for segment in segment_map.segments:
+        segment_id_counts[segment.segment_id] = segment_id_counts.get(segment.segment_id, 0) + 1
+    segment_id_occurrences: dict[int, int] = {}
+    ranges: list[VerifiedSegmentRange] = []
+    for segment in segment_map.segments:
+        occurrence = segment_id_occurrences.get(segment.segment_id, 0) + 1
+        segment_id_occurrences[segment.segment_id] = occurrence
+        range_id = (
+            f"directory:{segment.segment_id}"
+            if segment_id_counts[segment.segment_id] == 1
+            else f"directory:{segment.segment_id}:{occurrence}"
         )
-        for segment in segment_map.segments
-    ]
+        ranges.append(
+            VerifiedSegmentRange(
+                range_id=range_id,
+                offset=segment.offset,
+                size=segment.size,
+                kind=segment.kind,
+                source="segment_directory",
+                rule=segment.rule,
+                confidence=segment.confidence,
+                source_field_offsets=segment.source_field_offsets,
+            )
+        )
     if segment_map.fixed_table is not None:
         fixed = segment_map.fixed_table
         ranges.extend(
@@ -372,6 +478,12 @@ def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRan
                     source="fixed_segment_table",
                     rule=fixed.rule,
                     confidence=fixed.confidence,
+                    source_field_offsets=(
+                        fixed.table_offset,
+                        fixed.table_offset + 16,
+                    )
+                    if fixed.table_offset is not None
+                    else (),
                 ),
                 VerifiedSegmentRange(
                     range_id="fixed:debug",
@@ -381,6 +493,12 @@ def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRan
                     source="fixed_segment_table",
                     rule=fixed.rule,
                     confidence=fixed.confidence,
+                    source_field_offsets=(
+                        fixed.table_offset + 4,
+                        fixed.table_offset + 20,
+                    )
+                    if fixed.table_offset is not None
+                    else (),
                 ),
             )
         )
@@ -394,6 +512,12 @@ def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRan
                     source="fixed_segment_table",
                     rule=fixed.rule,
                     confidence=fixed.confidence,
+                    source_field_offsets=(
+                        fixed.table_offset + 8,
+                        fixed.table_offset + 24,
+                    )
+                    if fixed.table_offset is not None
+                    else (),
                 )
             )
 
@@ -404,6 +528,12 @@ def verified_segment_ranges(segment_map: SegmentMap) -> tuple[VerifiedSegmentRan
     for item in ordered:
         if item.offset < 0 or item.size <= 0 or item.end > segment_map.total_file_size:
             raise ValueError(f"segment range outside file: {item.range_id}")
+        if any(
+            source_offset < 0
+            or source_offset + 4 > segment_map.total_file_size
+            for source_offset in item.source_field_offsets
+        ):
+            raise ValueError(f"segment provenance outside file: {item.range_id}")
         if previous is not None and item.offset < previous.end:
             raise ValueError(
                 f"overlapping verified segment ranges: {previous.range_id}, {item.range_id}"
