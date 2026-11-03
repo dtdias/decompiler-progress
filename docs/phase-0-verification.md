@@ -13,7 +13,8 @@
 - Authorized same-size run completed 40/40 compilations: five repeats for each of four derivation cases across two batches. All four cases produced 2,130-byte outputs and every comparison had 100/100 cross-pair support.
 - `matador.r` yields 12 structural records and 19 parameter records; source declarations validate names/counts only, not body or opcode semantics.
 - `matador.w` independently declares the same 12 procedure names; it validates marker coverage only and is never used as reconstruction input.
-- Current corpus has 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
+- Original Phase 0 fixture corpus had 12 exact-stem pairs: 122 source declarations, 114 R-code markers, and 104 confirmed names.
+- Expanded working-tree audit on 2026-11-03 found 445 `.r`, 90 `.p`, 83 `.w`, 170 exact-name pairs, 0 ambiguous groups, 278 orphans, 1,426 confirmed names, 1,241 signature procedures, and 991 parameter records. Report schema is `progress-r-corpus-inspection-v2`, segment profile is `segment-layout-audit-v3`, and report SHA-256 is `d7230031e2124a1bc2230c87f272bddf19ab4ef719db61a55fb6553bba64b7b5`; report is outside the repository at `C:\Users\DANIEL~1\Documents\progress-r-evidence\corpus-stage0-20261103-v6.json`.
 - `--write-controlled-samples <dir>` creates four CP850 single-construct ABL inputs plus hashes; `--compare-controlled-samples <dir> --compiled-r-code-dir <dir>` records only structural marker evidence from explicitly supplied `.r` files.
 - `--validate-controlled-samples <dir> --compiler-config <json>` copies each hash-verified input into a temporary directory, runs only the explicitly configured compiler command with `shell=False`, and reads its temporary `.r` output as data.
 - CP850 writer round-trips accented ABL text and rejects unrepresentable characters with position data.
@@ -57,6 +58,7 @@
 - Controlled samples require an explicitly configured and authorized OpenEdge compiler run; no vendor command syntax or generated R-code is assumed by this repository.
 - Corpus coverage gaps are evidence for further format research, not missing source copied into output.
 - Source/R-code pairing uses hash-pinned explicit manifest pairs when supplied, then exact relative stems. Verified R-code metadata pairing remains unimplemented.
+- Expanded corpus layout audit admitted 445 fixed tables: 422 `fixed_segment_header_v1`, 13 `fixed_segment_header_after_record_padding_v1`, and 10 `fixed_segment_header_after_ext_records_v1`. Invalid R-code files are isolated as `unavailable` rows instead of aborting the corpus audit; post-`EXT` candidates require a validated compact or legacy directory, and ambiguous candidates remain unadmitted.
 - Source encoding and R-code family/version remain `unknown` until a validated, unique detection profile is recorded.
 - Desktop UI, batch worker, and executable packaging exist, but remain metadata-only and do not emit reconstructed `.p` files.
 - ASSIGN operand evidence remains profile-scoped storage/reference correlation. It does not prove that either field is an instruction operand, identify opcode bytes, recover procedure bodies, or establish functional reconstruction.
