@@ -430,3 +430,15 @@ contract for that frozen rule: 20/20 observations matched, with profile and
 source hashes matching. It supports only profile-scoped literal/target
 reference candidates. Literal-pool boundaries, instruction boundaries, opcode,
 procedure-body recovery, and functional decompilation remain unproven.
+
+## Bilateral ASSIGN Provenance Audit
+
+On 2026-11-03, retained ASSIGN candidate locations were revalidated independently on both sides of each comparison. The audit uses the side-specific anchor gap, canonical first-observation span, every retained repeat, and that observation's verified structural ranges. It does not borrow the left offset for the right artifact, and range offsets are not used as cross-repeat identity.
+
+- Revalidation: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`; SHA-256 `42ef13fe94feb90982445625636f9ab7404283110f32fdcfba7b1270a81e0ac78`.
+- The locator now supports independent left/right gap lengths and rejects invalid or empty spans, canonical-span disagreement, out-of-bounds observed/range spans, missing observations, invalid anchor cardinality, and range identity disagreement.
+- The declared slot contract rejects duplicate or missing slots and admits only observations whose R-code, sidecars, and structural ranges pass identity checks. The real retained report remains complete with zero errors: 280/280 R-code checked and admitted, 1,120/1,120 sidecars, and 280 observed segment maps.
+- Four candidate fields are covered on both sides (`2 directory:43`, `2 fixed:text`); three are `uncovered`; zero map to `directory:1` action code.
+- A bounded check over the 20 normal artifacts found `0x70/0x00` at offsets `1391/1511` for `assign_instruction_one_alpha` and `0x00/0x70` for `assign_instruction_one_beta`. Both offsets stay inside `directory:43` (`alpha [1232,1664)`, `beta [1232,1552)`). This is byte/range evidence only, not opcode identification.
+- Hypothesis remains `inconclusive`; `opcode` and `procedure_body_recovery` remain `not_identified`. Decoder, IR, holdout promotion, and reconstructed ABL remain blocked.
+- Automated suite: `190/190` tests passing, `compileall` clean, `git diff --check` clean.

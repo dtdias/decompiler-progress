@@ -610,8 +610,13 @@ def validate_frozen_rule(rule: dict[str, object]) -> None:
         raise ValueError("frozen rule needs candidate fields")
     for field in fields:
         locator = field.get("locator", {})
-        gap_length = locator.get("gap_length_bytes", locator.get("left_gap_length_bytes", 0))
-        if locator.get("required_match_count") != 1 or int(gap_length) < 1:
+        gap_lengths = [
+            locator.get(f"{side}_gap_length_bytes", locator.get("gap_length_bytes", 0))
+            for side in ("left", "right")
+        ]
+        if locator.get("required_match_count") != 1 or any(
+            int(gap_length) < 1 for gap_length in gap_lengths
+        ):
             raise ValueError("invalid instruction-frame locator")
     if len(rule.get("preregistered_holdouts", [])) != 2:
         raise ValueError("frozen rule must contain two holdouts")
@@ -631,11 +636,22 @@ def read_frozen_rule(path: Path, expected_sha256: str) -> dict[str, object]:
     return rule
 
 
-def locate_frame(data: bytes, field: dict[str, object]) -> list[tuple[int, bytes]]:
+def locate_frame(
+    data: bytes,
+    field: dict[str, object],
+    *,
+    side: str = "left",
+) -> list[tuple[int, bytes]]:
+    if side not in {"left", "right"}:
+        raise ValueError("side must be left or right")
     locator = field["locator"]
     before = bytes.fromhex(locator["before_hex"])
     after = bytes.fromhex(locator["after_hex"])
-    gap = int(locator.get("gap_length_bytes", locator.get("left_gap_length_bytes", 0)))
+    gap_key = f"{side}_gap_length_bytes"
+    gap_value = locator.get(gap_key)
+    if gap_value is None:
+        gap_value = locator.get("gap_length_bytes", 0)
+    gap = int(gap_value)
     matches: list[tuple[int, bytes]] = []
     for start in range(0, len(data) - len(before) - gap - len(after) + 1):
         if (

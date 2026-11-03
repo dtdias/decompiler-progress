@@ -226,6 +226,19 @@ class AssignInstructionHypothesisTests(unittest.TestCase):
 
         self.assertEqual(2, len(matches))
 
+    def test_locator_uses_independent_side_gap_lengths(self) -> None:
+        field = {
+            "locator": {
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "left_gap_length_bytes": 2,
+                "right_gap_length_bytes": 1,
+            }
+        }
+
+        self.assertEqual([(2, b"12")], locate_frame(b"AB12CD", field, side="left"))
+        self.assertEqual([(2, b"X")], locate_frame(b"ABXCD", field, side="right"))
+
     def test_cli_returns_failure_for_unsupported_frame_holdout(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
