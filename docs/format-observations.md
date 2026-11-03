@@ -29,11 +29,16 @@ This log records static, reproducible observations about untrusted R-code bytes.
 
 - `referencias/matador.r` has 12 identifiable structural procedure markers.
 - `NUL + PROC` marker extraction and printable ASCII sequences are byte observations only. They do not identify instruction boundaries, operands, or codepages.
-- Existing OpenEdge 12.2.15 controlled samples establish profile-scoped ASSIGN storage/reference correlation only. The opcode gate remains blocked.
+- Existing OpenEdge 12.2.15 controlled samples establish profile-scoped ASSIGN storage/reference correlation and one frozen `REPEAT` action-code byte shape reproduced by an independently revalidated holdout. Neither result identifies instruction boundaries, operands, or opcode semantics; the decoder gate remains blocked.
+- A fresh boundary-oriented `REPEAT` rerun reproduced count-like `directory:1` byte shapes (`03 -> 04` and `04 -> 05`) while body/header controls stayed without an action candidate. Procedure-name controls remain confounded by source-name bytes; this is not instruction-boundary, operand, or semantic evidence.
+- An equal-length procedure-name control (`Alpha` versus `Bravo`) still changed `directory:1` and `directory:43`, showing that name content itself is a compiler-byte confound. Name controls remain diagnostic only.
+- Count discrimination across `REPEAT`, `DO` and `ASSIGN` reproduced normal-profile `REPEAT` byte steps but changed local spans in holdout and lost all holdout action-code candidates under `MIN-SIZE`; no shared instruction boundary or operand follows.
 
 ## Segment Bounds
 
 - `fixed_segment_header_v1` is accepted only when text, debug, and init ranges stay fully within the input and text ends at debug start.
-- `segment_directory_entry_v1` is accepted only when its full `offset + size` range stays within the input.
+- `segment_directory_entry_v1` is accepted only when its full `offset + size` range stays within the input and its payload does not overlap another admitted payload or fixed range. Normal fixed tables may reuse segment IDs; compact directories require unique IDs.
 - `compact_min_size_segment_header_v1` additionally requires the table marker, a bounded complete directory, unique IDs, directory entries after the table, and non-overlapping directory/fixed ranges.
-- Out-of-bounds candidates are ignored as untrusted metadata; they are never exposed as structural evidence. Rejected fixed-header candidates emit a report diagnostic.
+- Accepted segment ranges retain the source field offsets that supplied their ID/offset/size or fixed-table offset/size values. Reused normal-directory IDs receive occurrence-qualified range IDs; unique IDs keep the stable `directory:<id>` form.
+- The final normal-header `u32` at `table_offset + 28` is observed but has no assigned meaning; it is not treated as a directory count. A valid explicit table candidate takes precedence over fallback scan candidates; multiple fallback compact candidates remain ambiguous.
+- Out-of-bounds or conflicting candidates are ignored as untrusted metadata; they are never exposed as structural evidence. Plausible legacy entries rejected for overlap emit a report diagnostic; ordinary invalid scan terminators remain silent.

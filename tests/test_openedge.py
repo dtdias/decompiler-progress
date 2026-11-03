@@ -14,6 +14,10 @@ from progress_decompiler.openedge import (
     _observe_instruction_frames,
     _profile,
     _status_value,
+    controlled_driver_source,
+    run_opcode_boundary_holdout_experiments,
+    run_opcode_count_derivation_experiments,
+    run_opcode_count_holdout_experiments,
     run_assign_instruction_experiments,
     run_openedge_experiments,
     run_stability_experiments,
@@ -94,6 +98,86 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 self.assertEqual(0, cli.main())
 
         self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
+
+    def test_opcode_boundary_runner_uses_boundary_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root)
+            with patch(
+                "progress_decompiler.openedge.run_openedge_experiments",
+                return_value={"experiments": []},
+            ) as runner:
+                result = run_opcode_boundary_holdout_experiments(root / "output", config)
+
+        self.assertEqual([], result["experiments"])
+        self.assertEqual(
+            "controlled-abl-opcode-boundary-holdouts-v1",
+            runner.call_args.kwargs["manifest_format"],
+        )
+
+    def test_opcode_count_runners_keep_phases_and_compile_mode_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(root / "progres.exe", root, root)
+            with patch(
+                "progress_decompiler.openedge.run_openedge_experiments",
+                return_value={"experiments": []},
+            ) as runner:
+                self.assertEqual(
+                    [],
+                    run_opcode_count_derivation_experiments(
+                        root / "derivation", config, compile_mode="min-size"
+                    )["experiments"],
+                )
+                self.assertEqual(
+                    [],
+                    run_opcode_count_holdout_experiments(
+                        root / "holdout", config, compile_mode="normal"
+                    )["experiments"],
+                )
+
+        calls = runner.call_args_list
+        self.assertEqual(2, len(calls))
+        self.assertEqual("controlled-abl-opcode-count-derivation-v1", calls[0].kwargs["manifest_format"])
+        self.assertEqual("min-size", calls[0].kwargs["compile_mode"])
+        self.assertEqual("controlled-abl-opcode-count-holdout-v1", calls[1].kwargs["manifest_format"])
+        self.assertEqual("normal", calls[1].kwargs["compile_mode"])
+
+    def test_controlled_driver_source_selects_min_size(self) -> None:
+        self.assertIn("SAVE INTO VALUE(outputDirectory) NO-ERROR.", controlled_driver_source("normal"))
+        self.assertIn(
+            "SAVE INTO VALUE(outputDirectory) MIN-SIZE = TRUE NO-ERROR.",
+            controlled_driver_source("min-size"),
+        )
+
+    def test_opcode_count_cli_selects_phase_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-opcode-count-holdout",
+                str(root / "holdout"),
+                "--opcode-count-compile-mode",
+                "min-size",
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(cli, "run_opcode_count_holdout_experiments", return_value={"experiments": []}) as runner,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual("min-size", runner.call_args.kwargs["compile_mode"])
 
     def test_default_corpus_blocks_cli_report_output_inside_references(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -267,13 +351,21 @@ class OpenEdgeExperimentTests(unittest.TestCase):
             module = __import__("progress_decompiler.openedge", fromlist=["_compile_one"])
             module._compile_one = fake_compile
             try:
-                report = run_openedge_experiments(root / "samples", config)
+                report = run_openedge_experiments(
+                    root / "samples",
+                    config,
+                    retain_artifacts=True,
+                )
+                retained = report["experiments"][0]["runs"]["baseline"][0]["artifacts"]["r_code"]["path"]
+                retained_exists = (root / "samples" / Path(retained)).is_file()
             finally:
                 module._compile_one = original
 
         self.assertEqual("metadata", report["result_class"])
-        self.assertEqual(3, len(report["experiments"]))
+        self.assertEqual(11, len(report["experiments"]))
         self.assertTrue(all(item["baseline_repeatability"]["deterministic"] for item in report["experiments"]))
+        self.assertEqual("enabled", report["artifact_retention"]["status"])
+        self.assertTrue(retained_exists)
 
     def test_stability_runner_records_batches_without_opcode_claim(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

@@ -16,6 +16,11 @@ from typing import Callable
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
 from .samples import (
+    OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+    OPCODE_COUNT_DERIVATION_EXPERIMENTS,
+    OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
+    OPCODE_HOLDOUT_EXPERIMENTS,
+    ControlledExperiment,
     write_assign_instruction_experiments,
     write_assign_instruction_holdouts,
     write_assign_operand_experiments,
@@ -156,6 +161,19 @@ def assign_instruction_driver_source(compile_mode: str) -> str:
     if "MIN-SIZE = TRUE" not in source:
         raise ValueError("failed to construct MIN-SIZE driver")
     return source
+
+
+def controlled_driver_source(compile_mode: str) -> str:
+    """Return controlled-pair compiler driver for explicit output profile."""
+    if compile_mode not in {"normal", "min-size"}:
+        raise ValueError("compile_mode must be normal or min-size")
+    if compile_mode == "normal":
+        return DRIVER_SOURCE
+    return DRIVER_SOURCE.replace(
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) NO-ERROR.",
+        "COMPILE VALUE(sourcePath) SAVE INTO VALUE(outputDirectory) MIN-SIZE = TRUE NO-ERROR.",
+        1,
+    )
 
 
 @dataclass(frozen=True)
@@ -662,12 +680,26 @@ def run_openedge_experiments(
     config: OpenEdgeConfig,
     *,
     corpus_directory: Path = Path("referencias"),
+    retain_artifacts: bool = False,
+    experiments: tuple[ControlledExperiment, ...] | None = None,
+    manifest_format: str = "controlled-abl-experiments-v1",
+    manifest_claim: str = "Paired inputs for controlled compilation; not recovered output.",
+    compile_mode: str = "normal",
 ) -> dict[str, object]:
-    """Compile paired sources twice, compare outputs, then delete temporary R-code."""
+    """Compile paired sources twice, compare outputs, and optionally retain R-code."""
     validate_openedge_config(config)
-    manifest = write_controlled_experiments(output_directory, corpus_directory=corpus_directory)
+    manifest = write_controlled_experiments(
+        output_directory,
+        corpus_directory=corpus_directory,
+        experiments=experiments,
+        manifest_format=manifest_format,
+        manifest_claim=manifest_claim,
+    )
     driver_source = output_directory / "_compile_driver.p"
-    driver_source.write_bytes(DRIVER_SOURCE.encode("cp850"))
+    driver_source.write_bytes(controlled_driver_source(compile_mode).encode("cp850"))
+    artifact_root = output_directory / "raw-artifacts"
+    if retain_artifacts:
+        artifact_root.mkdir(parents=True, exist_ok=True)
     experiments: list[dict[str, object]] = []
     with tempfile.TemporaryDirectory(prefix="progress-r-openedge-") as temporary_directory:
         root = Path(temporary_directory)
@@ -686,9 +718,30 @@ def run_openedge_experiments(
                         workdir,
                         compiler=_compile_one,
                     )
-                    runs[side].append({key: value for key, value in result.items() if key != "r_code"})
+                    run_record = {key: value for key, value in result.items() if key != "r_code"}
                     if "r_code" in result:
                         paths[side].append(result["r_code"])
+                        if retain_artifacts:
+                            data = result["r_code"].read_bytes()
+                            retained = _retain_file(
+                                result["r_code"],
+                                artifact_root / item["identifier"] / side / f"repeat-{repeat}" / "program.r",
+                                artifact_root,
+                            )
+                            _, segment_evidence = _segment_slices(data)
+                            run_record["r_code_size"] = len(data)
+                            run_record["r_code_sha256"] = sha256(data).hexdigest()
+                            run_record["artifacts"] = {
+                                "status": "retained",
+                                "r_code": retained,
+                                "segment_evidence": segment_evidence,
+                            }
+                    elif retain_artifacts:
+                        run_record["artifacts"] = {
+                            "status": "unavailable",
+                            "reason": "r-code-not-produced",
+                        }
+                    runs[side].append(run_record)
             summary: dict[str, object] = {
                 "identifier": item["identifier"],
                 "construct": item["construct"],
@@ -717,9 +770,15 @@ def run_openedge_experiments(
             "dlc": str(config.dlc),
             "wrkdir": str(config.wrkdir),
             "timeout_seconds": config.timeout_seconds,
+            "compile_mode": compile_mode,
         },
         "manifest": manifest,
         "experiments": experiments,
+        "artifact_retention": {
+            "status": "enabled" if retain_artifacts else "disabled",
+            "root": artifact_root.name if retain_artifacts else None,
+            "claim": "Retained R-code and segment evidence are audit artifacts; R-code is never executed.",
+        },
     }
 
 
@@ -1279,6 +1338,99 @@ def _retain_file(source: Path, destination: Path, root: Path) -> dict[str, objec
         "size": len(data),
         "sha256": sha256(data).hexdigest(),
     }
+
+
+def run_opcode_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint opcode-shape holdouts with retained audit artifacts."""
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=OPCODE_HOLDOUT_EXPERIMENTS,
+        manifest_format="controlled-abl-opcode-holdouts-v1",
+        manifest_claim="Disjoint opcode-shape holdouts; not recovered output.",
+    )
+
+
+def run_opcode_boundary_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile boundary-oriented REPEAT holdouts without assigning semantics."""
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+        manifest_format="controlled-abl-opcode-boundary-holdouts-v1",
+        manifest_claim="Boundary-oriented REPEAT holdouts; not recovered output.",
+    )
+
+
+def _run_opcode_count_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    experiments: tuple[ControlledExperiment, ...],
+    phase: str,
+    compile_mode: str,
+    corpus_directory: Path,
+) -> dict[str, object]:
+    return run_openedge_experiments(
+        output_directory,
+        config,
+        corpus_directory=corpus_directory,
+        retain_artifacts=True,
+        experiments=experiments,
+        manifest_format=f"controlled-abl-opcode-count-{phase}-v1",
+        manifest_claim=f"Count-discrimination {phase} matrix; not recovered output.",
+        compile_mode=compile_mode,
+    )
+
+
+def run_opcode_count_derivation_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile count-axis derivation pairs with retained audit artifacts."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_DERIVATION_EXPERIMENTS,
+        phase="derivation",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
+
+
+def run_opcode_count_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    compile_mode: str = "normal",
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Compile disjoint count-axis holdouts with retained audit artifacts."""
+    return _run_opcode_count_experiments(
+        output_directory,
+        config,
+        experiments=OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
+        phase="holdout",
+        compile_mode=compile_mode,
+        corpus_directory=corpus_directory,
+    )
 
 
 def _retain_instruction_artifacts(

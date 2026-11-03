@@ -4,12 +4,17 @@ import tempfile
 import unittest
 
 from progress_decompiler.samples import (
+    OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+    OPCODE_COUNT_DERIVATION_EXPERIMENTS,
+    OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
+    OPCODE_HOLDOUT_EXPERIMENTS,
     write_assign_instruction_experiments,
     write_assign_instruction_holdouts,
     compare_compiled_samples,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
     write_controlled_samples,
+    write_controlled_experiments,
     write_stability_experiments,
 )
 
@@ -26,6 +31,113 @@ class ControlledSampleTests(unittest.TestCase):
         self.assertEqual(4, len(manifest["samples"]))
         self.assertIn("ação", assign_source)
         self.assertTrue(all(item["source_sha256"] for item in manifest["samples"]))
+
+    def test_opcode_experiments_prepend_fixed_control_procedure(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "opcode"
+            manifest = write_controlled_experiments(output)
+            source = (output / "baseline" / "assign.p").read_text(encoding="cp850")
+
+        self.assertEqual("FixedExperimentControl", manifest["fixed_control_procedure"])
+        self.assertTrue(source.startswith("PROCEDURE FixedExperimentControl:"))
+        self.assertIn("PROCEDURE ExperimentAssign:", source)
+
+    def test_opcode_holdout_manifest_keeps_target_and_controls_disjoint(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "holdout"
+            manifest = write_controlled_experiments(
+                output,
+                experiments=OPCODE_HOLDOUT_EXPERIMENTS,
+                manifest_format="controlled-abl-opcode-holdouts-v1",
+            )
+
+        self.assertEqual("controlled-abl-opcode-holdouts-v1", manifest["format"])
+        self.assertEqual(
+            {
+                "repeat_loop_holdout",
+                "comment_control_holdout",
+                "procedure_name_control_holdout",
+            },
+            {item["identifier"] for item in manifest["experiments"]},
+        )
+
+    def test_opcode_holdout_target_keeps_derivation_name_width(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "holdout"
+            write_controlled_experiments(
+                output,
+                experiments=OPCODE_HOLDOUT_EXPERIMENTS,
+                manifest_format="controlled-abl-opcode-holdouts-v1",
+            )
+            source = (output / "variant" / "repeat_loop.p").read_text(encoding="cp850")
+            baseline_exists = (output / "baseline" / "repeat_loop.p").is_file()
+            stale_name_exists = (output / "baseline" / "repeat_loop_holdout.p").exists()
+
+        procedure_name = "ExperimentRepeatLoop"
+        self.assertEqual(20, len(procedure_name))
+        self.assertIn(f"PROCEDURE {procedure_name}:", source)
+        self.assertIn("end procedure.", source)
+        self.assertTrue(baseline_exists)
+        self.assertFalse(stale_name_exists)
+
+    def test_opcode_boundary_holdout_manifest_keeps_axes_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "boundary-holdout"
+            manifest = write_controlled_experiments(
+                output,
+                experiments=OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS,
+                manifest_format="controlled-abl-opcode-boundary-holdouts-v1",
+            )
+
+        self.assertEqual("controlled-abl-opcode-boundary-holdouts-v1", manifest["format"])
+        self.assertEqual(
+            {
+                "repeat_count_holdout",
+                "repeat_body_control_holdout",
+                "repeat_count_step_holdout",
+                "repeat_header_option_holdout",
+                "repeat_comment_control_holdout",
+                "repeat_name_control_holdout",
+            },
+            {item["identifier"] for item in manifest["experiments"]},
+        )
+
+    def test_opcode_boundary_name_control_keeps_name_width_equal(self) -> None:
+        experiment = next(
+            item for item in OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS
+            if item.identifier == "repeat_name_control_holdout"
+        )
+        baseline_name = "BoundaryRepeatNameAlpha"
+        variant_name = "BoundaryRepeatNameBravo"
+        self.assertEqual(len(baseline_name), len(variant_name))
+        self.assertIn(f"PROCEDURE {baseline_name}:", experiment.baseline_source)
+        self.assertIn(f"PROCEDURE {variant_name}:", experiment.variant_source)
+
+    def test_opcode_count_matrix_separates_axes_and_controls(self) -> None:
+        derivation_ids = {item.identifier for item in OPCODE_COUNT_DERIVATION_EXPERIMENTS}
+        holdout_ids = {item.identifier for item in OPCODE_COUNT_HOLDOUT_EXPERIMENTS}
+        self.assertEqual(9, len(derivation_ids))
+        self.assertEqual(6, len(holdout_ids))
+        self.assertTrue(derivation_ids.isdisjoint(holdout_ids))
+        self.assertTrue(any("nested" in item.construct for item in OPCODE_COUNT_DERIVATION_EXPERIMENTS))
+        self.assertEqual(
+            {
+                "count_comment_control_holdout",
+                "count_whitespace_control_holdout",
+                "count_name_control_holdout",
+            },
+            {item.identifier for item in OPCODE_COUNT_HOLDOUT_EXPERIMENTS if "control" in item.identifier},
+        )
+        name_control = next(
+            item for item in OPCODE_COUNT_HOLDOUT_EXPERIMENTS
+            if item.identifier == "count_name_control_holdout"
+        )
+        self.assertEqual(
+            len("CountNameHoldoutAlpha"),
+            len("CountNameHoldoutBravo"),
+        )
+        self.assertIn("CountNameHoldoutAlpha", name_control.baseline_source)
+        self.assertIn("CountNameHoldoutBravo", name_control.variant_source)
 
     def test_comparison_requires_compiled_input_and_keeps_structural_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
