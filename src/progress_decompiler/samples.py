@@ -104,6 +104,7 @@ class ControlledExperiment:
     procedure_name: str
     baseline_source: str
     variant_source: str
+    source_stem: str | None = None
 
 
 EXPERIMENTS = (
@@ -167,6 +168,558 @@ EXPERIMENTS = (
             "END PROCEDURE.\r\n"
         ),
     ),
+    ControlledExperiment(
+        identifier="repeat_loop",
+        construct="REPEAT loop",
+        procedure_name="ExperimentRepeatLoop",
+        baseline_source=(
+            "/* Controlled baseline: REPEAT loop experiment. */\r\n"
+            "PROCEDURE ExperimentRepeatLoop:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: REPEAT loop experiment. */\r\n"
+            "PROCEDURE ExperimentRepeatLoop:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="do_while",
+        construct="DO WHILE",
+        procedure_name="ExperimentDoWhile",
+        baseline_source=(
+            "/* Controlled baseline: DO WHILE experiment. */\r\n"
+            "DEFINE VARIABLE loopIndex AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentDoWhile:\r\n"
+            "  ASSIGN loopIndex = 0.\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: DO WHILE experiment. */\r\n"
+            "DEFINE VARIABLE loopIndex AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentDoWhile:\r\n"
+            "  ASSIGN loopIndex = 0.\r\n"
+            "  DO WHILE loopIndex < 1:\r\n"
+            "    ASSIGN loopIndex = loopIndex + 1.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="case",
+        construct="CASE",
+        procedure_name="ExperimentCase",
+        baseline_source=(
+            "/* Controlled baseline: CASE experiment. */\r\n"
+            "DEFINE VARIABLE caseValue AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentCase:\r\n"
+            "  ASSIGN caseValue = 1.\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: CASE experiment. */\r\n"
+            "DEFINE VARIABLE caseValue AS INTEGER NO-UNDO.\r\n"
+            "PROCEDURE ExperimentCase:\r\n"
+            "  ASSIGN caseValue = 1.\r\n"
+            "  CASE caseValue:\r\n"
+            "    WHEN 1 THEN MESSAGE \"one\".\r\n"
+            "    OTHERWISE MESSAGE \"other\".\r\n"
+            "  END CASE.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="run_procedure",
+        construct="RUN procedure",
+        procedure_name="ExperimentRun",
+        baseline_source=(
+            "/* Controlled baseline: RUN procedure experiment. */\r\n"
+            "PROCEDURE ExperimentRun:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+            "PROCEDURE ExperimentRunCallee:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: RUN procedure experiment. */\r\n"
+            "PROCEDURE ExperimentRun:\r\n"
+            "  RUN ExperimentRunCallee.\r\n"
+            "END PROCEDURE.\r\n"
+            "PROCEDURE ExperimentRunCallee:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="internal_function",
+        construct="internal FUNCTION",
+        procedure_name="ExperimentFunction",
+        baseline_source=(
+            "/* Controlled baseline: internal FUNCTION experiment. */\r\n"
+            "FUNCTION AddOne RETURNS INTEGER (inputValue AS INTEGER):\r\n"
+            "  RETURN inputValue + 1.\r\n"
+            "END FUNCTION.\r\n"
+            "PROCEDURE ExperimentFunction:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: internal FUNCTION experiment. */\r\n"
+            "FUNCTION AddOne RETURNS INTEGER (inputValue AS INTEGER):\r\n"
+            "  RETURN inputValue + 1.\r\n"
+            "END FUNCTION.\r\n"
+            "PROCEDURE ExperimentFunction:\r\n"
+            "  DEFINE VARIABLE functionValue AS INTEGER NO-UNDO.\r\n"
+            "  ASSIGN functionValue = AddOne(1).\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="for_each_temp_table",
+        construct="FOR EACH temp-table",
+        procedure_name="ExperimentForEach",
+        baseline_source=(
+            "/* Controlled baseline: FOR EACH temp-table experiment. */\r\n"
+            "DEFINE TEMP-TABLE ttSample NO-UNDO\r\n"
+            "  FIELD sampleValue AS INTEGER.\r\n"
+            "PROCEDURE ExperimentForEach:\r\n"
+            "  CREATE ttSample.\r\n"
+            "  ASSIGN ttSample.sampleValue = 1.\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: FOR EACH temp-table experiment. */\r\n"
+            "DEFINE TEMP-TABLE ttSample NO-UNDO\r\n"
+            "  FIELD sampleValue AS INTEGER.\r\n"
+            "PROCEDURE ExperimentForEach:\r\n"
+            "  CREATE ttSample.\r\n"
+            "  ASSIGN ttSample.sampleValue = 1.\r\n"
+            "  FOR EACH ttSample:\r\n"
+            "    MESSAGE ttSample.sampleValue.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="do_transaction",
+        construct="DO TRANSACTION",
+        procedure_name="ExperimentTransaction",
+        baseline_source=(
+            "/* Controlled baseline: DO TRANSACTION experiment. */\r\n"
+            "PROCEDURE ExperimentTransaction:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: DO TRANSACTION experiment. */\r\n"
+            "PROCEDURE ExperimentTransaction:\r\n"
+            "  DO TRANSACTION ON ERROR UNDO, LEAVE:\r\n"
+            "    MESSAGE \"transaction\".\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="message",
+        construct="MESSAGE",
+        procedure_name="ExperimentMessage",
+        baseline_source=(
+            "/* Controlled baseline: MESSAGE experiment. */\r\n"
+            "PROCEDURE ExperimentMessage:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: MESSAGE experiment. */\r\n"
+            "PROCEDURE ExperimentMessage:\r\n"
+            "  MESSAGE \"message\".\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+)
+
+
+OPCODE_HOLDOUT_EXPERIMENTS = (
+    ControlledExperiment(
+        identifier="repeat_loop_holdout",
+        construct="REPEAT loop holdout",
+        procedure_name="ExperimentRepeatLoop",
+        source_stem="repeat_loop",
+        baseline_source=(
+            "/* Controlled baseline: REPEAT loop experiment. */\r\n"
+            "PROCEDURE ExperimentRepeatLoop:\r\n"
+            "  RETURN.\r\n"
+            "end procedure.\r\n"
+        ),
+        variant_source=(
+            "/* Controlled variant: REPEAT loop experiment. */\r\n"
+            "PROCEDURE ExperimentRepeatLoop:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "end procedure.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="comment_control_holdout",
+        construct="comment control holdout",
+        procedure_name="HoldoutCommentControl",
+        baseline_source=(
+            "/* Holdout comment control A. */\r\n"
+            "PROCEDURE HoldoutCommentControl:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Holdout comment control B. */\r\n"
+            "PROCEDURE HoldoutCommentControl:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="procedure_name_control_holdout",
+        construct="procedure name control holdout",
+        procedure_name="HoldoutNameAlpha",
+        baseline_source=(
+            "/* Holdout procedure name control. */\r\n"
+            "PROCEDURE HoldoutNameAlpha:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Holdout procedure name control. */\r\n"
+            "PROCEDURE HoldoutNameBeta:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+)
+
+
+OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS = (
+    ControlledExperiment(
+        identifier="repeat_count_holdout",
+        construct="REPEAT count holdout",
+        procedure_name="BoundaryRepeatCount",
+        baseline_source=(
+            "/* Boundary repeat count holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatCount:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat count holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatCount:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="repeat_body_control_holdout",
+        construct="REPEAT body control holdout",
+        procedure_name="BoundaryRepeatBody",
+        baseline_source=(
+            "/* Boundary repeat body control holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatBody:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat body control holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatBody:\r\n"
+            "  REPEAT:\r\n"
+            "    NEXT.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="repeat_count_step_holdout",
+        construct="REPEAT count step holdout",
+        procedure_name="BoundaryRepeatCountStep",
+        baseline_source=(
+            "/* Boundary repeat count step holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatCountStep:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat count step holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatCountStep:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="repeat_header_option_holdout",
+        construct="REPEAT header option holdout",
+        procedure_name="BoundaryRepeatHeader",
+        baseline_source=(
+            "/* Boundary repeat header option holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatHeader:\r\n"
+            "  REPEAT:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat header option holdout. */\r\n"
+            "PROCEDURE BoundaryRepeatHeader:\r\n"
+            "  REPEAT ON ERROR UNDO, LEAVE:\r\n"
+            "    LEAVE.\r\n"
+            "  END.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="repeat_comment_control_holdout",
+        construct="REPEAT comment control holdout",
+        procedure_name="BoundaryRepeatComment",
+        baseline_source=(
+            "/* Boundary repeat comment control A. */\r\n"
+            "PROCEDURE BoundaryRepeatComment:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat comment control B. */\r\n"
+            "PROCEDURE BoundaryRepeatComment:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+    ControlledExperiment(
+        identifier="repeat_name_control_holdout",
+        construct="REPEAT procedure name control holdout",
+        procedure_name="BoundaryRepeatNameAlpha",
+        baseline_source=(
+            "/* Boundary repeat procedure name control. */\r\n"
+            "PROCEDURE BoundaryRepeatNameAlpha:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+        variant_source=(
+            "/* Boundary repeat procedure name control. */\r\n"
+            "PROCEDURE BoundaryRepeatNameBravo:\r\n"
+            "  RETURN.\r\n"
+            "END PROCEDURE.\r\n"
+        ),
+    ),
+)
+
+
+_COUNT_DECLARATION = "DEFINE VARIABLE sampleValue AS INTEGER NO-UNDO.\r\n"
+_REPEAT_ONE = "  REPEAT:\r\n    LEAVE.\r\n  END.\r\n"
+_REPEAT_TWO = _REPEAT_ONE + _REPEAT_ONE
+_REPEAT_THREE = _REPEAT_TWO + _REPEAT_ONE
+_REPEAT_NESTED = (
+    "  REPEAT:\r\n"
+    "    REPEAT:\r\n"
+    "      LEAVE.\r\n"
+    "    END.\r\n"
+    "    LEAVE.\r\n"
+    "  END.\r\n"
+)
+_DO_ONE = "  DO:\r\n    LEAVE.\r\n  END.\r\n"
+_DO_TWO = _DO_ONE + _DO_ONE
+_DO_NESTED = (
+    "  DO:\r\n"
+    "    DO:\r\n"
+    "      LEAVE.\r\n"
+    "    END.\r\n"
+    "    LEAVE.\r\n"
+    "  END.\r\n"
+)
+_ASSIGN_ONE = "  ASSIGN sampleValue = 1.\r\n"
+_ASSIGN_TWO = _ASSIGN_ONE + "  ASSIGN sampleValue = 2.\r\n"
+
+
+def _count_source(procedure_name: str, body: str, comment: str) -> str:
+    return (
+        f"/* {comment} */\r\n"
+        + _COUNT_DECLARATION
+        + f"PROCEDURE {procedure_name}:\r\n"
+        + body
+        + "END PROCEDURE.\r\n"
+    )
+
+
+def _count_experiment(
+    identifier: str,
+    construct: str,
+    procedure_name: str,
+    baseline_body: str,
+    variant_body: str,
+    *,
+    variant_procedure_name: str | None = None,
+    baseline_comment: str | None = None,
+    variant_comment: str | None = None,
+) -> ControlledExperiment:
+    comment = baseline_comment or f"Count matrix {identifier}."
+    return ControlledExperiment(
+        identifier=identifier,
+        construct=construct,
+        procedure_name=procedure_name,
+        baseline_source=_count_source(procedure_name, baseline_body, comment),
+        variant_source=_count_source(
+            variant_procedure_name or procedure_name,
+            variant_body,
+            variant_comment or comment,
+        ),
+    )
+
+
+OPCODE_COUNT_DERIVATION_EXPERIMENTS = (
+    _count_experiment(
+        "repeat_count_0_1_derivation",
+        "REPEAT count zero to one derivation",
+        "CountRepeatDerivation",
+        "",
+        _REPEAT_ONE,
+    ),
+    _count_experiment(
+        "repeat_count_1_2_derivation",
+        "REPEAT count one to two derivation",
+        "CountRepeatDerivation",
+        _REPEAT_ONE,
+        _REPEAT_TWO,
+    ),
+    _count_experiment(
+        "repeat_count_2_3_derivation",
+        "REPEAT count two to three derivation",
+        "CountRepeatDerivation",
+        _REPEAT_TWO,
+        _REPEAT_THREE,
+    ),
+    _count_experiment(
+        "repeat_sequential_nested_derivation",
+        "REPEAT sequential to nested derivation",
+        "CountRepeatDerivation",
+        _REPEAT_TWO,
+        _REPEAT_NESTED,
+    ),
+    _count_experiment(
+        "do_count_0_1_derivation",
+        "DO count zero to one derivation",
+        "CountDoDerivation",
+        "",
+        _DO_ONE,
+    ),
+    _count_experiment(
+        "do_count_1_2_derivation",
+        "DO count one to two derivation",
+        "CountDoDerivation",
+        _DO_ONE,
+        _DO_TWO,
+    ),
+    _count_experiment(
+        "do_sequential_nested_derivation",
+        "DO sequential to nested derivation",
+        "CountDoDerivation",
+        _DO_TWO,
+        _DO_NESTED,
+    ),
+    _count_experiment(
+        "assign_count_0_1_derivation",
+        "ASSIGN count zero to one derivation",
+        "CountAssignDerivation",
+        "",
+        _ASSIGN_ONE,
+    ),
+    _count_experiment(
+        "assign_count_1_2_derivation",
+        "ASSIGN count one to two derivation",
+        "CountAssignDerivation",
+        _ASSIGN_ONE,
+        _ASSIGN_TWO,
+    ),
+)
+
+
+OPCODE_COUNT_HOLDOUT_EXPERIMENTS = (
+    _count_experiment(
+        "repeat_count_1_2_holdout",
+        "REPEAT count one to two holdout",
+        "CountRepeatHoldout",
+        _REPEAT_ONE,
+        _REPEAT_TWO,
+    ),
+    _count_experiment(
+        "do_count_1_2_holdout",
+        "DO count one to two holdout",
+        "CountDoHoldout",
+        _DO_ONE,
+        _DO_TWO,
+    ),
+    _count_experiment(
+        "assign_count_1_2_holdout",
+        "ASSIGN count one to two holdout",
+        "CountAssignHoldout",
+        _ASSIGN_ONE,
+        _ASSIGN_TWO,
+    ),
+    _count_experiment(
+        "count_comment_control_holdout",
+        "count comment control holdout",
+        "CountCommentHoldout",
+        "  RETURN.\r\n",
+        "  RETURN.\r\n",
+        baseline_comment="Count control A.",
+        variant_comment="Count control B.",
+    ),
+    _count_experiment(
+        "count_whitespace_control_holdout",
+        "count whitespace control holdout",
+        "CountWhitespaceHoldout",
+        "  RETURN.\r\n",
+        "    RETURN.\r\n",
+    ),
+    _count_experiment(
+        "count_name_control_holdout",
+        "count procedure name control holdout",
+        "CountNameHoldoutAlpha",
+        "  RETURN.\r\n",
+        "  RETURN.\r\n",
+        variant_procedure_name="CountNameHoldoutBravo",
+    ),
+)
+
+
+_FIXED_EXPERIMENT_CONTROL = (
+    "PROCEDURE FixedExperimentControl:\r\n"
+    "  RETURN.\r\n"
+    "END PROCEDURE.\r\n"
 )
 
 
@@ -600,6 +1153,9 @@ def write_controlled_experiments(
     output_directory: Path,
     *,
     corpus_directory: Path = Path("referencias"),
+    experiments: tuple[ControlledExperiment, ...] | None = None,
+    manifest_format: str = "controlled-abl-experiments-v1",
+    manifest_claim: str = "Paired inputs for controlled compilation; not recovered output.",
 ) -> dict[str, object]:
     """Write paired baseline/variant sources; compilation remains opt-in."""
     assert_safe_output_directory(output_directory, corpus_directory)
@@ -607,28 +1163,33 @@ def write_controlled_experiments(
     variant_directory = output_directory / "variant"
     baseline_directory.mkdir(parents=True, exist_ok=True)
     variant_directory.mkdir(parents=True, exist_ok=True)
-    experiments: list[dict[str, str]] = []
-    for experiment in EXPERIMENTS:
-        baseline = baseline_directory / f"{experiment.identifier}.p"
-        variant = variant_directory / f"{experiment.identifier}.p"
-        write_reconstructed_source(baseline, experiment.baseline_source)
-        write_reconstructed_source(variant, experiment.variant_source)
-        experiments.append(
+    experiment_set = EXPERIMENTS if experiments is None else experiments
+    manifest_experiments: list[dict[str, str]] = []
+    for experiment in experiment_set:
+        baseline_source = _FIXED_EXPERIMENT_CONTROL + experiment.baseline_source
+        variant_source = _FIXED_EXPERIMENT_CONTROL + experiment.variant_source
+        source_stem = experiment.source_stem or experiment.identifier
+        baseline = baseline_directory / f"{source_stem}.p"
+        variant = variant_directory / f"{source_stem}.p"
+        write_reconstructed_source(baseline, baseline_source)
+        write_reconstructed_source(variant, variant_source)
+        manifest_experiments.append(
             {
                 "identifier": experiment.identifier,
                 "construct": experiment.construct,
                 "procedure_name": experiment.procedure_name,
                 "baseline_source": f"baseline/{baseline.name}",
                 "variant_source": f"variant/{variant.name}",
-                "baseline_sha256": _source_sha256(experiment.baseline_source),
-                "variant_sha256": _source_sha256(experiment.variant_source),
+                "baseline_sha256": _source_sha256(baseline_source),
+                "variant_sha256": _source_sha256(variant_source),
             }
         )
     manifest = {
-        "format": "controlled-abl-experiments-v1",
+        "format": manifest_format,
         "source_encoding": "cp850",
-        "claim": "Paired inputs for controlled compilation; not recovered output.",
-        "experiments": experiments,
+        "claim": manifest_claim,
+        "fixed_control_procedure": "FixedExperimentControl",
+        "experiments": manifest_experiments,
     }
     _write_manifest(output_directory, manifest)
     return manifest
