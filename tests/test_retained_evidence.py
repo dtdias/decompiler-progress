@@ -9,52 +9,204 @@ from progress_decompiler.segments import RCODE_MAGIC, segment_byte_evidence
 
 
 class RetainedEvidenceTests(unittest.TestCase):
-    def test_candidate_location_requires_same_range_across_observations(self) -> None:
+    @staticmethod
+    def _range(range_id: str, size: int) -> dict[str, object]:
+        return {
+            "range_id": range_id,
+            "kind": "action_code" if range_id == "directory:1" else "procedure_segment_43",
+            "source": "table",
+            "rule": "segment_directory_entry_v1",
+            "confidence": "structural",
+            "offset": 0,
+            "end_exclusive": size,
+        }
+
+    def test_candidate_location_maps_both_sides_and_rejects_range_disagreement(self) -> None:
         field = {
             "comparison_id": "comparison",
             "mode": "normal",
             "locator": {
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "left_gap_length_bytes": 2,
+                "right_gap_length_bytes": 1,
                 "derivation_observed_span": {
-                    "left_start": 10,
-                    "left_end_exclusive": 12,
+                    "left_start": 2,
+                    "left_end_exclusive": 4,
+                    "right_start": 2,
+                    "right_end_exclusive": 3,
                 }
             },
         }
         manifest = {
             "comparisons": [{
                 "comparison_id": "comparison",
-                "left_case": "case",
+                "left_case": "left",
+                "right_case": "right",
             }]
+        }
+        raw = {
+            "normal": {
+                "left": [b"AB12CD", b"XXAB12CD"],
+                "right": [b"ABXCD", b"YABXCD"],
+            }
         }
         ranges = {
             "normal": {
-                "case": [[
-                    {
-                        "range_id": "directory:1",
-                        "kind": "action_code",
-                        "source": "table",
-                        "offset": 0,
-                        "end_exclusive": 20,
-                    }
-                ], [
-                    {
-                        "range_id": "directory:43",
-                        "kind": "procedure_segment_43",
-                        "source": "table",
-                        "offset": 0,
-                        "end_exclusive": 20,
-                    }
-                ]]
+                "left": [
+                    [self._range("directory:1", 6)],
+                    [self._range("directory:43", 8)],
+                ],
+                "right": [
+                    [self._range("directory:1", 5)],
+                    [self._range("directory:1", 6)],
+                ],
             }
         }
 
-        result = _candidate_location(field, manifest, ranges)
+        result = _candidate_location(field, manifest, raw, ranges)
 
         self.assertEqual("ambiguous", result["status"])
         self.assertEqual(
             "candidate-range-identity-disagrees-across-observations",
-            result["reason"],
+            result["left"]["reason"],
         )
+        self.assertEqual("covered", result["right"]["status"])
+        self.assertEqual([2, 3], [
+            result["right"]["observations"][0]["span"]["start"],
+            result["right"]["observations"][1]["span"]["start"],
+        ])
+
+    def test_candidate_location_rejects_empty_and_out_of_bounds_spans(self) -> None:
+        field = {
+            "comparison_id": "comparison",
+            "mode": "normal",
+            "locator": {
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "gap_length_bytes": 2,
+                "derivation_observed_span": {
+                    "left_start": 2,
+                    "left_end_exclusive": 2,
+                    "right_start": 2,
+                    "right_end_exclusive": 4,
+                },
+            },
+        }
+        manifest = {
+            "comparisons": [{
+                "comparison_id": "comparison",
+                "left_case": "left",
+                "right_case": "right",
+            }]
+        }
+        raw = {"normal": {"left": [b"AB12CD"], "right": [b"AB12CD"]}}
+        ranges = {
+            "normal": {
+                "left": [[self._range("directory:1", 6)]],
+                "right": [[self._range("directory:1", 6)]],
+            }
+        }
+
+        result = _candidate_location(field, manifest, raw, ranges)
+
+        self.assertEqual("unknown", result["status"])
+        self.assertEqual("candidate-span-invalid", result["left"]["reason"])
+
+        field["locator"]["derivation_observed_span"]["left_start"] = 2
+        field["locator"]["derivation_observed_span"]["left_end_exclusive"] = 4
+        field["locator"]["derivation_observed_span"]["right_start"] = 2
+        field["locator"]["derivation_observed_span"]["right_end_exclusive"] = 8
+
+        result = _candidate_location(field, manifest, raw, ranges)
+
+        self.assertEqual("unknown", result["status"])
+        self.assertEqual("candidate-span-out-of-bounds", result["right"]["reason"])
+
+    def test_candidate_location_requires_expected_observation_count(self) -> None:
+        field = {
+            "comparison_id": "comparison",
+            "mode": "normal",
+            "locator": {
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "gap_length_bytes": 2,
+                "derivation_observed_span": {
+                    "left_start": 2,
+                    "left_end_exclusive": 4,
+                    "right_start": 2,
+                    "right_end_exclusive": 4,
+                },
+            },
+        }
+        manifest = {
+            "comparisons": [{
+                "comparison_id": "comparison",
+                "left_case": "left",
+                "right_case": "right",
+            }]
+        }
+        raw = {"normal": {"left": [b"AB12CD"], "right": [b"AB34CD"]}}
+        ranges = {
+            "normal": {
+                "left": [[self._range("directory:1", 6)]],
+                "right": [[self._range("directory:1", 6)]],
+            }
+        }
+
+        result = _candidate_location(
+            field,
+            manifest,
+            raw,
+            ranges,
+            {("normal", "left"): 2, ("normal", "right"): 2},
+        )
+
+        self.assertEqual("unknown", result["status"])
+        self.assertEqual("candidate-observation-count-incomplete", result["left"]["reason"])
+
+    def test_candidate_location_rejects_canonical_and_range_bounds_mismatch(self) -> None:
+        field = {
+            "comparison_id": "comparison",
+            "mode": "normal",
+            "locator": {
+                "before_hex": "4142",
+                "after_hex": "4344",
+                "gap_length_bytes": 2,
+                "derivation_observed_span": {
+                    "left_start": 1,
+                    "left_end_exclusive": 3,
+                    "right_start": 2,
+                    "right_end_exclusive": 4,
+                },
+            },
+        }
+        manifest = {
+            "comparisons": [{
+                "comparison_id": "comparison",
+                "left_case": "left",
+                "right_case": "right",
+            }]
+        }
+        raw = {"normal": {"left": [b"AB12CD"], "right": [b"AB12CD"]}}
+        ranges = {
+            "normal": {
+                "left": [[self._range("directory:1", 99)]],
+                "right": [[self._range("directory:1", 6)]],
+            }
+        }
+
+        result = _candidate_location(field, manifest, raw, ranges)
+
+        self.assertEqual("unknown", result["status"])
+        self.assertEqual("candidate-canonical-span-mismatch", result["left"]["reason"])
+
+        field["locator"]["derivation_observed_span"]["left_start"] = 2
+        field["locator"]["derivation_observed_span"]["left_end_exclusive"] = 4
+        result = _candidate_location(field, manifest, raw, ranges)
+
+        self.assertEqual("unknown", result["status"])
+        self.assertEqual("candidate-range-out-of-bounds", result["left"]["reason"])
 
     @staticmethod
     def _rcode() -> bytes:
@@ -120,6 +272,24 @@ class RetainedEvidenceTests(unittest.TestCase):
         report_path.write_text(json.dumps(report), encoding="utf-8")
         return report_path
 
+    @staticmethod
+    def _declare_contract(report_path: Path, *, repeats: int = 10) -> None:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["modes"] = ["normal"]
+        report["batches"] = 1
+        report["repeats_per_batch"] = repeats
+        report["manifest"]["compile_modes"] = ["normal"]
+        report["manifest"]["cases"] = [{"case_id": "program", "axis": "synthetic"}]
+        template = report["runs"][0]
+        report["runs"] = []
+        for repeat in range(1, repeats + 1):
+            run = dict(template)
+            run["batch"] = 1
+            run["repeat"] = repeat
+            run["slot_id"] = f"normal/batch-1/repeat-{repeat}/program"
+            report["runs"].append(run)
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+
     def test_revalidates_current_report_schema(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -130,6 +300,7 @@ class RetainedEvidenceTests(unittest.TestCase):
         self.assertTrue(result["complete"])
         self.assertEqual("exact", result["compatibility_policy"])
         self.assertEqual({"normal": 1}, result["runs"]["modes"])
+        self.assertEqual(1, result["runs"]["admitted"])
         self.assertEqual({"expected": 1, "checked": 1}, result["sidecars"])
         self.assertEqual({"observed": 1}, result["segment_evidence"]["statuses"])
 
@@ -158,6 +329,148 @@ class RetainedEvidenceTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertTrue(any(item["reason"] == "sha256-mismatch" for item in result["errors"]))
         self.assertTrue(any(item["reason"] == "segment-evidence-mismatch" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_missing_segment_evidence_is_not_admitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"][0].pop("segment_evidence")
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "stored-segment-evidence-missing" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_declared_contract_admits_exact_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(
+            {"expected": 10, "checked": 10, "admitted": 10, "modes": {"normal": 10}},
+            result["runs"],
+        )
+
+    def test_declared_contract_rejects_duplicate_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"].append(dict(report["runs"][0]))
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "declared-slot-duplicate" for item in result["errors"]))
+        self.assertEqual(10, result["runs"]["admitted"])
+
+    def test_declared_contract_rejects_missing_slot_and_unadmitted_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"] = report["runs"][:1]
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            (root / "raw-artifacts" / "normal" / "program.r").write_bytes(
+                self._rcode()[:-1]
+            )
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        reasons = {item["reason"] for item in result["errors"]}
+        self.assertIn("declared-slots-missing", reasons)
+        self.assertIn("declared-slots-not-admitted", reasons)
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_declared_contract_rejects_invalid_declaration_without_admission(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["modes"] = ["normal"]
+            report["batches"] = 1
+            report["manifest"]["cases"] = []
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "declared-slot-contract-invalid" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_declared_contract_rejects_slot_id_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"][0]["slot_id"] = "normal/wrong-slot"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "declared-slot-id-mismatch" for item in result["errors"]))
+        self.assertEqual(9, result["runs"]["admitted"])
+
+    def test_declared_contract_rejects_unexpected_coordinates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"][0]["batch"] = 2
+            report["runs"][0]["slot_id"] = "normal/batch-2/repeat-1/program"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "declared-slot-unexpected" for item in result["errors"]))
+        self.assertEqual(9, result["runs"]["admitted"])
+
+    def test_sidecar_hash_mismatch_is_not_admitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            (root / "raw-artifacts" / "normal" / "program.listing").write_bytes(b"TAMPERED\n")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "sha256-mismatch" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_missing_sidecar_record_is_not_admitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"][0]["artifacts"].pop("sidecars")
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "sidecar-record-missing" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
+
+    def test_missing_declared_case_is_not_admitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = self._write_fixture(root)
+            self._declare_contract(report_path)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["runs"] = []
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = revalidate_retained_assign_report(report_path, artifact_root=root)
+
+        self.assertFalse(result["complete"])
+        self.assertTrue(any(item["reason"] == "declared-slots-missing" for item in result["errors"]))
+        self.assertEqual(0, result["runs"]["admitted"])
 
     def test_rejects_artifact_path_escape(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
