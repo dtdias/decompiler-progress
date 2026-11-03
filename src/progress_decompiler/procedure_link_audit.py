@@ -14,6 +14,7 @@ from .procedure_links import (
     procedure_code_links_as_dict,
 )
 from .procedure_records import parse_proc_records, records_as_dict
+from .retained_evidence import _declared_observation_contract
 from .segments import parse_segments_from_bytes, verified_segment_ranges
 
 
@@ -64,6 +65,26 @@ def audit_retained_procedure_links(
         raise ValueError(f"retained artifact root is not a directory: {artifact_root}")
 
     errors: list[dict[str, object]] = []
+    contract = _declared_observation_contract(report)
+    contract_available = contract.get("available") is True
+    contract_reason = contract.get("reason")
+    contract_invalid = not contract_available and contract_reason != "not-declared"
+    if contract_invalid:
+        errors.append(
+            {
+                "label": "matrix",
+                "reason": "declared-slot-contract-invalid",
+                "detail": contract_reason,
+            }
+        )
+    expected_slots = set(contract.get("expected_slots", set())) if contract_available else set()
+    expected_runs = (
+        int(contract["expected_run_count"])
+        if contract_available
+        else len(report["runs"])
+    )
+    seen_slots: set[tuple[str, str, int, int]] = set()
+    admitted_slots: set[tuple[str, str, int, int]] = set()
     run_reports: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
     relation_counts: Counter[str] = Counter()
@@ -71,6 +92,7 @@ def audit_retained_procedure_links(
     procedure_counts: Counter[str] = Counter()
     checked = 0
     admitted = 0
+    rejected = 0
 
     for index, run in enumerate(report["runs"]):
         label = str(run.get("slot_id", f"run[{index}]")) if isinstance(run, dict) else f"run[{index}]"
@@ -85,9 +107,55 @@ def audit_retained_procedure_links(
             "segment_ranges": [],
         }
         run_errors: list[dict[str, object]] = []
+        run_valid = True
+        slot_key: tuple[str, str, int, int] | None = None
         try:
             if not isinstance(run, dict):
                 raise ValueError("run is not an object")
+            if contract_available:
+                mode = run.get("mode")
+                case_id = run.get("case_id")
+                batch = run.get("batch")
+                repeat = run.get("repeat")
+                if (
+                    not isinstance(mode, str)
+                    or not isinstance(case_id, str)
+                    or not isinstance(batch, int)
+                    or isinstance(batch, bool)
+                    or not isinstance(repeat, int)
+                    or isinstance(repeat, bool)
+                ):
+                    run_errors.append({"reason": "declared-slot-coordinates-invalid"})
+                    run_valid = False
+                else:
+                    slot_key = (mode, case_id, batch, repeat)
+                    if slot_key not in expected_slots:
+                        run_errors.append(
+                            {
+                                "reason": "declared-slot-unexpected",
+                                "slot": list(slot_key),
+                            }
+                        )
+                        run_valid = False
+                    if slot_key in seen_slots:
+                        run_errors.append(
+                            {
+                                "reason": "declared-slot-duplicate",
+                                "slot": list(slot_key),
+                            }
+                        )
+                        run_valid = False
+                    seen_slots.add(slot_key)
+                    expected_slot_id = f"{mode}/batch-{batch}/repeat-{repeat}/{case_id}"
+                    if run.get("slot_id") != expected_slot_id:
+                        run_errors.append(
+                            {
+                                "reason": "declared-slot-id-mismatch",
+                                "expected": expected_slot_id,
+                                "actual": run.get("slot_id"),
+                            }
+                        )
+                        run_valid = False
             artifacts = run.get("artifacts")
             if not isinstance(artifacts, dict):
                 raise ValueError("artifacts are missing")
@@ -131,9 +199,10 @@ def audit_retained_procedure_links(
             ranges = verified_segment_ranges(segment_map)
             records = parse_proc_records(binary.data)
             links = link_procedure_records_to_code_ranges(records, binary.data, ranges)
+            admitted_run = run_valid and not run_errors
             run_report.update(
                 {
-                    "status": "admitted" if not run_errors else "rejected",
+                    "status": "admitted" if admitted_run else "rejected",
                     "r_code": {
                         "path": str(path),
                         "size": binary.size,
@@ -144,23 +213,47 @@ def audit_retained_procedure_links(
                     "segment_ranges": _range_evidence(binary.data, ranges),
                 }
             )
-            for link in links:
-                status_counts[link.status] += 1
-                relation_counts[link.relation] += 1
-                for item in link.candidate_ranges:
-                    range_counts[item.range_id] += 1
-            procedure_counts[str(len(records))] += 1
             checked += 1
-            if not run_errors:
+            if admitted_run:
+                for link in links:
+                    status_counts[link.status] += 1
+                    relation_counts[link.relation] += 1
+                    for item in link.candidate_ranges:
+                        range_counts[item.range_id] += 1
+                procedure_counts[str(len(records))] += 1
                 admitted += 1
+                if slot_key is not None:
+                    admitted_slots.add(slot_key)
         except (OSError, TypeError, ValueError) as error:
             run_errors.append({"reason": str(error)})
         run_report["errors"] = run_errors
         if run_errors:
+            rejected += 1
             errors.extend({"slot_id": label, **item} for item in run_errors)
         run_reports.append(run_report)
 
-    expected_runs = len(report["runs"])
+    if contract_available:
+        missing_slots = sorted(expected_slots - seen_slots)
+        if missing_slots:
+            errors.append(
+                {
+                    "label": "matrix",
+                    "reason": "declared-slots-missing",
+                    "count": len(missing_slots),
+                    "slots": [list(slot) for slot in missing_slots],
+                }
+            )
+        not_admitted_slots = sorted(expected_slots - admitted_slots)
+        if not_admitted_slots:
+            errors.append(
+                {
+                    "label": "matrix",
+                    "reason": "declared-slots-not-admitted",
+                    "count": len(not_admitted_slots),
+                    "slots": [list(slot) for slot in not_admitted_slots],
+                }
+            )
+
     return {
         "format": AUDIT_FORMAT,
         "result_class": "metadata",
@@ -174,10 +267,22 @@ def audit_retained_procedure_links(
             "sha256": sha256(report_bytes).hexdigest(),
         },
         "artifact_root": str(artifact_root),
+        "slot_contract": {
+            "status": (
+                "declared"
+                if contract_available
+                else "invalid"
+                if contract_invalid
+                else "not-declared"
+            ),
+            "reason": contract_reason,
+            "expected_runs": expected_runs,
+        },
         "runs": {
             "expected": expected_runs,
             "checked": checked,
             "admitted": admitted,
+            "rejected": rejected,
         },
         "coverage": {
             "procedure_record_count_by_run": dict(sorted(procedure_counts.items())),
@@ -187,5 +292,10 @@ def audit_retained_procedure_links(
         },
         "run_reports": run_reports,
         "errors": errors,
-        "complete": checked == expected_runs and admitted == expected_runs and not errors,
+        "complete": (
+            checked == expected_runs
+            and admitted == expected_runs
+            and (not contract_available or admitted_slots == expected_slots)
+            and not errors
+        ),
     }
