@@ -14,7 +14,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   ainda não commitadas.
 - PR anterior integrado: https://github.com/dtdias/decompiler-progress/pull/50
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `208/208` testes aprovados; `compileall` e `git diff --check`
+- Suíte desta etapa: `209/209` testes aprovados; `compileall` e `git diff --check`
   limpos antes da auditoria persistente.
 - `tests.test_segments`: 30 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
@@ -935,3 +935,13 @@ Para cada entrega, acrescentar:
   `0` rejeitados; coverage somente de runs admitidos.
 - Testes: `208/208`, incluindo execução offscreen equivalente ao F5; gate
   permanece metadata-only.
+
+### 2026-11-03 — stage/0-link-contract-invalid — fail-closed
+
+- Contrato declarado inválido agora força `run_valid=False`; runs podem ser
+  diagnosticados, mas nunca admitidos nem contabilizados em coverage.
+- Teste regressivo cobre contrato com `modes` duplicado, erro global e erro
+  por-slot, `0` admission e coverage vazia.
+- Auditoria válida permanece idêntica: contrato `declared`, `280/280` admitidos,
+  `0` rejeitados; SHA `41c8511616db026ba211ac651056ca9d1c0a700fc0679c997a784a36c7d22856`.
+- Testes: `209/209`; execução offscreen, `compileall` e `git diff --check` OK.
