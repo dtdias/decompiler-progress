@@ -107,7 +107,14 @@ def audit_retained_procedure_links(
             "segment_ranges": [],
         }
         run_errors: list[dict[str, object]] = []
-        run_valid = True
+        run_valid = not contract_invalid
+        if contract_invalid:
+            run_errors.append(
+                {
+                    "reason": "declared-slot-contract-invalid",
+                    "detail": contract_reason,
+                }
+            )
         slot_key: tuple[str, str, int, int] | None = None
         try:
             if not isinstance(run, dict):
