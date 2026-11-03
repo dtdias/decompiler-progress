@@ -20,6 +20,21 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(12, len(report["procedure_records"]))
         self.assertEqual(19, sum(len(record["parameters"]) for record in report["procedure_records"]))
         self.assertGreaterEqual(report["procedures"][0]["offset"], 0)
+        self.assertEqual("observed", report["procedure_code_links"]["status"])
+        self.assertEqual(12, len(report["procedure_code_links"]["links"]))
+        self.assertTrue(
+            all(
+                item["status"] in {"candidate", "ambiguous", "unresolved"}
+                for item in report["procedure_code_links"]["links"]
+            )
+        )
+        self.assertTrue(
+            all(
+                "procedure body" in item["diagnostics"][0]
+                for item in report["procedure_code_links"]["links"]
+                if item["status"] in {"candidate", "ambiguous"}
+            )
+        )
 
     def test_json_report_is_utf8_audit_data_not_reconstructed_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

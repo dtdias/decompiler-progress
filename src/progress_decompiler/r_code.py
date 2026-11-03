@@ -59,14 +59,31 @@ def inspect_r_code(
     max_file_bytes: int = DEFAULT_MAX_BINARY_BYTES,
 ) -> dict[str, object]:
     """Produce bounded static evidence from untrusted R-code; never execute it."""
+    binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
+    return inspect_r_code_bytes(
+        binary.data,
+        binary.path,
+        header_bytes=header_bytes,
+        string_limit=string_limit,
+        max_file_bytes=max_file_bytes,
+    )
+
+
+def inspect_r_code_bytes(
+    data: bytes,
+    path: Path,
+    header_bytes: int = 64,
+    string_limit: int = 200,
+    *,
+    max_file_bytes: int = DEFAULT_MAX_BINARY_BYTES,
+) -> dict[str, object]:
+    """Produce the same report from one already-admitted byte snapshot."""
     if header_bytes < 1:
         raise ValueError("header_bytes must be positive")
-    binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
-    data = binary.data
     strings, truncated = extract_ascii_strings(data, limit=string_limit)
     preview_size = min(len(data), DEFAULT_HEXDUMP_BYTES)
     return {
-        "path": str(binary.path),
+        "path": str(path.resolve()),
         "size": len(data),
         "sha256": sha256(data).hexdigest(),
         "header_hex": data[:header_bytes].hex(),

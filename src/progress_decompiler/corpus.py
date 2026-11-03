@@ -177,9 +177,8 @@ def match_corpus(
     return {"pairs": pairs, "ambiguous": ambiguous, "orphans": sorted(orphans)}
 
 
-def extract_procedures(r_code: Path) -> list[ProcedureEvidence]:
+def extract_procedures_from_bytes(data: bytes) -> list[ProcedureEvidence]:
     """Recover only names carrying the verified NUL+PROC structural marker."""
-    data = r_code.read_bytes()
     found: dict[str, ProcedureEvidence] = {}
     for match in PROC_MARKER.finditer(data):
         name = match.group(1).decode("ascii")
@@ -193,6 +192,11 @@ def extract_procedures(r_code: Path) -> list[ProcedureEvidence]:
             ),
         )
     return sorted(found.values(), key=lambda item: item.offset)
+
+
+def extract_procedures(r_code: Path) -> list[ProcedureEvidence]:
+    """Read one source file, then extract only structural procedure markers."""
+    return extract_procedures_from_bytes(r_code.read_bytes())
 
 
 def extract_source_procedures(source: Path) -> list[str]:

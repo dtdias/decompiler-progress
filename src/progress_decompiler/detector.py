@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 
-from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary, BinaryBoundsError
+from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
 
 
 PACKAGED_PROFILE_REGISTRY = (
@@ -107,11 +107,21 @@ def detect_r_code(
     max_file_bytes: int = DEFAULT_MAX_BINARY_BYTES,
 ) -> DetectionResult:
     """Match only supplied evidence-backed profiles; otherwise report unknown."""
+    binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
+    return detect_r_code_bytes(binary.data, header_bytes=header_bytes, profiles=profiles)
+
+
+def detect_r_code_bytes(
+    data: bytes,
+    *,
+    header_bytes: int = 64,
+    profiles: tuple[DetectionProfile, ...] | None = None,
+) -> DetectionResult:
+    """Match profiles against one already-admitted byte snapshot."""
     if header_bytes < 1:
         raise ValueError("header_bytes must be positive")
-    binary = BoundedBinary.read(path, max_bytes=max_file_bytes)
     profiles = DEFAULT_DETECTION_PROFILES if profiles is None else profiles
-    header = binary.prefix(header_bytes)
+    header = data[:header_bytes]
     observed = {
         "offset": 0,
         "length": len(header),
@@ -122,10 +132,10 @@ def detect_r_code(
     }
     matches: list[DetectionProfile] = []
     for profile in profiles:
-        try:
-            candidate = binary.read_at(profile.offset, len(profile.signature))
-        except BinaryBoundsError:
+        end = profile.offset + len(profile.signature)
+        if profile.offset < 0 or end > len(data):
             continue
+        candidate = data[profile.offset:end]
         if candidate == profile.signature:
             matches.append(profile)
     if len(matches) == 1:
