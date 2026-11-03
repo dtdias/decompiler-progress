@@ -23,10 +23,13 @@
 - Detection profiles require an exact byte signature, offset, family, version, output codepage, and evidence identifier. Zero or multiple matches remain `unknown`; the packaged registry has no unverified profile declarations.
 - Internal `--inspect-corpus` emits a metadata-only coverage report for the recursive corpus index: file counts, matched pairs, ambiguities, orphans, confirmed procedure names, signature/parameter records, and explicit `instruction_semantics: not_identified`.
 - Every CLI metadata/research report uses the effective internal corpus root as its output guard; default `referencias/` cannot receive generated reports.
+- Inspection reports emit `procedure_code_links` using `procedure_code_link_v1`: admitted record-span observations, exact name-anchor candidates, ambiguity, unresolved links, and range-field provenance.
+- `--audit-retained-procedure-links` verifies hash-pinned retained R-code and emits per-slot procedure-link evidence without executing artifacts.
 
 ## Known Gaps
 
 - Inspector recognizes only `NUL + PROC` procedure-name markers; it does not decode procedure bodies, operands, or control flow.
+- Procedure-code links are structural candidates only. A name anchor can be metadata or a reference; it does not establish a procedure body, instruction boundary, opcode, operand, or execution order.
 - Signature records are not opcode interpretation; `direction_code`, `type_code`, and `trailing_code` remain raw evidence.
 - Differential hunks are not opcode interpretation; actual OpenEdge-generated sample pairs remain required for that gate.
 - OpenEdge experiment output remains `metadata`; repeatability and changed byte regions do not establish opcode semantics by themselves.
