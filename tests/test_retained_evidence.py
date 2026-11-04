@@ -9,6 +9,7 @@ import unittest
 
 from progress_decompiler.retained_evidence import (
     _candidate_location,
+    _matrix_occurrence_verification,
     _matrix_segment_record,
     _matrix_signature_occurrences,
     revalidate_retained_assign_report,
@@ -20,8 +21,8 @@ class RetainedEvidenceTests(unittest.TestCase):
     def test_matrix_signature_occurrences_keep_retained_identity(self) -> None:
         span = {
             "operation": "replace",
-            "left_span": {"start": 2, "end": 3},
-            "right_span": {"start": 2, "end": 3},
+            "left_span": {"start": 4, "end": 5},
+            "right_span": {"start": 4, "end": 5},
             "removed_hex": "aa",
             "added_hex": "bb",
             "anchor": {
@@ -29,9 +30,9 @@ class RetainedEvidenceTests(unittest.TestCase):
                 "match_mode": "independent",
                 "length": 4,
                 "left_before_start": 0,
-                "left_after_start": 3,
+                "left_after_start": 5,
                 "right_before_start": 0,
-                "right_after_start": 3,
+                "right_after_start": 5,
                 "before_hex": "01020304",
                 "after_hex": "05060708",
             },
@@ -50,12 +51,16 @@ class RetainedEvidenceTests(unittest.TestCase):
                                 "source": "table",
                                 "rule": "test",
                                 "offset": 0,
-                                "end_exclusive": 8,
+                                "end_exclusive": 9,
                             }],
                         },
                     },
+                    "data": bytes.fromhex("01020304" + ("aa" if side == "left" else "bb") + "05060708"),
                     "path": Path(f"{mode}-{side}.r"),
                 }
+                runs[(mode, "comparison", side, 1, 1)]["run"]["r_code_sha256"] = hashlib.sha256(
+                    runs[(mode, "comparison", side, 1, 1)]["data"]
+                ).hexdigest()
 
         result = _matrix_signature_occurrences(
             comparison_id="comparison",
@@ -70,17 +75,25 @@ class RetainedEvidenceTests(unittest.TestCase):
         self.assertEqual("comparison", occurrence["comparison_id"])
         self.assertEqual("left", occurrence["side"])
         self.assertEqual("normal/left", occurrence["slot_id"])
-        self.assertEqual("a" * 64, occurrence["r_code_sha256"])
-        self.assertEqual({"start": 2, "end": 3}, occurrence["offset"])
+        self.assertEqual(
+            hashlib.sha256(runs[("normal", "comparison", "left", 1, 1)]["data"]).hexdigest(),
+            occurrence["r_code_sha256"],
+        )
+        self.assertEqual({"start": 4, "end": 5}, occurrence["offset"])
         self.assertEqual("directory:1", occurrence["segment"]["range_id"])
         self.assertEqual("unique", occurrence["anchor"]["status"])
         self.assertEqual(
             hashlib.sha256(bytes.fromhex("01020304")).hexdigest(),
             occurrence["anchor"]["before_sha256"],
         )
+        self.assertEqual("verified", occurrence["verification"]["status"])
+        self.assertEqual("verified", occurrence["verification"]["artifact"]["status"])
+        self.assertEqual("verified", occurrence["verification"]["segment"]["status"])
+        self.assertEqual("verified", occurrence["verification"]["changed_bytes"]["status"])
+        self.assertEqual("verified", occurrence["verification"]["anchor"]["status"])
         self.assertEqual(
             "uncovered",
-            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 2, 9)["status"],
+            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 4, 10)["status"],
         )
         runs[("normal", "comparison", "left", 1, 1)]["run"]["segment_evidence"]["ranges"].append({
             "range_id": "directory:overlap",
@@ -92,8 +105,38 @@ class RetainedEvidenceTests(unittest.TestCase):
         })
         self.assertEqual(
             "ambiguous",
-            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 2, 3)["status"],
+            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 4, 5)["status"],
         )
+        preview_span = dict(span)
+        preview_span["left_span"] = {"start": 4, "end": 7}
+        preview_span["anchor"] = {"status": "unanchored"}
+        preview_segment = {"status": "observed"}
+        preview_verification = _matrix_occurrence_verification(
+            runs[("normal", "comparison", "left", 1, 1)]["run"],
+            runs[("normal", "comparison", "left", 1, 1)]["data"],
+            preview_span,
+            "left",
+            4,
+            7,
+            preview_segment,
+        )
+        self.assertEqual("partial", preview_verification["status"])
+        self.assertEqual("preview-only", preview_verification["changed_bytes"]["status"])
+
+        mismatch_span = dict(span)
+        mismatch_span["removed_hex"] = "ff"
+        mismatch_span["anchor"] = {"status": "unanchored"}
+        mismatch_verification = _matrix_occurrence_verification(
+            runs[("normal", "comparison", "left", 1, 1)]["run"],
+            runs[("normal", "comparison", "left", 1, 1)]["data"],
+            mismatch_span,
+            "left",
+            4,
+            5,
+            preview_segment,
+        )
+        self.assertEqual("mismatch", mismatch_verification["status"])
+        self.assertEqual("mismatch", mismatch_verification["changed_bytes"]["status"])
 
     def test_matrix_signature_occurrences_are_hash_seed_deterministic(self) -> None:
         script = r'''
@@ -133,6 +176,7 @@ for mode in ("normal", "min-size"):
                     "ranges": [{"range_id": "directory:1", "offset": 0, "end_exclusive": 8}]
                 },
             },
+            "data": bytes.fromhex("01020304" + ("04" if side == "left" else "05") + "05060708"),
             "path": Path(f"{mode}-{side}.r"),
         }
 result = _matrix_signature_occurrences(

@@ -604,3 +604,38 @@ The result is a reproducible retained-byte audit, not opcode evidence. It does
 not establish literal-pool boundaries, instruction boundaries, opcode decoding,
 operand semantics, procedure-body recovery, or functional decompilation. The
 decoder/IR gate remains blocked.
+
+## Direct Retained-Occurrence Verification
+
+On 2026-11-04, the offline analyzer was hardened so each retained signature
+occurrence is checked against the actual retained bytes. Invalid, empty, null, or
+non-string stored `comparison_id` values are rejected fail-closed instead of
+being coerced or raising a traceback.
+
+- `verification` now separates artifact SHA-256, changed-span bytes, segment
+  containment, and before/after anchor bytes.
+- A segment record with `status=observed` is only reported as verified after the
+  occurrence's retained bytes, changed span, and anchor checks also pass.
+- A span with a length mismatch is `preview-only`; byte or artifact mismatches
+  are `mismatch`; missing anchors remain `partial`.
+- Derivation v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v5.json`;
+  SHA-256 `5C2D5409B33A0F7B881BA44D2FFC4C084667B92ACA224A75238F508345B4FF82`.
+- Holdout v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v5.json`;
+  SHA-256 `BC88C8B751F001DDBA86AC59230CCD2CA70CF247A323B94E8E077D6331064191`.
+- Durable validations returned `status=pass`, `errors=[]`: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v5.json`
+  with SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`,
+  and holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v5.json`
+  with SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Both analyses remain `complete=true`, `160/160`, and
+  `finding_status=inconclusive`. Full analysis bytes are identical under
+  `PYTHONHASHSEED=1` and `PYTHONHASHSEED=2`.
+- Full test suite remains `224/224`; `compileall` and `git diff --check` pass.
+
+This strengthens provenance of retained occurrences only. It still does not
+establish literal-pool boundaries, instruction boundaries, opcode decoding,
+operand semantics, procedure-body recovery, or functional decompilation. The
+decoder/IR gate remains blocked.
