@@ -1156,3 +1156,34 @@ Para cada entrega, acrescentar:
   inconclusivo. Opcode, limites, operandos, corpo de procedure e decoder/IR
   permanecem bloqueados.
 - Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-occurrence-proof — prova direta de ocorrências
+
+- O analyzer agora rejeita cada `comparison_id` ausente, vazio, nulo ou não-string
+  em `mode_reports`, preservando `status=inconclusive` e
+  `stored-mode-comparison-id-invalid` sem traceback.
+- Cada `signature_occurrence` agora contém `verification` com estados separados
+  para SHA-256 do artefato retido, bytes do span alterado, contenção do intervalo
+  no segmento e bytes das âncoras antes/depois. `segment.status=observed` só entra
+  como verificado após a checagem direta do restante da ocorrência.
+- A checagem usa os bytes retidos, não apenas `removed_hex`/`added_hex` ou
+  previews. Span com tamanho incompatível retorna `preview-only`; mismatch de
+  bytes ou SHA retorna `mismatch`; âncora ausente permanece `partial`.
+- Derivation analysis v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v5.json`;
+  SHA-256 `5C2D5409B33A0F7B881BA44D2FFC4C084667B92ACA224A75238F508345B4FF82`.
+- Holdout analysis v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v5.json`;
+  SHA-256 `BC88C8B751F001DDBA86AC59230CCD2CA70CF247A323B94E8E077D6331064191`.
+- Validações v5 retornaram `status=pass`, `errors=[]`: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v5.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v5.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Ambas as análises permanecem `status=complete`, `complete=true`, `160/160`
+  observações carregadas e `finding_status=inconclusive`; a prova de ocorrência
+  não promove bytes a opcode, limite de instrução, operando ou corpo de procedure.
+- Análises v5 produziram SHA idêntico sob `PYTHONHASHSEED=1` e `2`.
+- Suíte completa: `224/224`; `python -m compileall -q src tests` e
+  `git diff --check` passaram.
