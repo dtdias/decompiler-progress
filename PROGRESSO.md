@@ -13,8 +13,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50, #51, #52, #53 e #54.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `220/220` testes aprovados; `compileall` e `git diff --check`
-  limpos após a matriz ASSIGN same-source-path.
+- Suíte desta etapa: `224/224` testes aprovados; `compileall` e `git diff --check`
+  limpos após a matriz ASSIGN same-source-path e sua reanálise offline.
 - `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
@@ -1048,4 +1048,111 @@ Para cada entrega, acrescentar:
   opcode, operandos ou corpo de procedure; decoder/IR permanecem bloqueados.
 - Testes: suíte completa `220/220`; `python -m compileall -q src` e
   `git diff --check` passaram.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-path-admission — validator fail-closed
+
+- Objetivo: impedir admissão da matriz sem bytes retidos, slots canônicos,
+  identidade de toolchain e ranges segmentares recalculados.
+- Validator agora exige `artifact_root` para `status=pass`; JSON inválido ou
+  raiz JSON incorreta retorna `inconclusive` com diagnóstico estável.
+- Schema validado: fase, manifest, perfis, fingerprint, hashes de toolchain,
+  `repeats=5`, `batches=2`, conjunto exato de `slot_id` e contagem de runs.
+- Cada par agora compara driver, compiler, DLC, WRKDIR, flags e modo; CWD deve
+  continuar distinto. Source path e `PROPATH` permanecem iguais por par.
+- Payloads JSON semanticamente malformados, incluindo fase não textual, não
+  causam traceback. Identidade de driver/compiler/toolchain/flags deve permanecer
+  constante entre todos os runs do mesmo perfil.
+- R-code, quatro sidecars, source snapshots e paths são rechecados após
+  `resolve()`. Symlink/path escape falha fechado. `segment_evidence` é
+  recalculado dos bytes retidos e comparado ao relatório e ao registro dentro de
+  `artifacts`.
+- Adulterações cobertas: slot, segmento, segmento duplicado, identidade, drift
+  cross-run, path, sidecar, root ausente e JSON malformado.
+- Revalidação real derivation: `status=pass`, `errors=[]`, SHA
+  `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`.
+- Revalidação real holdout: `status=pass`, `errors=[]`, SHA
+  `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`.
+- Suíte completa: `221/221`; `python -m compileall -q src` passou.
+- Graphify code-only: `1002` nodes, `2540` edges, `41` communities; quatro
+  arquivos JSON/manifest/launch continuam sem nodes e serão reprocessados.
+- Decisão: integridade de evidência endurecida; opcode, limites, operandos e
+  corpo de procedure continuam desconhecidos. Decoder/IR permanecem bloqueados.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-path-analysis — reanálise offline
+
+- Implementado `analyze_retained_assign_instruction_path_matrix`: reabre o
+  relatório e os bytes retidos, revalida o contrato, recalcula evidência de
+  segmentos, volatilidade, diffs, deltas estáveis e comparação entre modos, sem
+  recompilar ou executar R-code.
+- CLI: `--analyze-assign-instruction-path-matrix` com
+  `--retained-artifacts-root`; JSON inválido, slots adulterados ou artefatos
+  inválidos retornam `status=inconclusive`, sem resultado analítico parcial.
+- Evidência preservada em `C:\Users\DANIEL~1\Documents\progress-r-evidence`;
+  relatórios, source snapshots, sidecars e `raw-artifacts` copiados sem alterar
+  os originais.
+- Derivation analysis v2:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v2.json`;
+  SHA-256 `67DA5492FE0A68503E2963AE7D205862BB3F6578E44FA9F31918544D18C34010`.
+- Holdout analysis v2:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v2.json`;
+  SHA-256 `CEC71DD96723D966977E14696425EA37F6159687AEAC924EB3B6237B50D2FC1C`.
+- Validações duráveis: derivation
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v2.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v2.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Ambos os relatórios: `status=complete`, `complete=true`, validação `pass`,
+  `errors=[]`, `160/160` observações carregadas e `finding_status=inconclusive`.
+- As comparações `procedure_alpha_beta`, `order_ab_ba`, `operand_ab_swap` e
+  `target_ab_target_swap` ficaram `candidate_status=partial` e
+  `range_status=partial` entre `normal` e `min-size`; nenhum candidato sobreviveu
+  integralmente aos dois modos.
+- O relatório agora expõe contagens `common`, `normal_only` e `min_size_only`
+  para candidatos e ranges; `partial` significa interseção não vazia, não
+  equivalência completa.
+- O hardening final compara o conjunto exato de `comparison_id` por modo,
+  rejeita duplicatas e verifica `left_case`, `right_case`, `axis`, `role`,
+  `status`, controles, segmentos, diff, delta e hashes armazenados; qualquer
+  erro impede `finding_status` positivo.
+- Cada assinatura agora preserva `signature_occurrences` com perfil, comparação,
+  lado, slot, SHA-256 do R-code, caminho, offset, segmento e âncora. Análises v3:
+  derivation `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v3.json`,
+  SHA-256 `F03C1DAD2752A67AC393904940D7E19FA6A4820B166F7C22977C978E73CA6A93`;
+  holdout `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v3.json`,
+  SHA-256 `65A04F56C719A50C3C55F6AFF362A86BEC3ABD93AE20AD2CAA7D4A0BCA34FB9C`.
+- Validações v3: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v3.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v3.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Determinismo confirmado: análises completas derivation e holdout produziram
+  SHA idêntico sob `PYTHONHASHSEED=1` e `PYTHONHASHSEED=2`.
+- Análises v4, com ordenação determinística e contenção integral de intervalo em
+  segmento: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v4.json`,
+  SHA-256 `EC256DAF7070093DE9CD1F9E0B34E37E57B4AD1D531D4B01DF51FC2DF9A3B354`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v4.json`,
+  SHA-256 `74309F61B616570CF785AF6F340EDC320602EA540226EFF1E70CE2EC6C6C124D`.
+- Validações v4: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v4.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v4.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Derivation teve candidatos comuns `5/2/2/2` nas comparações procedure/order/
+  operand/target, um candidato apenas em `normal` por comparação e zero apenas
+  em `min-size`. Holdout repetiu os counts de candidatos; ranges permaneceram
+  parciais.
+- Testes diretos cobrem `slot_id`, shape de modo, delta, identidade de comparação,
+  comparação extra/duplicada/ausente, bounds, ambiguidade, ocorrência retida e
+  determinismo entre hash seeds; adulterações retornam `status=inconclusive` e
+  `complete=false`; suíte final `224/224`.
+- Decisão: reanálise reproduzível está fechada, mas o finding continua
+  inconclusivo. Opcode, limites, operandos, corpo de procedure e decoder/IR
+  permanecem bloqueados.
 - Commit/PR: nenhum; alterações locais permanecem não commitadas.

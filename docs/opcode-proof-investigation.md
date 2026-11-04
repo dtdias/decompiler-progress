@@ -504,9 +504,103 @@ reuse of its `-T` directory.
 - The validator also rechecks retained R-code, all four audit sidecar hashes,
   expected artifact paths, source snapshots, and verified segment evidence;
   sidecar tampering is rejected as `inconclusive`.
+- Admission now requires the retained-artifact root. The validator verifies the
+  exact canonical slot set, run count, profile fingerprint, compiler/driver/DLC/
+  WRKDIR identity, flags, pair CWD separation, and resolved path containment.
+  It recomputes `segment_evidence` from each retained R-code file instead of
+  trusting the report copy. Malformed JSON is reported as `inconclusive`, not
+  raised as an unhandled parser error.
+- Driver/compiler/toolchain identity must stay constant across all runs of a
+  compile mode. The copy of `segment_evidence` under `artifacts` must also match
+  the run-level record and the recomputed byte evidence.
+- Real admission validation outputs:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-admission-validation.json`
+  (SHA-256 `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`)
+  and
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-admission-validation.json`
+  (SHA-256 `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`);
+  both returned `status=pass`, `errors=[]`.
 
 The matrix removes changing source path and `PROPATH` as explanations for the
 within-pair byte differentials. It does not identify instruction boundaries,
 opcode, operand semantics, or procedure bodies; candidate interpretations stay
 `unknown`, and the decoder/IR gate remains blocked. A stronger same-CWD attempt
 was not admitted after OpenEdge returned error `354` for reused temporary state.
+
+## Offline ASSIGN Path-Matrix Reanalysis
+
+On 2026-11-04, the retained path matrix was reanalyzed without recompiling or
+executing any R-code. The analyzer first runs the fail-closed admission
+validator, then reloads retained bytes and recomputes segment evidence,
+volatility, diffs, stable deltas, and cross-mode survival. Invalid JSON, slot
+coordinates, identities, paths, sidecars, or retained bytes produce
+`status=inconclusive` and no partial analytical finding.
+
+- Derivation analysis:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v2.json`;
+  SHA-256 `67DA5492FE0A68503E2963AE7D205862BB3F6578E44FA9F31918544D18C34010`.
+- Holdout analysis:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v2.json`;
+  SHA-256 `CEC71DD96723D966977E14696425EA37F6159687AEAC924EB3B6237B50D2FC1C`.
+- Durable source reports and retained artifacts live under
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence`; durable validation outputs:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v2.json`
+  (SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`)
+  and `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v2.json`
+  (SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`).
+- Both analyses returned `status=complete`, `complete=true`, validation
+  `status=pass`, `errors=[]`, and `160/160` retained observations loaded.
+- Both returned `finding_status=inconclusive`. For
+  `procedure_alpha_beta`, `order_ab_ba`, `operand_ab_swap`, and
+  `target_ab_target_swap`, both `candidate_status` and `range_status` were
+  `partial` between `normal` and `min-size`.
+- The report now separates `common`, `normal_only`, and `min_size_only` counts
+  for candidate and range signatures. `partial` means non-empty intersection,
+  not complete cross-mode equivalence.
+- Derivation candidate intersections are `5/2/2/2` for procedure, order,
+  operand, and target. Each has one `normal_only` candidate and zero
+  `min_size_only` candidates. Holdout repeats candidate counts; ranges remain
+  partial.
+- A direct regression test confirms a tampered `slot_id` causes the analyzer to
+  return `status=inconclusive` and `complete=false`.
+- Final contract hardening compares the exact per-mode comparison set and stored
+  identity fields (`left_case`, `right_case`, `axis`, `role`) in addition to
+  status, controls, segments, diff, delta, and repeat hashes. Any error blocks a
+  positive finding. Each signature now includes bounded occurrences carrying
+  profile, comparison, side, slot, R-code SHA-256, path, offset, segment, and
+  anchor metadata.
+- v3 derivation analysis:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v3.json`
+  (SHA-256 `F03C1DAD2752A67AC393904940D7E19FA6A4820B166F7C22977C978E73CA6A93`);
+  v3 holdout analysis:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v3.json`
+  (SHA-256 `65A04F56C719A50C3C55F6AFF362A86BEC3ABD93AE20AD2CAA7D4A0BCA34FB9C`).
+- v3 validation outputs both returned `status=pass`: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v3.json`
+  (SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`)
+  and holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v3.json`
+  (SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`).
+- Regression coverage now includes tampered comparison identity, extra
+  comparison, duplicate/missing comparison, retained occurrence bounds and
+  hash-seed determinism; final suite is `224/224`.
+- v4 derivation analysis:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v4.json`
+  (SHA-256 `EC256DAF7070093DE9CD1F9E0B34E37E57B4AD1D531D4B01DF51FC2DF9A3B354`);
+  v4 holdout analysis:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v4.json`
+  (SHA-256 `74309F61B616570CF785AF6F340EDC320602EA540226EFF1E70CE2EC6C6C124D`).
+- v4 validation outputs returned `status=pass`: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v4.json`
+  (SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`)
+  and holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v4.json`
+  (SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`).
+- Full analyses produced identical hashes under `PYTHONHASHSEED=1` and `2`.
+- Segment occurrence records now require the whole `[start,end)` interval inside
+  one retained segment; overlapping ranges stay `ambiguous`.
+
+The result is a reproducible retained-byte audit, not opcode evidence. It does
+not establish literal-pool boundaries, instruction boundaries, opcode decoding,
+operand semantics, procedure-body recovery, or functional decompilation. The
+decoder/IR gate remains blocked.
