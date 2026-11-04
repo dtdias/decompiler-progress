@@ -11,8 +11,13 @@ from progress_decompiler.samples import (
     OPCODE_COUNT_DERIVATION_EXPERIMENTS,
     OPCODE_COUNT_HOLDOUT_EXPERIMENTS,
     OPCODE_HOLDOUT_EXPERIMENTS,
+    ASSIGN_INSTRUCTION_PATH_DERIVATION_CASES,
+    ASSIGN_INSTRUCTION_PATH_DERIVATION_COMPARISONS,
+    ASSIGN_INSTRUCTION_PATH_HOLDOUT_CASES,
+    ASSIGN_INSTRUCTION_PATH_HOLDOUT_COMPARISONS,
     write_assign_instruction_experiments,
     write_assign_instruction_holdouts,
+    write_assign_instruction_path_matrix,
     compare_compiled_samples,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
@@ -275,6 +280,40 @@ class ControlledSampleTests(unittest.TestCase):
         derivation_hashes = {item["source_sha256"] for item in manifest["cases"]}
         holdout_hashes = {item["source_sha256"] for item in holdouts["cases"]}
         self.assertTrue(holdout_hashes.isdisjoint(derivation_hashes))
+
+    def test_assign_instruction_path_matrix_manifest_declares_same_path_pairs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            derivation = write_assign_instruction_path_matrix(
+                root / "derivation",
+                cases=ASSIGN_INSTRUCTION_PATH_DERIVATION_CASES,
+                comparisons=ASSIGN_INSTRUCTION_PATH_DERIVATION_COMPARISONS,
+                phase="derivation",
+            )
+            holdout = write_assign_instruction_path_matrix(
+                root / "holdout",
+                cases=ASSIGN_INSTRUCTION_PATH_HOLDOUT_CASES,
+                comparisons=ASSIGN_INSTRUCTION_PATH_HOLDOUT_COMPARISONS,
+                phase="holdout",
+            )
+            derivation_source = (
+                root / "derivation" / derivation["cases"][0]["source_file"]
+            ).read_text(encoding="cp850")
+
+        self.assertEqual("controlled-abl-assign-instruction-path-matrix-v1", derivation["format"])
+        self.assertEqual(6, len(derivation["cases"]))
+        self.assertEqual(4, len(derivation["comparisons"]))
+        self.assertEqual("program", derivation["source_stem"])
+        self.assertEqual("source-snapshots", Path(derivation["cases"][0]["source_file"]).parts[0])
+        self.assertIn("PROCEDURE FrameAlpha", derivation_source)
+        self.assertEqual("holdout", holdout["phase"])
+        self.assertEqual(6, len(holdout["cases"]))
+        self.assertEqual(4, len(holdout["comparisons"]))
+        self.assertTrue(
+            {item["source_sha256"] for item in derivation["cases"]}.isdisjoint(
+                {item["source_sha256"] for item in holdout["cases"]}
+            )
+        )
 
     def test_generated_output_cannot_enter_reference_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

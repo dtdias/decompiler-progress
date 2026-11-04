@@ -16,6 +16,10 @@ from typing import Callable
 from .binary_diff import diff_r_code
 from .corpus import extract_procedures
 from .samples import (
+    ASSIGN_INSTRUCTION_PATH_DERIVATION_CASES,
+    ASSIGN_INSTRUCTION_PATH_DERIVATION_COMPARISONS,
+    ASSIGN_INSTRUCTION_PATH_HOLDOUT_CASES,
+    ASSIGN_INSTRUCTION_PATH_HOLDOUT_COMPARISONS,
     OPCODE_COUNT_ALIGNED_DERIVATION_EXPERIMENTS,
     OPCODE_COUNT_ALIGNED_HOLDOUT_EXPERIMENTS,
     OPCODE_COUNT_PATH_MATRIX_HOLDOUT_CASES,
@@ -26,6 +30,7 @@ from .samples import (
     ControlledExperiment,
     write_assign_instruction_experiments,
     write_assign_instruction_holdouts,
+    write_assign_instruction_path_matrix,
     write_assign_operand_experiments,
     write_assign_operand_holdouts,
     write_controlled_experiments,
@@ -2091,6 +2096,330 @@ def validate_opcode_count_path_matrix(
     }
 
 
+def validate_assign_instruction_path_matrix(
+    report_path: Path,
+    *,
+    artifact_root: Path | None = None,
+) -> dict[str, object]:
+    """Verify same-source-path controls before admitting ASSIGN comparisons."""
+    report_path = report_path.resolve()
+    report_data = report_path.read_bytes()
+    report = json.loads(report_data.decode("utf-8"))
+    errors: list[dict[str, object]] = []
+
+    def valid_sha256(value: object) -> bool:
+        return isinstance(value, str) and len(value) == 64 and all(
+            character in "0123456789abcdef" for character in value.lower()
+        )
+
+    def safe_relative(value: object) -> bool:
+        if not isinstance(value, str) or not value:
+            return False
+        path = Path(value)
+        return not path.is_absolute() and ".." not in path.parts
+
+    if report.get("format") != "progress-r-assign-instruction-path-matrix-result-v1":
+        errors.append({"reason": "unexpected-report-format"})
+    manifest = report.get("manifest")
+    if not isinstance(manifest, dict):
+        manifest = {}
+        errors.append({"reason": "manifest-missing"})
+    cases = manifest.get("cases")
+    comparisons = manifest.get("comparisons")
+    modes = report.get("modes")
+    if not isinstance(cases, list) or not cases:
+        errors.append({"reason": "matrix-cases-missing"})
+        cases = []
+    if not isinstance(comparisons, list) or not comparisons:
+        errors.append({"reason": "matrix-comparisons-missing"})
+        comparisons = []
+    if modes != ["normal", "min-size"]:
+        errors.append({"reason": "matrix-modes-invalid"})
+        modes = ["normal", "min-size"]
+    case_by_id: dict[str, dict[str, object]] = {}
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("case_id"), str):
+            errors.append({"reason": "matrix-case-invalid"})
+            continue
+        case_id = str(case["case_id"])
+        if case_id in case_by_id:
+            errors.append({"reason": "matrix-case-duplicate", "case_id": case_id})
+        case_by_id[case_id] = case
+        if not valid_sha256(case.get("source_sha256")):
+            errors.append({"reason": "matrix-case-source-hash-invalid", "case_id": case_id})
+        if not safe_relative(case.get("source_file")):
+            errors.append({"reason": "matrix-case-source-path-invalid", "case_id": case_id})
+
+    comparison_by_id: dict[str, dict[str, object]] = {}
+    for comparison in comparisons:
+        if not isinstance(comparison, dict) or not isinstance(comparison.get("comparison_id"), str):
+            errors.append({"reason": "matrix-comparison-invalid"})
+            continue
+        comparison_id = str(comparison["comparison_id"])
+        if comparison_id in comparison_by_id:
+            errors.append({"reason": "matrix-comparison-duplicate", "comparison_id": comparison_id})
+        comparison_by_id[comparison_id] = comparison
+        for field in ("left_case", "right_case"):
+            if comparison.get(field) not in case_by_id:
+                errors.append({
+                    "reason": "matrix-comparison-case-missing",
+                    "comparison_id": comparison_id,
+                    "field": field,
+                })
+
+    runs = report.get("runs")
+    if not isinstance(runs, list):
+        runs = []
+        errors.append({"reason": "matrix-runs-missing"})
+    runs_by_group: dict[tuple[str, str, int, int], dict[str, dict[str, object]]] = {}
+    for run in runs:
+        if not isinstance(run, dict):
+            errors.append({"reason": "matrix-run-invalid"})
+            continue
+        mode = run.get("mode")
+        comparison_id = run.get("comparison_id")
+        side = run.get("side")
+        batch = run.get("batch")
+        repeat = run.get("repeat")
+        if mode not in modes or comparison_id not in comparison_by_id or side not in {"left", "right"}:
+            errors.append({"reason": "matrix-run-identity-invalid", "slot_id": run.get("slot_id")})
+            continue
+        if not isinstance(batch, int) or isinstance(batch, bool) or not isinstance(repeat, int) or isinstance(repeat, bool):
+            errors.append({"reason": "matrix-run-index-invalid", "slot_id": run.get("slot_id")})
+            continue
+        group = (str(mode), str(comparison_id), batch, repeat)
+        sides = runs_by_group.setdefault(group, {})
+        if side in sides:
+            errors.append({"reason": "matrix-run-side-duplicate", "slot_id": run.get("slot_id")})
+        sides[str(side)] = run
+        comparison = comparison_by_id[str(comparison_id)]
+        expected_case = comparison["left_case"] if side == "left" else comparison["right_case"]
+        if run.get("case_id") != expected_case:
+            errors.append({"reason": "matrix-run-case-mismatch", "slot_id": run.get("slot_id")})
+        case = case_by_id.get(str(expected_case), {})
+        if run.get("source_sha256") != case.get("source_sha256"):
+            errors.append({"reason": "matrix-run-source-hash-mismatch", "slot_id": run.get("slot_id")})
+        if run.get("accepted_observation") is not True:
+            errors.append({"reason": "matrix-run-not-accepted", "slot_id": run.get("slot_id")})
+        identity = run.get("compile_identity")
+        if not isinstance(identity, dict):
+            errors.append({"reason": "compile-identity-missing", "slot_id": run.get("slot_id")})
+            continue
+        required_identity = (
+            "source_path",
+            "source_sha256",
+            "driver_path",
+            "driver_sha256",
+            "compiler_path",
+            "compiler_sha256",
+            "dlc_path",
+            "wrkdir_path",
+            "propath",
+            "process_cwd",
+            "compile_mode",
+            "flags",
+        )
+        missing = [field for field in required_identity if field not in identity]
+        if missing:
+            errors.append({"reason": "compile-identity-fields-missing", "slot_id": run.get("slot_id"), "fields": missing})
+            continue
+        for field in (
+            "source_path",
+            "driver_path",
+            "compiler_path",
+            "dlc_path",
+            "wrkdir_path",
+            "propath",
+            "process_cwd",
+        ):
+            if not isinstance(identity[field], str) or not Path(identity[field]).is_absolute():
+                errors.append({"reason": "compile-identity-path-invalid", "slot_id": run.get("slot_id"), "field": field})
+        for field in ("source_sha256", "driver_sha256", "compiler_sha256"):
+            if not valid_sha256(identity[field]):
+                errors.append({"reason": "compile-identity-hash-invalid", "slot_id": run.get("slot_id"), "field": field})
+        if identity.get("source_sha256") != case.get("source_sha256"):
+            errors.append({"reason": "compile-source-hash-mismatch", "slot_id": run.get("slot_id")})
+        if identity.get("compile_mode") != mode:
+            errors.append({"reason": "matrix-compile-mode-mismatch", "slot_id": run.get("slot_id")})
+        if isinstance(identity.get("source_path"), str):
+            source_path = Path(identity["source_path"])
+            if source_path.name != "program.p":
+                errors.append({"reason": "matrix-source-stem-invalid", "slot_id": run.get("slot_id")})
+            if identity.get("propath") != str(source_path.parent):
+                errors.append({"reason": "matrix-propath-source-parent-mismatch", "slot_id": run.get("slot_id")})
+        artifact_record = run.get("artifacts")
+        if not isinstance(artifact_record, dict) or artifact_record.get("status") != "retained":
+            errors.append({"reason": "retained-r-code-not-admitted", "slot_id": run.get("slot_id")})
+        segment_evidence = run.get("segment_evidence")
+        if not isinstance(segment_evidence, dict) or segment_evidence.get("status") != "observed":
+            errors.append({"reason": "segment-evidence-not-observed", "slot_id": run.get("slot_id")})
+
+    expected_groups = {
+        (mode, comparison_id, batch, repeat)
+        for mode in modes
+        for comparison_id in comparison_by_id
+        for batch in (1, 2)
+        for repeat in range(1, 6)
+    }
+    for group in sorted(expected_groups):
+        sides = runs_by_group.get(group)
+        if not isinstance(sides, dict) or set(sides) != {"left", "right"}:
+            errors.append({"reason": "matrix-pair-missing", "group": list(group)})
+            continue
+        left_identity = sides["left"].get("compile_identity", {})
+        right_identity = sides["right"].get("compile_identity", {})
+        if left_identity.get("source_path") != right_identity.get("source_path"):
+            errors.append({"reason": "same-source-path-control-failed", "group": list(group)})
+        if left_identity.get("propath") != right_identity.get("propath"):
+            errors.append({"reason": "same-propath-control-failed", "group": list(group)})
+        if left_identity.get("source_sha256") == right_identity.get("source_sha256"):
+            errors.append({"reason": "path-pair-source-bytes-not-distinct", "group": list(group)})
+
+    execution = report.get("execution")
+    expected_slots = len(expected_groups) * 2
+    if not isinstance(execution, dict) or execution.get("scheduled_slots") != expected_slots:
+        errors.append({"reason": "matrix-scheduled-slot-count", "expected": expected_slots})
+    if not isinstance(execution, dict) or execution.get("accepted_observations") != expected_slots:
+        errors.append({"reason": "matrix-accepted-observation-count", "expected": expected_slots})
+
+    output_root: Path | None = None
+    raw_root: Path | None = None
+    if artifact_root is not None:
+        candidate_root = artifact_root.resolve()
+        output_root = candidate_root.parent if candidate_root.name == "raw-artifacts" else candidate_root
+        raw_root = candidate_root if candidate_root.name == "raw-artifacts" else candidate_root / "raw-artifacts"
+        for group, sides in runs_by_group.items():
+            mode, comparison_id, batch, repeat = group
+            for side, run in sides.items():
+                artifact_record = run.get("artifacts")
+                artifact = artifact_record.get("r_code") if isinstance(artifact_record, dict) else None
+                if not isinstance(artifact, dict) or not isinstance(artifact.get("path"), str):
+                    errors.append({"reason": "retained-r-code-missing", "group": list(group), "side": side})
+                    continue
+                if not safe_relative(artifact["path"]):
+                    errors.append({"reason": "retained-r-code-path-invalid", "group": list(group), "side": side})
+                    continue
+                relative = Path(artifact["path"])
+                if relative.parts and relative.parts[0] == raw_root.name:
+                    relative = Path(*relative.parts[1:])
+                retained = (raw_root / relative).resolve()
+                expected = raw_root / mode / f"batch-{batch}" / f"repeat-{repeat}" / comparison_id / side / "program.r"
+                if retained != expected.resolve():
+                    errors.append({"reason": "retained-r-code-path-mismatch", "group": list(group), "side": side})
+                    continue
+                if not retained.is_file():
+                    errors.append({"reason": "retained-r-code-not-found", "group": list(group), "side": side})
+                else:
+                    data = retained.read_bytes()
+                    if (
+                        artifact.get("size") != len(data)
+                        or not valid_sha256(artifact.get("sha256"))
+                        or artifact.get("sha256") != sha256(data).hexdigest()
+                    ):
+                        errors.append({"reason": "retained-r-code-hash-mismatch", "group": list(group), "side": side})
+                sidecars = artifact_record.get("sidecars") if isinstance(artifact_record, dict) else None
+                expected_sidecars = {
+                    "rcode_info": "rcode-info.txt",
+                    "listing": "program.listing",
+                    "xref": "program.xref",
+                    "debug_list": "program.debug-list",
+                }
+                if not isinstance(sidecars, dict):
+                    errors.append({"reason": "sidecar-record-missing", "group": list(group), "side": side})
+                    continue
+                for sidecar_name in sorted(set(sidecars) - set(expected_sidecars)):
+                    errors.append(
+                        {
+                            "reason": "unexpected-sidecar",
+                            "group": list(group),
+                            "side": side,
+                            "sidecar": sidecar_name,
+                        }
+                    )
+                for sidecar_name, filename in expected_sidecars.items():
+                    sidecar = sidecars.get(sidecar_name)
+                    if not isinstance(sidecar, dict) or sidecar.get("status") == "unavailable":
+                        errors.append(
+                            {
+                                "reason": "sidecar-unavailable",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+                        continue
+                    sidecar_path_value = sidecar.get("path")
+                    if not safe_relative(sidecar_path_value):
+                        errors.append(
+                            {
+                                "reason": "sidecar-path-invalid",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+                        continue
+                    sidecar_relative = Path(str(sidecar_path_value))
+                    if sidecar_relative.parts and sidecar_relative.parts[0] == raw_root.name:
+                        sidecar_relative = Path(*sidecar_relative.parts[1:])
+                    retained_sidecar = (raw_root / sidecar_relative).resolve()
+                    expected_sidecar = expected.parent / "oracles" / filename
+                    if retained_sidecar != expected_sidecar.resolve():
+                        errors.append(
+                            {
+                                "reason": "sidecar-path-mismatch",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+                        continue
+                    if not retained_sidecar.is_file():
+                        errors.append(
+                            {
+                                "reason": "sidecar-not-found",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+                        continue
+                    sidecar_data = retained_sidecar.read_bytes()
+                    if (
+                        sidecar.get("size") != len(sidecar_data)
+                        or not valid_sha256(sidecar.get("sha256"))
+                        or sidecar.get("sha256") != sha256(sidecar_data).hexdigest()
+                    ):
+                        errors.append(
+                            {
+                                "reason": "sidecar-hash-mismatch",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+        for case in cases:
+            if not isinstance(case, dict) or output_root is None:
+                continue
+            source_path = (output_root / str(case.get("source_file"))).resolve()
+            if not source_path.is_file():
+                errors.append({"reason": "source-snapshot-not-found", "case_id": case.get("case_id")})
+            else:
+                data = source_path.read_bytes()
+                if not valid_sha256(case.get("source_sha256")) or sha256(data).hexdigest() != case.get("source_sha256"):
+                    errors.append({"reason": "source-snapshot-hash-mismatch", "case_id": case.get("case_id")})
+
+    return {
+        "format": "progress-r-assign-instruction-path-matrix-validation-v1",
+        "result_class": "metadata",
+        "status": "pass" if not errors else "inconclusive",
+        "claim": "Same-source-path compilation identity checks only; no opcode interpretation claimed.",
+        "report": {"path": str(report_path), "sha256": sha256(report_data).hexdigest()},
+        "artifact_check": "performed" if artifact_root is not None else "not-requested",
+        "errors": errors,
+    }
+
+
 def _retain_instruction_artifacts(
     result: dict[str, object],
     root: Path,
@@ -2287,6 +2616,356 @@ def run_assign_instruction_experiments(
     }
     report["instruction_evidence"] = analyze_assign_instruction_report(report)
     return report
+
+
+def run_assign_instruction_path_matrix_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    phase: str = "derivation",
+    repeats: int = 5,
+    batches: int = 2,
+    modes: tuple[str, ...] = ("normal", "min-size"),
+    retain_artifacts: bool = True,
+    corpus_directory: Path = Path("referencias"),
+    cases: tuple[object, ...] | None = None,
+    comparisons: tuple[dict[str, object], ...] | None = None,
+) -> dict[str, object]:
+    """Compare ASSIGN pairs while keeping both inputs at one source path."""
+    if phase not in {"derivation", "holdout"}:
+        raise ValueError("phase must be derivation or holdout")
+    if repeats != 5 or batches != 2:
+        raise ValueError("ASSIGN path matrix requires exactly 5 repeats and 2 batches")
+    if tuple(modes) != ("normal", "min-size"):
+        raise ValueError("ASSIGN path matrix requires normal and min-size modes")
+    validate_openedge_config(config)
+    selected_cases = (
+        ASSIGN_INSTRUCTION_PATH_DERIVATION_CASES
+        if phase == "derivation"
+        else ASSIGN_INSTRUCTION_PATH_HOLDOUT_CASES
+    ) if cases is None else cases
+    selected_comparisons = (
+        ASSIGN_INSTRUCTION_PATH_DERIVATION_COMPARISONS
+        if phase == "derivation"
+        else ASSIGN_INSTRUCTION_PATH_HOLDOUT_COMPARISONS
+    ) if comparisons is None else comparisons
+    manifest = write_assign_instruction_path_matrix(
+        output_directory,
+        cases=selected_cases,
+        comparisons=selected_comparisons,
+        phase=phase,
+        corpus_directory=corpus_directory,
+    )
+    drivers: dict[str, Path] = {}
+    profiles: dict[str, dict[str, object]] = {}
+    observations: dict[str, dict[str, dict[str, list[bytes]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in manifest["comparisons"]
+        }
+        for mode in modes
+    }
+    segment_observations: dict[str, dict[str, dict[str, list[dict[str, bytes]]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in manifest["comparisons"]
+        }
+        for mode in modes
+    }
+    retained_paths: dict[str, dict[str, dict[str, list[Path]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in manifest["comparisons"]
+        }
+        for mode in modes
+    }
+    run_records: list[dict[str, object]] = []
+    artifact_root = output_directory / "raw-artifacts"
+    if retain_artifacts:
+        artifact_root.mkdir(parents=True, exist_ok=True)
+    case_by_id = {str(item["case_id"]): item for item in manifest["cases"]}
+    driver_temporary = tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-path-driver-")
+    driver_root = Path(driver_temporary.name)
+    try:
+        for mode in modes:
+            driver = driver_root / f"assign_instruction_path_{mode}_driver.p"
+            driver.write_bytes(assign_instruction_driver_source(mode).encode("cp850"))
+            drivers[mode] = driver
+            profiles[mode] = _profile(
+                config,
+                driver,
+                manifest,
+                flags=ASSIGN_COMPILER_FLAGS,
+                compile_mode=mode,
+            )
+        with tempfile.TemporaryDirectory(prefix="progress-r-assign-instruction-path-") as temporary_directory:
+            outer = Path(temporary_directory)
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    for comparison in manifest["comparisons"]:
+                        comparison_id = str(comparison["comparison_id"])
+                        pair_source_path = (
+                            outer
+                            / "source-paths"
+                            / comparison_id
+                            / f"batch-{batch}"
+                            / f"repeat-{repeat}"
+                            / "program.p"
+                        )
+                        pair_source_path.parent.mkdir(parents=True, exist_ok=True)
+                        for mode in modes:
+                            for side, case_key in (
+                                ("left", str(comparison["left_case"])),
+                                ("right", str(comparison["right_case"])),
+                            ):
+                                case = case_by_id[case_key]
+                                source = output_directory / str(case["source_file"])
+                                source_data = source.read_bytes()
+                                if sha256(source_data).hexdigest() != case["source_sha256"]:
+                                    raise ValueError(f"source SHA-256 changed during run: {case_key}")
+                                pair_source_path.write_bytes(source_data)
+                                workdir = (
+                                    outer
+                                    / mode
+                                    / f"batch-{batch}"
+                                    / f"repeat-{repeat}"
+                                    / comparison_id
+                                    / side
+                                )
+                                workdir.mkdir(parents=True, exist_ok=True)
+                                (workdir / "temp").mkdir(parents=True, exist_ok=True)
+                                result = _compile_with_retries(
+                                    pair_source_path,
+                                    drivers[mode],
+                                    config,
+                                    workdir,
+                                )
+                                record = {
+                                    "batch": batch,
+                                    "repeat": repeat,
+                                    "mode": mode,
+                                    "comparison_id": comparison_id,
+                                    "side": side,
+                                    "case_id": case_key,
+                                    "slot_id": (
+                                        f"{mode}/batch-{batch}/repeat-{repeat}/"
+                                        f"{comparison_id}/{side}"
+                                    ),
+                                    "source_sha256": case["source_sha256"],
+                                    "accepted_observation": bool(result.get("accepted")),
+                                    **{key: value for key, value in result.items() if key != "r_code"},
+                                }
+                                # Build identity before the pair source is overwritten by the other side.
+                                record["compile_identity"] = _compile_identity(
+                                    pair_source_path,
+                                    drivers[mode],
+                                    config,
+                                    _effective_compile_cwd(result, workdir),
+                                    compile_mode=mode,
+                                    flags=ASSIGN_COMPILER_FLAGS,
+                                )
+                                if "r_code" in result:
+                                    data = result["r_code"].read_bytes()
+                                    observations[mode][comparison_id][side].append(data)
+                                    slices, segment_evidence = _segment_slices(data)
+                                    segment_observations[mode][comparison_id][side].append(slices)
+                                    record.update(
+                                        {
+                                            "r_code_size": len(data),
+                                            "r_code_sha256": sha256(data).hexdigest(),
+                                            "segment_evidence": segment_evidence,
+                                        }
+                                    )
+                                    if retain_artifacts:
+                                        record["artifacts"] = _retain_instruction_artifacts(
+                                            result,
+                                            artifact_root,
+                                            mode=mode,
+                                            batch=batch,
+                                            repeat=repeat,
+                                            case_id=f"{comparison_id}/{side}",
+                                        )
+                                        retained = record["artifacts"].get("r_code")
+                                        if isinstance(retained, dict) and isinstance(retained.get("path"), str):
+                                            retained_paths[mode][comparison_id][side].append(
+                                                artifact_root / Path(retained["path"]).relative_to(artifact_root.name)
+                                            )
+                                elif retain_artifacts:
+                                    record["artifacts"] = {
+                                        "status": "unavailable",
+                                        "reason": "r-code-not-produced",
+                                    }
+                                run_records.append(record)
+    finally:
+        driver_temporary.cleanup()
+
+    mode_reports: dict[str, dict[str, object]] = {}
+    for mode in modes:
+        comparison_reports: list[dict[str, object]] = []
+        case_reports: dict[str, dict[str, object]] = {}
+        for comparison in manifest["comparisons"]:
+            comparison_id = str(comparison["comparison_id"])
+            left_case = str(comparison["left_case"])
+            right_case = str(comparison["right_case"])
+            left_values = observations[mode][comparison_id]["left"]
+            right_values = observations[mode][comparison_id]["right"]
+            left_key = f"{comparison_id}/left"
+            right_key = f"{comparison_id}/right"
+            case_reports[left_key] = {
+                **analyze_case(left_key, left_values),
+                "source_case_id": left_case,
+                "role": comparison["role"],
+            } if left_values else {
+                "case_id": left_key,
+                "source_case_id": left_case,
+                "observation_count": 0,
+                "status": "no-observations",
+            }
+            case_reports[right_key] = {
+                **analyze_case(right_key, right_values),
+                "source_case_id": right_case,
+                "role": comparison["role"],
+            } if right_values else {
+                "case_id": right_key,
+                "source_case_id": right_case,
+                "observation_count": 0,
+                "status": "no-observations",
+            }
+            left_volatile = observed_volatile_spans(left_values)[1] if left_values else []
+            right_volatile = observed_volatile_spans(right_values)[1] if right_values else []
+            left_paths = retained_paths[mode][comparison_id]["left"]
+            right_paths = retained_paths[mode][comparison_id]["right"]
+            pair_records = [
+                item
+                for item in run_records
+                if item.get("mode") == mode and item.get("comparison_id") == comparison_id
+            ]
+            pairs_by_slot: dict[tuple[object, object], dict[str, dict[str, object]]] = {}
+            for item in pair_records:
+                slot = (item.get("batch"), item.get("repeat"))
+                pairs_by_slot.setdefault(slot, {})[str(item["side"])] = item
+            path_pairs = [
+                {
+                    "left": pair.get("left", {}).get("compile_identity", {}).get("source_path"),
+                    "right": pair.get("right", {}).get("compile_identity", {}).get("source_path"),
+                    "left_propath": pair.get("left", {}).get("compile_identity", {}).get("propath"),
+                    "right_propath": pair.get("right", {}).get("compile_identity", {}).get("propath"),
+                }
+                for pair in pairs_by_slot.values()
+            ]
+            path_control = {
+                "same_source_path": bool(path_pairs) and all(item["left"] == item["right"] for item in path_pairs),
+                "same_propath": bool(path_pairs) and all(item["left_propath"] == item["right_propath"] for item in path_pairs),
+                "distinct_process_cwd": bool(path_pairs) and all(
+                    pair.get("left", {}).get("compile_identity", {}).get("process_cwd")
+                    != pair.get("right", {}).get("compile_identity", {}).get("process_cwd")
+                    for pair in pairs_by_slot.values()
+                ),
+                "source_hashes_differ": case_by_id[left_case]["source_sha256"]
+                != case_by_id[right_case]["source_sha256"],
+                "slot_count": len(path_pairs),
+            }
+            segment_manifest = {"comparisons": [comparison]}
+            segment_comparison = _segment_case_report(
+                segment_manifest,
+                {
+                    left_case: segment_observations[mode][comparison_id]["left"],
+                    right_case: segment_observations[mode][comparison_id]["right"],
+                },
+            )[0]
+            comparison_report: dict[str, object] = {
+                "comparison_id": comparison_id,
+                "left_case": left_case,
+                "right_case": right_case,
+                "axis": comparison["axis"],
+                "role": comparison["role"],
+                "status": "inconclusive",
+                "path_control": path_control,
+                "segment_comparison": segment_comparison,
+            }
+            if len(left_paths) == batches * repeats and len(right_paths) == batches * repeats:
+                stable_delta = derive_stable_case_deltas(
+                    left_case,
+                    left_values,
+                    right_case,
+                    right_values,
+                    left_volatile,
+                    right_volatile,
+                    changed_axis=str(comparison["axis"]),
+                    comparison_id=comparison_id,
+                )
+                comparison_report.update(
+                    {
+                        "status": "observed",
+                        "diff": _summarize_diff(
+                            diff_r_code(left_paths[0], right_paths[0]),
+                            left_case,
+                            right_case,
+                        ),
+                        "stable_delta": stable_delta,
+                        "repeat_pair_hashes": {
+                            "left": [item.get("r_code_sha256") for item in pair_records if item.get("side") == "left"],
+                            "right": [item.get("r_code_sha256") for item in pair_records if item.get("side") == "right"],
+                        },
+                    }
+                )
+            comparison_reports.append(comparison_report)
+        mode_reports[mode] = {
+            "profile": profiles[mode],
+            "cases": case_reports,
+            "comparisons": comparison_reports,
+        }
+
+    scheduled_slots = len(manifest["comparisons"]) * len(modes) * batches * repeats * 2
+    accepted_observations = sum(bool(item.get("accepted_observation")) for item in run_records)
+    report: dict[str, object] = {
+        "format": "progress-r-assign-instruction-path-matrix-result-v1",
+        "result_class": "metadata",
+        "claim": "Same-source-path ASSIGN byte differentials only; no opcode or source reconstruction claimed.",
+        "oracle_policy": manifest["oracle_policy"],
+        "phase": phase,
+        "profiles": profiles,
+        "modes": list(modes),
+        "repeats_per_batch": repeats,
+        "batches": batches,
+        "manifest": manifest,
+        "runs": run_records,
+        "mode_reports": mode_reports,
+        "execution": {
+            "scheduled_slots": scheduled_slots,
+            "accepted_observations": accepted_observations,
+            "complete": len(run_records) == scheduled_slots and accepted_observations == scheduled_slots,
+        },
+        "artifact_retention": {
+            "status": "enabled" if retain_artifacts else "disabled",
+            "root": artifact_root.name if retain_artifacts else None,
+            "claim": "Accepted R-code and audit sidecars are retained with hashes; no source or sidecar enters parser input.",
+        },
+    }
+    return report
+
+
+def run_assign_instruction_path_matrix_holdout_experiments(
+    output_directory: Path,
+    config: OpenEdgeConfig,
+    *,
+    repeats: int = 5,
+    batches: int = 2,
+    modes: tuple[str, ...] = ("normal", "min-size"),
+    retain_artifacts: bool = True,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Run disjoint same-source-path ASSIGN comparisons without fitting a rule."""
+    return run_assign_instruction_path_matrix_experiments(
+        output_directory,
+        config,
+        phase="holdout",
+        repeats=repeats,
+        batches=batches,
+        modes=modes,
+        retain_artifacts=retain_artifacts,
+        corpus_directory=corpus_directory,
+    )
 
 
 def _observe_instruction_frames(

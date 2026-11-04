@@ -1,6 +1,6 @@
 # Progresso — Progress R-Code Decompiler
 
-Atualizado: 2026-11-03.
+Atualizado: 2026-11-04.
 Documento de continuidade para Build com GPT Luna.
 Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
@@ -13,8 +13,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50, #51, #52, #53 e #54.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `217/217` testes aprovados; `compileall` e `git diff --check`
-  limpos antes da auditoria persistente.
+- Suíte desta etapa: `220/220` testes aprovados; `compileall` e `git diff --check`
+  limpos após a matriz ASSIGN same-source-path.
 - `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
@@ -124,8 +124,12 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       8/8 compilações e artefatos retidos. Como roots e `PROPATH` diferiram,
       não isola causalidade da contagem.
 - [x] Matriz count×path controlada: 4 células, 8/8 compilações e artefatos
-      retidos; mesma fonte usa mesmo caminho dentro de cada root, enquanto os
-      roots diferem. Comparações estáveis observaram efeitos de count e path.
+       retidos; mesma fonte usa mesmo caminho dentro de cada root, enquanto os
+       roots diferem. Comparações estáveis observaram efeitos de count e path.
+- [x] Matriz ASSIGN same-source-path com derivação e holdout disjunto: normal e
+      `MIN-SIZE`, 5 repeats × 2 batches, `160/160` observações aceitas por fase;
+      source path e `PROPATH` iguais por par, hashes de fonte distintos e CWDs
+      de processo isolados/registrados.
 
 ## 3. O que ainda NÃO está provado
 
@@ -1008,4 +1012,40 @@ Para cada entrega, acrescentar:
 - Inno Setup não está instalado neste host; instalador não foi regenerado nesta
   etapa. Homologação em Windows limpo continua pendente.
 - Gate oficial permanece `metadata-only`; decoder, IR, opcode e `.p` continuam
-  bloqueados.
+   bloqueados.
+
+### 2026-11-04 — stage/0-assign-path — controle de source path
+
+- Objetivo: retirar o caminho absoluto da fonte como variável entre os lados de
+  cada diferencial ASSIGN, sem promover bytes a opcode.
+- Implementação: `write_assign_instruction_path_matrix`, runners derivation e
+  holdout em `openedge.py`, validação fail-closed e flags CLI dedicadas.
+- Cada par usa o mesmo caminho absoluto `program.p` e o mesmo `PROPATH`; as
+  fontes têm hashes distintos. CWD e `-T` permanecem isolados por lado e por
+  retry, com identidade completa registrada.
+- Derivação: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-report.json`;
+  SHA-256 `212fd221c24550c88b2f078b94ece4d6001d518c6533a68a9d1f452760b24596`.
+- Validação derivation:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-validation-current.json`;
+  SHA-256 `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`;
+  `status=pass`, `errors=[]`.
+- Holdout disjunto: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-report.json`;
+  SHA-256 `29a869e905fac9f21db99e8a6b1a3bc3bffc6d3852c2699fd0ac2901203ced96`.
+- Validação holdout:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-validation-current.json`;
+  SHA-256 `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`;
+  `status=pass`, `errors=[]`.
+- Cada fase tem quatro comparações (`procedure`, `order`, `operand`, `target`),
+  dois perfis, cinco repeats em dois batches, R-code/sidecars/ranges retidos e
+  `160/160` observações aceitas.
+- Validator também revalida os quatro sidecars por path, tamanho e SHA-256;
+  fixture de adulteração falha fechado como `inconclusive`.
+- Um experimento mais forte tentou compartilhar CWD entre os lados, mas o
+  OpenEdge retornou erro `354` por reutilização de estado temporário. A variante
+  não foi admitida; o desenho canônico mantém CWD distinto e explícito.
+- Decisão: o experimento remove source path e `PROPATH` como variáveis do par,
+  mas continua evidência estrutural/layout. Não identifica limite de instrução,
+  opcode, operandos ou corpo de procedure; decoder/IR permanecem bloqueados.
+- Testes: suíte completa `220/220`; `python -m compileall -q src` e
+  `git diff --check` passaram.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
