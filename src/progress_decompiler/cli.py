@@ -9,6 +9,9 @@ from .config import load_config
 from .corpus import inspect_corpus
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
+from .samples import assert_safe_output_directory
+from .reconstruction import write_documentary_reconstruction
+from .inspection_service import plan_output_paths
 from .validation import CompilerConfigurationError, validate_controlled_samples
 from .binary_diff import diff_r_code
 from .openedge import (
@@ -52,6 +55,8 @@ def main() -> int:
     parser.add_argument("--inspect-corpus", action="store_true")
     parser.add_argument("--r-code", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--source-output", type=Path)
+    parser.add_argument("--conflict-policy", choices=("fail", "suffix"))
     parser.add_argument("--write-controlled-samples", type=Path)
     parser.add_argument("--compare-controlled-samples", type=Path)
     parser.add_argument("--compiled-r-code-dir", type=Path)
@@ -705,8 +710,22 @@ def main() -> int:
     if args.r_code is None:
         parser.error("--r-code is required for inspection")
     report = build_inspection_report(args.r_code, corpus_root=args.corpus)
-    write_json_report(args.output, report, corpus_directory=research_corpus)
-    print(f"Wrote {args.output}: {len(report['procedures'])} structural procedure names")
+    source_output = args.source_output or args.output.parent / f"{args.r_code.stem}.p"
+    conflict_policy = args.conflict_policy or settings.conflict_policy
+    try:
+        output_path, source_output = plan_output_paths(
+            (args.output, source_output),
+            conflict_policy,
+        )
+        assert_safe_output_directory(source_output.parent, research_corpus)
+        write_json_report(output_path, report, corpus_directory=research_corpus)
+        write_documentary_reconstruction(source_output, report)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(
+        f"Wrote {output_path}: {len(report['procedures'])} structural procedure names; "
+        f"documentary source {source_output}"
+    )
     return 0
 
 

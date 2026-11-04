@@ -16,7 +16,7 @@ class InspectionServiceTests(unittest.TestCase):
         input_path.write_bytes(b"\x00PROC Sample 1,,\x00")
         return corpus, input_path, root / "out"
 
-    def test_inspection_writes_metadata_report_without_source_output(self) -> None:
+    def test_inspection_writes_metadata_report_and_cp850_source_output(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             corpus, input_path, output = self._fixture(Path(temporary_directory))
             result = InspectionService().inspect_one(
@@ -27,17 +27,24 @@ class InspectionServiceTests(unittest.TestCase):
             self.assertEqual("metadata", result.result_class)
             self.assertIsNotNone(result.report_path)
             self.assertTrue(result.report_path.is_file())
-            self.assertFalse((output / "sample.p").exists())
+            self.assertEqual(output.resolve() / "sample.p", result.source_path)
+            source = (output / "sample.p").read_bytes().decode("cp850")
+            self.assertIn("DOCUMENTARY RECONSTRUCTION", source)
         self.assertEqual("unknown", result.report["r_code_detection"]["family"])
 
     def test_inspection_does_not_require_internal_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             _, input_path, output = self._fixture(Path(temporary_directory))
             result = InspectionService().inspect_one(
-                InspectionRequest(input_path, output_directory=output)
+                InspectionRequest(input_path, output_directory=output, write_report=False)
             )
+            self.assertEqual("completed", result.status)
+            self.assertEqual("metadata", result.result_class)
+            self.assertIsNone(result.report_path)
+            self.assertEqual(output.resolve() / "sample.p", result.source_path)
+            self.assertTrue(result.source_path.is_file())
+            self.assertFalse((output / "sample.relatorio.json").exists())
 
-        self.assertEqual("completed", result.status)
         self.assertIsNone(result.report["corpus"])
 
     def test_existing_report_fails_then_suffix_policy_preserves_both(self) -> None:
@@ -56,6 +63,21 @@ class InspectionServiceTests(unittest.TestCase):
         self.assertIn("report already exists", conflict.error)
         self.assertEqual("completed", suffixed.status)
         self.assertTrue(suffixed.report_path.name.endswith(".2.relatorio.json"))
+        self.assertEqual(output.resolve() / "sample.2.p", suffixed.source_path)
+
+    def test_source_conflict_blocks_report_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            corpus, input_path, output = self._fixture(Path(temporary_directory))
+            output.mkdir()
+            (output / "sample.p").write_bytes(b"existing")
+
+            result = InspectionService().inspect_one(
+                InspectionRequest(input_path, corpus, output)
+            )
+
+            self.assertEqual("failed", result.status)
+            self.assertIn("source already exists", result.error)
+            self.assertFalse((output / "sample.relatorio.json").exists())
 
     def test_batch_keeps_invalid_item_failure_local_and_emits_progress(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

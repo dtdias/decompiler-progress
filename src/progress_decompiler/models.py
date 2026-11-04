@@ -48,6 +48,7 @@ class InspectionRequest:
     output_directory: Path | None = None
     write_report: bool = True
     conflict_policy: ConflictPolicy = "fail"
+    write_source: bool = True
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class InspectionResult:
     result_class: str | None = None
     report: dict[str, object] | None = None
     report_path: Path | None = None
+    source_path: Path | None = None
     error: str | None = None
 
     def as_dict(self) -> dict[str, object]:
@@ -83,6 +85,7 @@ class InspectionResult:
             "status": self.status,
             "result_class": self.result_class,
             "report_path": str(self.report_path) if self.report_path else None,
+            "source_path": str(self.source_path) if self.source_path else None,
             "error": self.error,
             "report": self.report,
         }

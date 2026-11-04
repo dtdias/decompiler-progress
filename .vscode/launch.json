@@ -18,6 +18,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "progress_decompiler.cli",
+      "args": ["--r-code", "${workspaceFolder}/referencias/matador.r"],
       "cwd": "${workspaceFolder}",
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src"

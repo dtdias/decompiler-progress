@@ -1,4 +1,4 @@
-"""Portuguese PySide6 window for metadata-only R-code inspection."""
+"""Portuguese PySide6 window for metadata and documentary R-code inspection."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ class MainWindow(QMainWindow):
 
         title = QLabel("Progress R Inspector")
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
-        subtitle = QLabel("Inspeção estrutural somente leitura. Resultado atual: metadata.")
+        subtitle = QLabel("Inspeção estrutural somente leitura. Saída atual: .p documental CP850.")
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
@@ -279,6 +279,8 @@ class MainWindow(QMainWindow):
             )
             if result.report_path:
                 self._log(f"Relatório: {result.report_path}")
+            if result.source_path:
+                self._log(f"Fonte documental CP850: {result.source_path}")
         self._log(
             f"Lote finalizado: {sum(item.status == 'completed' for item in results)} concluído(s), "
             f"{sum(item.status == 'failed' for item in results)} falha(s), "
@@ -374,7 +376,7 @@ class MainWindow(QMainWindow):
             "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
             "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
             "• Privacidade: O produto final não inclui nem exige corpus de referência interno.\n"
-            "• Status atual (Fase 1 - MVP): Classificação de resultado 'metadata'. O gate de prova de opcodes permanece bloqueado para descompilação funcional.\n"
+             "• Status atual (Fase 1 - MVP): .p documental parcial não compilável; o gate de opcodes permanece bloqueado para descompilação funcional.\n"
             "• Codificação de saída: CP850 obrigatório para qualquer código emitido.",
         )
 
@@ -445,6 +447,8 @@ class MainWindow(QMainWindow):
                 f"SHA-256: {metadata.get('sha256', 'Não disponível')}",
                 f"Tamanho: {metadata.get('size', 'Não disponível')} bytes",
                 f"Marcadores de procedure: {segments.get('procedure_marker_count', 0)}",
+                f"Fonte documental: {result.source_path or 'não gravada'}",
+                f"Textos candidatos: {(report.get('reconstruction') or {}).get('text_evidence_count', 0)}",
                 "O corpus interno é usado apenas no desenvolvimento e não participa desta análise.",
                 *(
                     f"Diagnóstico estrutural: {item}"
