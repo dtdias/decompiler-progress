@@ -1161,6 +1161,107 @@ ASSIGN_INSTRUCTION_HOLDOUT_CASES = (
 )
 
 
+_ASSIGN_INSTRUCTION_PATH_DERIVATION_IDS = frozenset(
+    {
+        "assign_instruction_one_alpha",
+        "assign_instruction_one_beta",
+        "assign_instruction_two_ab",
+        "assign_instruction_two_ba",
+        "assign_instruction_two_swap",
+        "assign_instruction_two_target_swap",
+    }
+)
+
+ASSIGN_INSTRUCTION_PATH_DERIVATION_CASES = tuple(
+    case
+    for case in ASSIGN_INSTRUCTION_DERIVATION_CASES
+    if case.case_id in _ASSIGN_INSTRUCTION_PATH_DERIVATION_IDS
+)
+
+ASSIGN_INSTRUCTION_PATH_DERIVATION_COMPARISONS = tuple(
+    dict(item)
+    for item in ASSIGN_INSTRUCTION_COMPARISONS
+    if item["comparison_id"]
+    in {
+        "procedure_alpha_beta",
+        "order_ab_ba",
+        "operand_ab_swap",
+        "target_ab_target_swap",
+    }
+)
+
+
+ASSIGN_INSTRUCTION_PATH_HOLDOUT_CASES = (
+    _assign_instruction_case(
+        "assign_instruction_path_h1_one_alpha_c513",
+        "holdout",
+        "procedure",
+        alpha_operations=(("sampleC", 513),),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_path_h2_one_beta_c513",
+        "holdout",
+        "procedure",
+        beta_operations=(("sampleC", 513),),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_path_h3_two_cd",
+        "holdout",
+        "order",
+        alpha_operations=(("sampleC", 513), ("sampleD", 769)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_path_h4_two_dc",
+        "holdout",
+        "order",
+        alpha_operations=(("sampleD", 769), ("sampleC", 513)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_path_h5_two_operand_swap",
+        "holdout",
+        "operand",
+        alpha_operations=(("sampleC", 769), ("sampleD", 513)),
+    ),
+    _assign_instruction_case(
+        "assign_instruction_path_h6_two_target_swap",
+        "holdout",
+        "target",
+        alpha_operations=(("sampleD", 513), ("sampleC", 769)),
+    ),
+)
+
+ASSIGN_INSTRUCTION_PATH_HOLDOUT_COMPARISONS = (
+    {
+        "comparison_id": "holdout_procedure_alpha_beta",
+        "left_case": "assign_instruction_path_h1_one_alpha_c513",
+        "right_case": "assign_instruction_path_h2_one_beta_c513",
+        "axis": "procedure",
+        "role": "holdout",
+    },
+    {
+        "comparison_id": "holdout_order_cd_dc",
+        "left_case": "assign_instruction_path_h3_two_cd",
+        "right_case": "assign_instruction_path_h4_two_dc",
+        "axis": "order",
+        "role": "holdout",
+    },
+    {
+        "comparison_id": "holdout_operand_cd_swap",
+        "left_case": "assign_instruction_path_h3_two_cd",
+        "right_case": "assign_instruction_path_h5_two_operand_swap",
+        "axis": "operand",
+        "role": "holdout",
+    },
+    {
+        "comparison_id": "holdout_target_cd_swap",
+        "left_case": "assign_instruction_path_h3_two_cd",
+        "right_case": "assign_instruction_path_h6_two_target_swap",
+        "axis": "target",
+        "role": "holdout",
+    },
+)
+
+
 def write_controlled_samples(
     output_directory: Path,
     *,
@@ -1503,6 +1604,54 @@ def write_assign_instruction_holdouts(
         },
         "cases": cases,
         "compile_modes": ["normal", "min-size"],
+    }
+    _write_manifest(output_directory, manifest)
+    return manifest
+
+
+def write_assign_instruction_path_matrix(
+    output_directory: Path,
+    *,
+    cases: tuple[AssignInstructionCase, ...],
+    comparisons: tuple[dict[str, object], ...],
+    phase: str,
+    corpus_directory: Path = Path("referencias"),
+) -> dict[str, object]:
+    """Write ASSIGN pairs intended to share one compile-time source path."""
+    if phase not in {"derivation", "holdout"}:
+        raise ValueError("phase must be derivation or holdout")
+    assert_safe_output_directory(output_directory, corpus_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    case_ids = {case.case_id for case in cases}
+    if len(case_ids) != len(cases):
+        raise ValueError("ASSIGN path matrix case IDs must be unique")
+    for comparison in comparisons:
+        if comparison.get("left_case") not in case_ids or comparison.get("right_case") not in case_ids:
+            raise ValueError("ASSIGN path matrix comparison references an unknown case")
+
+    manifest_cases: list[dict[str, object]] = []
+    for case in cases:
+        source_path = output_directory / "source-snapshots" / f"{case.case_id}.p"
+        write_reconstructed_source(source_path, case.source)
+        manifest_case = _assign_instruction_manifest_case(case, source_path)
+        manifest_case["source_file"] = source_path.relative_to(output_directory).as_posix()
+        manifest_cases.append(manifest_case)
+    manifest = {
+        "format": "controlled-abl-assign-instruction-path-matrix-v1",
+        "source_encoding": "cp850",
+        "claim": "Same-source-path ASSIGN differential inputs; sources are not recovered output.",
+        "oracle_policy": {
+            "sidecars": ["RCODE-INFO", "LISTING", "XREF", "DEBUG-LIST"],
+            "use": "audit-only",
+            "parser_input": "r-code-only",
+        },
+        "source_stem": "program",
+        "compile_modes": ["normal", "min-size"],
+        "repeats_per_batch": 5,
+        "batches": 2,
+        "phase": phase,
+        "cases": manifest_cases,
+        "comparisons": [dict(item) for item in comparisons],
     }
     _write_manifest(output_directory, manifest)
     return manifest

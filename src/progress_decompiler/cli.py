@@ -16,6 +16,8 @@ from .openedge import (
     OpenEdgeConfigurationError,
     run_assign_instruction_experiments,
     run_assign_instruction_holdouts,
+    run_assign_instruction_path_matrix_experiments,
+    run_assign_instruction_path_matrix_holdout_experiments,
     run_assign_operand_experiments,
     run_assign_operand_holdouts,
     run_openedge_experiments,
@@ -25,6 +27,7 @@ from .openedge import (
     run_opcode_count_path_matrix_experiments,
     run_opcode_count_path_matrix_holdout_experiments,
     validate_opcode_count_path_matrix,
+    validate_assign_instruction_path_matrix,
     run_opcode_count_derivation_experiments,
     run_opcode_count_holdout_experiments,
     run_opcode_holdout_experiments,
@@ -65,6 +68,7 @@ def main() -> int:
     parser.add_argument("--run-openedge-opcode-count-path-matrix", type=Path)
     parser.add_argument("--run-openedge-opcode-count-path-holdout", type=Path)
     parser.add_argument("--validate-opcode-count-path-matrix", type=Path)
+    parser.add_argument("--validate-assign-instruction-path-matrix", type=Path)
     parser.add_argument("--opcode-count-compile-mode", choices=("normal", "min-size"), default="normal")
     parser.add_argument("--openedge-executable", type=Path)
     parser.add_argument("--openedge-dlc", type=Path)
@@ -91,6 +95,8 @@ def main() -> int:
     parser.add_argument("--assign-operand-rule", type=Path)
     parser.add_argument("--assign-operand-rule-sha256")
     parser.add_argument("--run-openedge-assign-instruction-frame", type=Path)
+    parser.add_argument("--run-openedge-assign-instruction-path-derivation", type=Path)
+    parser.add_argument("--run-openedge-assign-instruction-path-holdout", type=Path)
     parser.add_argument("--write-assign-instruction-holdouts", type=Path)
     parser.add_argument("--freeze-assign-instruction-frame", type=Path)
     parser.add_argument("--assign-instruction-evidence-report", type=Path)
@@ -162,6 +168,18 @@ def main() -> int:
             parser.error(str(error))
         write_json_report(args.output, report, corpus_directory=research_corpus)
         print(f"Wrote {args.output}: count/path matrix {report['status']}")
+        return 0 if report["status"] == "pass" else 1
+
+    if args.validate_assign_instruction_path_matrix:
+        try:
+            report = validate_assign_instruction_path_matrix(
+                args.validate_assign_instruction_path_matrix,
+                artifact_root=args.retained_artifacts_root,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        print(f"Wrote {args.output}: ASSIGN path matrix {report['status']}")
         return 0 if report["status"] == "pass" else 1
 
     if args.freeze_opcode_candidate:
@@ -527,6 +545,50 @@ def main() -> int:
         print(
             f"Wrote {args.output}: "
             f"{report['instruction_evidence']['status']} ASSIGN instruction-frame evidence"
+        )
+        return 0
+    path_instruction_phases = (
+        (
+            args.run_openedge_assign_instruction_path_derivation,
+            run_assign_instruction_path_matrix_experiments,
+            "derivation",
+        ),
+        (
+            args.run_openedge_assign_instruction_path_holdout,
+            run_assign_instruction_path_matrix_holdout_experiments,
+            "holdout",
+        ),
+    )
+    selected_path_instruction_phases = [
+        item for item in path_instruction_phases if item[0] is not None
+    ]
+    if selected_path_instruction_phases:
+        if len(selected_path_instruction_phases) != 1:
+            parser.error("choose one ASSIGN instruction path-matrix phase")
+        required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+        if any(value is None for value in required):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+        output_directory, runner, phase = selected_path_instruction_phases[0]
+        try:
+            report = runner(
+                output_directory,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                repeats=args.openedge_repeats,
+                batches=args.openedge_batches,
+                corpus_directory=research_corpus,
+            )
+        except (OpenEdgeConfigurationError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        print(
+            f"Wrote {args.output}: "
+            f"{len(report['manifest']['comparisons'])} ASSIGN path-matrix {phase} comparisons"
         )
         return 0
     if args.validate_literal_holdout:
