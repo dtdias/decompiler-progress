@@ -30,6 +30,7 @@ from progress_decompiler.openedge import (
     run_literal_holdout,
 )
 from progress_decompiler.literal_hypothesis import profile_fingerprint, write_rule
+from progress_decompiler.retained_evidence import analyze_retained_assign_instruction_path_matrix
 from progress_decompiler.samples import write_stability_holdout
 from progress_decompiler import cli
 
@@ -116,6 +117,37 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 self.assertEqual(0, cli.main())
 
         self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
+
+    def test_assign_instruction_path_analysis_cli_selects_offline_analyzer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--analyze-assign-instruction-path-matrix",
+                str(root / "report.json"),
+                "--retained-artifacts-root",
+                str(root / "raw-artifacts"),
+                "--output",
+                str(root / "analysis.json"),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(
+                    cli,
+                    "analyze_retained_assign_instruction_path_matrix",
+                    return_value={"status": "complete", "complete": True},
+                ) as analyzer,
+                patch.object(cli, "write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path(temporary_directory) / "report.json", analyzer.call_args.args[0])
+        self.assertEqual(
+            Path(temporary_directory) / "raw-artifacts",
+            analyzer.call_args.kwargs["artifact_root"],
+        )
 
     def test_assign_operand_holdout_cli_uses_internal_corpus_default(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -801,6 +833,196 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 root / "samples" / "report.json",
                 artifact_root=root / "samples" / "raw-artifacts",
             )
+            analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "report.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            without_artifacts = validate_assign_instruction_path_matrix(
+                root / "samples" / "report.json",
+            )
+            slot_tampered = json.loads(json.dumps(report))
+            slot_tampered["runs"][0]["slot_id"] = "normal/batch-9/repeat-9/fake/left"
+            (root / "samples" / "slot-tampered.json").write_text(
+                json.dumps(slot_tampered),
+                encoding="utf-8",
+            )
+            invalid_slot = validate_assign_instruction_path_matrix(
+                root / "samples" / "slot-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            invalid_slot_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "slot-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            mode_shape_tampered = json.loads(json.dumps(report))
+            mode_shape_tampered["mode_reports"]["normal"]["comparisons"] = {"invalid": True}
+            (root / "samples" / "mode-shape-tampered.json").write_text(
+                json.dumps(mode_shape_tampered),
+                encoding="utf-8",
+            )
+            invalid_mode_shape_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "mode-shape-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            delta_tampered = json.loads(json.dumps(report))
+            delta_tampered["mode_reports"]["normal"]["comparisons"][0]["stable_delta"] = {
+                "tampered": True,
+            }
+            (root / "samples" / "delta-tampered.json").write_text(
+                json.dumps(delta_tampered),
+                encoding="utf-8",
+            )
+            invalid_delta_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "delta-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            comparison_identity_tampered = json.loads(json.dumps(report))
+            comparison_identity_tampered["mode_reports"]["normal"]["comparisons"][0]["left_case"] = "tampered-case"
+            (root / "samples" / "comparison-identity-tampered.json").write_text(
+                json.dumps(comparison_identity_tampered),
+                encoding="utf-8",
+            )
+            invalid_comparison_identity_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "comparison-identity-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            comparison_set_tampered = json.loads(json.dumps(report))
+            comparison_set_tampered["mode_reports"]["normal"]["comparisons"].append(
+                {"comparison_id": "unexpected-comparison"}
+            )
+            (root / "samples" / "comparison-set-tampered.json").write_text(
+                json.dumps(comparison_set_tampered),
+                encoding="utf-8",
+            )
+            invalid_comparison_set_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "comparison-set-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            comparison_duplicate_tampered = json.loads(json.dumps(report))
+            comparison_duplicate_tampered["mode_reports"]["normal"]["comparisons"].append(
+                dict(comparison_duplicate_tampered["mode_reports"]["normal"]["comparisons"][0])
+            )
+            (root / "samples" / "comparison-duplicate-tampered.json").write_text(
+                json.dumps(comparison_duplicate_tampered),
+                encoding="utf-8",
+            )
+            invalid_comparison_duplicate_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "comparison-duplicate-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            comparison_missing_tampered = json.loads(json.dumps(report))
+            comparison_missing_tampered["mode_reports"]["normal"]["comparisons"] = comparison_missing_tampered[
+                "mode_reports"
+            ]["normal"]["comparisons"][1:]
+            (root / "samples" / "comparison-missing-tampered.json").write_text(
+                json.dumps(comparison_missing_tampered),
+                encoding="utf-8",
+            )
+            invalid_comparison_missing_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "comparison-missing-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            duplicate_tampered = json.loads(json.dumps(report))
+            duplicate_tampered["runs"].append(dict(duplicate_tampered["runs"][0]))
+            (root / "samples" / "duplicate-tampered.json").write_text(
+                json.dumps(duplicate_tampered),
+                encoding="utf-8",
+            )
+            invalid_duplicate = validate_assign_instruction_path_matrix(
+                root / "samples" / "duplicate-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            missing_tampered = json.loads(json.dumps(report))
+            missing_tampered["runs"] = missing_tampered["runs"][:-1]
+            (root / "samples" / "missing-tampered.json").write_text(
+                json.dumps(missing_tampered),
+                encoding="utf-8",
+            )
+            invalid_missing = validate_assign_instruction_path_matrix(
+                root / "samples" / "missing-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            reference_tampered = json.loads(json.dumps(report))
+            reference_tampered["manifest"]["comparisons"][0]["left_case"] = "missing-case"
+            (root / "samples" / "reference-tampered.json").write_text(
+                json.dumps(reference_tampered),
+                encoding="utf-8",
+            )
+            invalid_reference = validate_assign_instruction_path_matrix(
+                root / "samples" / "reference-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            segment_tampered = json.loads(json.dumps(report))
+            segment_tampered["runs"][0]["segment_evidence"]["ranges"][0]["sha256"] = "0" * 64
+            (root / "samples" / "segment-tampered.json").write_text(
+                json.dumps(segment_tampered),
+                encoding="utf-8",
+            )
+            invalid_segment = validate_assign_instruction_path_matrix(
+                root / "samples" / "segment-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            artifact_segment_tampered = json.loads(json.dumps(report))
+            artifact_segment_tampered["runs"][0]["artifacts"]["segment_evidence"]["ranges"][0]["sha256"] = "1" * 64
+            (root / "samples" / "artifact-segment-tampered.json").write_text(
+                json.dumps(artifact_segment_tampered),
+                encoding="utf-8",
+            )
+            invalid_artifact_segment = validate_assign_instruction_path_matrix(
+                root / "samples" / "artifact-segment-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            identity_tampered = json.loads(json.dumps(report))
+            identity_tampered["runs"][0]["compile_identity"]["compiler_sha256"] = "f" * 64
+            (root / "samples" / "identity-tampered.json").write_text(
+                json.dumps(identity_tampered),
+                encoding="utf-8",
+            )
+            invalid_identity = validate_assign_instruction_path_matrix(
+                root / "samples" / "identity-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            identity_shape_tampered = json.loads(json.dumps(report))
+            identity_shape_tampered["runs"][0]["compile_identity"]["source_path"] = None
+            (root / "samples" / "identity-shape-tampered.json").write_text(
+                json.dumps(identity_shape_tampered),
+                encoding="utf-8",
+            )
+            invalid_identity_shape = validate_assign_instruction_path_matrix(
+                root / "samples" / "identity-shape-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            drift_tampered = json.loads(json.dumps(report))
+            for run in drift_tampered["runs"][:2]:
+                run["compile_identity"]["driver_path"] = r"C:\drift\driver.p"
+            (root / "samples" / "drift-tampered.json").write_text(
+                json.dumps(drift_tampered),
+                encoding="utf-8",
+            )
+            invalid_drift = validate_assign_instruction_path_matrix(
+                root / "samples" / "drift-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            phase_tampered = json.loads(json.dumps(report))
+            phase_tampered["phase"] = []
+            (root / "samples" / "phase-tampered.json").write_text(
+                json.dumps(phase_tampered),
+                encoding="utf-8",
+            )
+            invalid_phase = validate_assign_instruction_path_matrix(
+                root / "samples" / "phase-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            path_tampered = json.loads(json.dumps(report))
+            path_tampered["runs"][0]["artifacts"]["r_code"]["path"] = "../outside/program.r"
+            (root / "samples" / "path-tampered.json").write_text(
+                json.dumps(path_tampered),
+                encoding="utf-8",
+            )
+            invalid_path = validate_assign_instruction_path_matrix(
+                root / "samples" / "path-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
             listing = report["runs"][0]["artifacts"]["sidecars"]["listing"]
             listing_path = root / "samples" / "raw-artifacts" / Path(listing["path"]).relative_to("raw-artifacts")
             listing_path.write_bytes(b"tampered")
@@ -823,8 +1045,119 @@ class OpenEdgeExperimentTests(unittest.TestCase):
             )
         )
         self.assertEqual("pass", validation["status"], validation["errors"])
+        self.assertEqual("complete", analysis["status"], analysis["errors"])
+        self.assertTrue(analysis["complete"])
+        self.assertEqual(160, analysis["observations"]["loaded"])
+        self.assertEqual("inconclusive", analysis["finding_status"])
+        self.assertEqual(4, len(analysis["cross_mode"]))
+        self.assertTrue(
+            all(
+                set(item["signature_occurrences"])
+                == {
+                    "candidate_common",
+                    "candidate_normal_only",
+                    "candidate_min_size_only",
+                    "range_common",
+                    "range_normal_only",
+                    "range_min_size_only",
+                }
+                for item in analysis["cross_mode"]
+            )
+        )
+        self.assertEqual("inconclusive", without_artifacts["status"])
+        self.assertIn(
+            "retained-artifacts-root-required",
+            {item["reason"] for item in without_artifacts["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_slot["status"])
+        self.assertIn("matrix-slot-id-mismatch", {item["reason"] for item in invalid_slot["errors"]})
+        self.assertEqual("inconclusive", invalid_slot_analysis["status"])
+        self.assertFalse(invalid_slot_analysis["complete"])
+        self.assertIn(
+            "matrix-slot-id-mismatch",
+            {item["reason"] for item in invalid_slot_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_mode_shape_analysis["status"])
+        self.assertFalse(invalid_mode_shape_analysis["complete"])
+        self.assertIn(
+            "stored-mode-comparisons-invalid",
+            {item["reason"] for item in invalid_mode_shape_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_delta_analysis["status"])
+        self.assertFalse(invalid_delta_analysis["complete"])
+        self.assertIn(
+            "stored-analysis-mismatch",
+            {item["reason"] for item in invalid_delta_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_comparison_identity_analysis["status"])
+        self.assertFalse(invalid_comparison_identity_analysis["complete"])
+        self.assertTrue(
+            any(
+                item["reason"] == "stored-analysis-mismatch"
+                and item["field"] == "left_case"
+                for item in invalid_comparison_identity_analysis["errors"]
+            )
+        )
+        self.assertEqual("inconclusive", invalid_comparison_set_analysis["status"])
+        self.assertFalse(invalid_comparison_set_analysis["complete"])
+        self.assertIn(
+            "stored-mode-comparison-set-invalid",
+            {item["reason"] for item in invalid_comparison_set_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_comparison_duplicate_analysis["status"])
+        self.assertIn(
+            "stored-mode-comparison-duplicate",
+            {item["reason"] for item in invalid_comparison_duplicate_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_comparison_missing_analysis["status"])
+        self.assertIn(
+            "stored-mode-comparison-set-invalid",
+            {item["reason"] for item in invalid_comparison_missing_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_duplicate["status"])
+        self.assertIn("matrix-slot-duplicate", {item["reason"] for item in invalid_duplicate["errors"]})
+        self.assertEqual("inconclusive", invalid_missing["status"])
+        self.assertIn("matrix-slot-set-mismatch", {item["reason"] for item in invalid_missing["errors"]})
+        self.assertEqual("inconclusive", invalid_reference["status"])
+        self.assertIn(
+            "matrix-comparison-case-missing",
+            {item["reason"] for item in invalid_reference["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_segment["status"])
+        self.assertIn("segment-evidence-mismatch", {item["reason"] for item in invalid_segment["errors"]})
+        self.assertEqual("inconclusive", invalid_artifact_segment["status"])
+        self.assertIn(
+            "artifact-segment-evidence-mismatch",
+            {item["reason"] for item in invalid_artifact_segment["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_identity["status"])
+        self.assertIn(
+            "compile-profile-executable-mismatch",
+            {item["reason"] for item in invalid_identity["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_identity_shape["status"])
+        self.assertIn(
+            "compile-identity-path-invalid",
+            {item["reason"] for item in invalid_identity_shape["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_drift["status"])
+        self.assertIn("profile-identity-drift", {item["reason"] for item in invalid_drift["errors"]})
+        self.assertEqual("inconclusive", invalid_phase["status"])
+        self.assertIn("matrix-phase-invalid", {item["reason"] for item in invalid_phase["errors"]})
+        self.assertEqual("inconclusive", invalid_path["status"])
+        self.assertIn("retained-r-code-path-invalid", {item["reason"] for item in invalid_path["errors"]})
         self.assertEqual("inconclusive", invalid_sidecar["status"])
         self.assertIn("sidecar-hash-mismatch", {item["reason"] for item in invalid_sidecar["errors"]})
+
+    def test_instruction_path_validator_reports_malformed_json(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            report_path = Path(temporary_directory) / "report.json"
+            report_path.write_bytes(b"{not-json")
+            validation = validate_assign_instruction_path_matrix(report_path)
+
+        self.assertEqual("inconclusive", validation["status"])
+        self.assertEqual("required", validation["artifact_check"])
+        self.assertEqual("report-json-invalid", validation["errors"][0]["reason"])
 
     def test_holdout_runner_uses_frozen_rule_without_fitting(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

@@ -2104,7 +2104,29 @@ def validate_assign_instruction_path_matrix(
     """Verify same-source-path controls before admitting ASSIGN comparisons."""
     report_path = report_path.resolve()
     report_data = report_path.read_bytes()
-    report = json.loads(report_data.decode("utf-8"))
+    report_digest = sha256(report_data).hexdigest()
+    try:
+        report = json.loads(report_data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return {
+            "format": "progress-r-assign-instruction-path-matrix-validation-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "claim": "Same-source-path compilation identity checks only; no opcode interpretation claimed.",
+            "report": {"path": str(report_path), "sha256": report_digest},
+            "artifact_check": "required" if artifact_root is None else "performed",
+            "errors": [{"reason": "report-json-invalid", "detail": str(error)}],
+        }
+    if not isinstance(report, dict):
+        return {
+            "format": "progress-r-assign-instruction-path-matrix-validation-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "claim": "Same-source-path compilation identity checks only; no opcode interpretation claimed.",
+            "report": {"path": str(report_path), "sha256": report_digest},
+            "artifact_check": "required" if artifact_root is None else "performed",
+            "errors": [{"reason": "report-json-root-invalid"}],
+        }
     errors: list[dict[str, object]] = []
 
     def valid_sha256(value: object) -> bool:
@@ -2118,30 +2140,62 @@ def validate_assign_instruction_path_matrix(
         path = Path(value)
         return not path.is_absolute() and ".." not in path.parts
 
-    if report.get("format") != "progress-r-assign-instruction-path-matrix-result-v1":
+    expected_format = "progress-r-assign-instruction-path-matrix-result-v1"
+    if report.get("format") != expected_format:
         errors.append({"reason": "unexpected-report-format"})
+    phase = report.get("phase")
+    if not isinstance(phase, str) or phase not in {"derivation", "holdout"}:
+        errors.append({"reason": "matrix-phase-invalid"})
+        phase = "unknown"
     manifest = report.get("manifest")
     if not isinstance(manifest, dict):
         manifest = {}
         errors.append({"reason": "manifest-missing"})
+    else:
+        if manifest.get("format") != "controlled-abl-assign-instruction-path-matrix-v1":
+            errors.append({"reason": "unexpected-manifest-format"})
+        if manifest.get("source_encoding") != "cp850":
+            errors.append({"reason": "matrix-source-encoding-invalid"})
+        if manifest.get("source_stem") != "program":
+            errors.append({"reason": "matrix-source-stem-invalid"})
+        if manifest.get("compile_modes") != ["normal", "min-size"]:
+            errors.append({"reason": "manifest-compile-modes-invalid"})
+        if manifest.get("repeats_per_batch") != 5:
+            errors.append({"reason": "manifest-repeat-count-invalid"})
+        if manifest.get("batches") != 2:
+            errors.append({"reason": "manifest-batch-count-invalid"})
+        if manifest.get("phase") != phase:
+            errors.append({"reason": "manifest-phase-mismatch"})
     cases = manifest.get("cases")
     comparisons = manifest.get("comparisons")
     modes = report.get("modes")
+    expected_modes = ["normal", "min-size"]
     if not isinstance(cases, list) or not cases:
         errors.append({"reason": "matrix-cases-missing"})
         cases = []
     if not isinstance(comparisons, list) or not comparisons:
         errors.append({"reason": "matrix-comparisons-missing"})
         comparisons = []
-    if modes != ["normal", "min-size"]:
+    if modes != expected_modes:
         errors.append({"reason": "matrix-modes-invalid"})
-        modes = ["normal", "min-size"]
+        modes = expected_modes
+    if report.get("repeats_per_batch") != 5:
+        errors.append({"reason": "matrix-repeat-count-invalid"})
+    if report.get("batches") != 2:
+        errors.append({"reason": "matrix-batch-count-invalid"})
+    artifact_retention = report.get("artifact_retention")
+    if not isinstance(artifact_retention, dict) or artifact_retention.get("status") != "enabled":
+        errors.append({"reason": "artifact-retention-not-enabled"})
     case_by_id: dict[str, dict[str, object]] = {}
+    source_files: dict[str, str] = {}
     for case in cases:
         if not isinstance(case, dict) or not isinstance(case.get("case_id"), str):
             errors.append({"reason": "matrix-case-invalid"})
             continue
         case_id = str(case["case_id"])
+        if not case_id:
+            errors.append({"reason": "matrix-case-id-empty"})
+            continue
         if case_id in case_by_id:
             errors.append({"reason": "matrix-case-duplicate", "case_id": case_id})
         case_by_id[case_id] = case
@@ -2149,6 +2203,11 @@ def validate_assign_instruction_path_matrix(
             errors.append({"reason": "matrix-case-source-hash-invalid", "case_id": case_id})
         if not safe_relative(case.get("source_file")):
             errors.append({"reason": "matrix-case-source-path-invalid", "case_id": case_id})
+        else:
+            source_file = str(case["source_file"])
+            if source_file in source_files:
+                errors.append({"reason": "matrix-case-source-path-duplicate", "case_id": case_id})
+            source_files[source_file] = case_id
 
     comparison_by_id: dict[str, dict[str, object]] = {}
     for comparison in comparisons:
@@ -2156,22 +2215,77 @@ def validate_assign_instruction_path_matrix(
             errors.append({"reason": "matrix-comparison-invalid"})
             continue
         comparison_id = str(comparison["comparison_id"])
+        if not comparison_id:
+            errors.append({"reason": "matrix-comparison-id-empty"})
+            continue
         if comparison_id in comparison_by_id:
             errors.append({"reason": "matrix-comparison-duplicate", "comparison_id": comparison_id})
         comparison_by_id[comparison_id] = comparison
+        if not isinstance(comparison.get("axis"), str) or not comparison.get("axis"):
+            errors.append({"reason": "matrix-comparison-axis-invalid", "comparison_id": comparison_id})
+        if not isinstance(comparison.get("role"), str) or not comparison.get("role"):
+            errors.append({"reason": "matrix-comparison-role-invalid", "comparison_id": comparison_id})
         for field in ("left_case", "right_case"):
-            if comparison.get(field) not in case_by_id:
+            case_reference = comparison.get(field)
+            if not isinstance(case_reference, str) or case_reference not in case_by_id:
                 errors.append({
                     "reason": "matrix-comparison-case-missing",
                     "comparison_id": comparison_id,
                     "field": field,
                 })
+        if comparison.get("left_case") == comparison.get("right_case"):
+            errors.append({"reason": "matrix-comparison-self-pair", "comparison_id": comparison_id})
+
+    profiles = report.get("profiles")
+    profiles_by_mode: dict[str, dict[str, object]] = {}
+    if not isinstance(profiles, dict):
+        errors.append({"reason": "matrix-profiles-missing"})
+    else:
+        if set(profiles) != set(modes):
+            errors.append({"reason": "matrix-profile-mode-set-invalid"})
+        expected_manifest_hash = sha256(
+            json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        for mode in modes:
+            profile = profiles.get(mode)
+            if not isinstance(profile, dict):
+                errors.append({"reason": "matrix-profile-invalid", "mode": mode})
+                continue
+            profiles_by_mode[mode] = profile
+            if profile.get("compile_mode") != mode:
+                errors.append({"reason": "profile-compile-mode-mismatch", "mode": mode})
+            for field in ("executable_sha256", "driver_sha256", "manifest_sha256", "profile_fingerprint_sha256"):
+                if not valid_sha256(profile.get(field)):
+                    errors.append({"reason": "profile-hash-invalid", "mode": mode, "field": field})
+            if profile.get("manifest_sha256") != expected_manifest_hash:
+                errors.append({"reason": "profile-manifest-hash-mismatch", "mode": mode})
+            flags = profile.get("flags")
+            if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):
+                errors.append({"reason": "profile-flags-invalid", "mode": mode})
+            else:
+                try:
+                    fingerprint = profile_fingerprint(profile)
+                except (KeyError, TypeError, ValueError):
+                    fingerprint = None
+                if fingerprint != profile.get("profile_fingerprint_sha256"):
+                    errors.append({"reason": "profile-fingerprint-mismatch", "mode": mode})
+            toolchain = profile.get("toolchain")
+            if not isinstance(toolchain, dict):
+                errors.append({"reason": "profile-toolchain-missing", "mode": mode})
+            else:
+                for field in ("executable_path", "dlc_path", "wrkdir_path"):
+                    if not isinstance(toolchain.get(field), str) or not Path(toolchain[field]).is_absolute():
+                        errors.append({"reason": "profile-toolchain-path-invalid", "mode": mode, "field": field})
+                for field in ("dlc_tree_metadata_sha256", "dlc_bin_content_sha256", "wrkdir_content_sha256"):
+                    if toolchain.get(field) != "missing" and not valid_sha256(toolchain.get(field)):
+                        errors.append({"reason": "profile-toolchain-hash-invalid", "mode": mode, "field": field})
 
     runs = report.get("runs")
     if not isinstance(runs, list):
         runs = []
         errors.append({"reason": "matrix-runs-missing"})
     runs_by_group: dict[tuple[str, str, int, int], dict[str, dict[str, object]]] = {}
+    slot_ids: set[str] = set()
     for run in runs:
         if not isinstance(run, dict):
             errors.append({"reason": "matrix-run-invalid"})
@@ -2181,12 +2295,29 @@ def validate_assign_instruction_path_matrix(
         side = run.get("side")
         batch = run.get("batch")
         repeat = run.get("repeat")
-        if mode not in modes or comparison_id not in comparison_by_id or side not in {"left", "right"}:
+        if (
+            not isinstance(mode, str)
+            or not isinstance(comparison_id, str)
+            or not isinstance(side, str)
+            or mode not in modes
+            or comparison_id not in comparison_by_id
+            or side not in {"left", "right"}
+        ):
             errors.append({"reason": "matrix-run-identity-invalid", "slot_id": run.get("slot_id")})
             continue
         if not isinstance(batch, int) or isinstance(batch, bool) or not isinstance(repeat, int) or isinstance(repeat, bool):
             errors.append({"reason": "matrix-run-index-invalid", "slot_id": run.get("slot_id")})
             continue
+        if batch not in {1, 2} or repeat not in {1, 2, 3, 4, 5}:
+            errors.append({"reason": "matrix-run-index-out-of-range", "slot_id": run.get("slot_id")})
+            continue
+        expected_slot_id = f"{mode}/batch-{batch}/repeat-{repeat}/{comparison_id}/{side}"
+        if run.get("slot_id") != expected_slot_id:
+            errors.append({"reason": "matrix-slot-id-mismatch", "slot_id": run.get("slot_id")})
+        elif expected_slot_id in slot_ids:
+            errors.append({"reason": "matrix-slot-duplicate", "slot_id": expected_slot_id})
+        else:
+            slot_ids.add(expected_slot_id)
         group = (str(mode), str(comparison_id), batch, repeat)
         sides = runs_by_group.setdefault(group, {})
         if side in sides:
@@ -2201,6 +2332,10 @@ def validate_assign_instruction_path_matrix(
             errors.append({"reason": "matrix-run-source-hash-mismatch", "slot_id": run.get("slot_id")})
         if run.get("accepted_observation") is not True:
             errors.append({"reason": "matrix-run-not-accepted", "slot_id": run.get("slot_id")})
+        if not isinstance(run.get("r_code_size"), int) or isinstance(run.get("r_code_size"), bool) or run.get("r_code_size", 0) <= 0:
+            errors.append({"reason": "r-code-size-invalid", "slot_id": run.get("slot_id")})
+        if not valid_sha256(run.get("r_code_sha256")):
+            errors.append({"reason": "r-code-hash-invalid", "slot_id": run.get("slot_id")})
         identity = run.get("compile_identity")
         if not isinstance(identity, dict):
             errors.append({"reason": "compile-identity-missing", "slot_id": run.get("slot_id")})
@@ -2234,6 +2369,8 @@ def validate_assign_instruction_path_matrix(
         ):
             if not isinstance(identity[field], str) or not Path(identity[field]).is_absolute():
                 errors.append({"reason": "compile-identity-path-invalid", "slot_id": run.get("slot_id"), "field": field})
+        if not isinstance(identity.get("flags"), list) or not all(isinstance(flag, str) for flag in identity["flags"]):
+            errors.append({"reason": "compile-identity-flags-invalid", "slot_id": run.get("slot_id")})
         for field in ("source_sha256", "driver_sha256", "compiler_sha256"):
             if not valid_sha256(identity[field]):
                 errors.append({"reason": "compile-identity-hash-invalid", "slot_id": run.get("slot_id"), "field": field})
@@ -2241,6 +2378,27 @@ def validate_assign_instruction_path_matrix(
             errors.append({"reason": "compile-source-hash-mismatch", "slot_id": run.get("slot_id")})
         if identity.get("compile_mode") != mode:
             errors.append({"reason": "matrix-compile-mode-mismatch", "slot_id": run.get("slot_id")})
+        profile = profiles_by_mode.get(str(mode))
+        if profile is not None:
+            if identity.get("compiler_sha256") != profile.get("executable_sha256"):
+                errors.append({"reason": "compile-profile-executable-mismatch", "slot_id": run.get("slot_id")})
+            if identity.get("driver_sha256") != profile.get("driver_sha256"):
+                errors.append({"reason": "compile-profile-driver-mismatch", "slot_id": run.get("slot_id")})
+            if identity.get("flags") != profile.get("flags"):
+                errors.append({"reason": "compile-profile-flags-mismatch", "slot_id": run.get("slot_id")})
+            toolchain = profile.get("toolchain")
+            if isinstance(toolchain, dict):
+                for identity_field, profile_field in (
+                    ("compiler_path", "executable_path"),
+                    ("dlc_path", "dlc_path"),
+                    ("wrkdir_path", "wrkdir_path"),
+                ):
+                    if identity.get(identity_field) != toolchain.get(profile_field):
+                        errors.append({
+                            "reason": "compile-profile-toolchain-mismatch",
+                            "slot_id": run.get("slot_id"),
+                            "field": identity_field,
+                        })
         if isinstance(identity.get("source_path"), str):
             source_path = Path(identity["source_path"])
             if source_path.name != "program.p":
@@ -2253,6 +2411,50 @@ def validate_assign_instruction_path_matrix(
         segment_evidence = run.get("segment_evidence")
         if not isinstance(segment_evidence, dict) or segment_evidence.get("status") != "observed":
             errors.append({"reason": "segment-evidence-not-observed", "slot_id": run.get("slot_id")})
+        if isinstance(artifact_record, dict):
+            artifact_segment_evidence = artifact_record.get("segment_evidence")
+            if not isinstance(artifact_segment_evidence, dict) or artifact_segment_evidence.get("status") != "observed":
+                errors.append({"reason": "artifact-segment-evidence-not-observed", "slot_id": run.get("slot_id")})
+            elif artifact_segment_evidence != segment_evidence:
+                errors.append({"reason": "artifact-segment-evidence-mismatch", "slot_id": run.get("slot_id")})
+
+    invariant_identity_fields = (
+        "driver_path",
+        "driver_sha256",
+        "compiler_path",
+        "compiler_sha256",
+        "dlc_path",
+        "wrkdir_path",
+        "compile_mode",
+        "flags",
+    )
+    identity_by_mode: dict[str, dict[str, object]] = {}
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        mode = run.get("mode")
+        identity = run.get("compile_identity")
+        if not isinstance(mode, str) or not isinstance(identity, dict):
+            continue
+        current_identity = {field: identity.get(field) for field in invariant_identity_fields}
+        baseline_identity = identity_by_mode.get(mode)
+        if baseline_identity is None:
+            identity_by_mode[mode] = current_identity
+            continue
+        drift_fields = [
+            field
+            for field in invariant_identity_fields
+            if baseline_identity.get(field) != current_identity.get(field)
+        ]
+        if drift_fields:
+            errors.append(
+                {
+                    "reason": "profile-identity-drift",
+                    "mode": mode,
+                    "slot_id": run.get("slot_id"),
+                    "fields": drift_fields,
+                }
+            )
 
     expected_groups = {
         (mode, comparison_id, batch, repeat)
@@ -2261,6 +2463,24 @@ def validate_assign_instruction_path_matrix(
         for batch in (1, 2)
         for repeat in range(1, 6)
     }
+    expected_slot_ids = {
+        f"{mode}/batch-{batch}/repeat-{repeat}/{comparison_id}/{side}"
+        for mode in modes
+        for comparison_id in comparison_by_id
+        for batch in (1, 2)
+        for repeat in range(1, 6)
+        for side in ("left", "right")
+    }
+    if len(runs) != len(expected_slot_ids):
+        errors.append({"reason": "matrix-run-count", "expected": len(expected_slot_ids), "observed": len(runs)})
+    if slot_ids != expected_slot_ids:
+        errors.append(
+            {
+                "reason": "matrix-slot-set-mismatch",
+                "missing": sorted(expected_slot_ids - slot_ids),
+                "unexpected": sorted(slot_ids - expected_slot_ids),
+            }
+        )
     for group in sorted(expected_groups):
         sides = runs_by_group.get(group)
         if not isinstance(sides, dict) or set(sides) != {"left", "right"}:
@@ -2268,10 +2488,27 @@ def validate_assign_instruction_path_matrix(
             continue
         left_identity = sides["left"].get("compile_identity", {})
         right_identity = sides["right"].get("compile_identity", {})
+        if not isinstance(left_identity, dict) or not isinstance(right_identity, dict):
+            errors.append({"reason": "pair-compile-identity-missing", "group": list(group)})
+            continue
         if left_identity.get("source_path") != right_identity.get("source_path"):
             errors.append({"reason": "same-source-path-control-failed", "group": list(group)})
         if left_identity.get("propath") != right_identity.get("propath"):
             errors.append({"reason": "same-propath-control-failed", "group": list(group)})
+        for field in (
+            "driver_path",
+            "driver_sha256",
+            "compiler_path",
+            "compiler_sha256",
+            "dlc_path",
+            "wrkdir_path",
+            "compile_mode",
+            "flags",
+        ):
+            if left_identity.get(field) != right_identity.get(field):
+                errors.append({"reason": "pair-compile-identity-mismatch", "group": list(group), "field": field})
+        if left_identity.get("process_cwd") == right_identity.get("process_cwd"):
+            errors.append({"reason": "pair-process-cwd-not-distinct", "group": list(group)})
         if left_identity.get("source_sha256") == right_identity.get("source_sha256"):
             errors.append({"reason": "path-pair-source-bytes-not-distinct", "group": list(group)})
 
@@ -2284,10 +2521,12 @@ def validate_assign_instruction_path_matrix(
 
     output_root: Path | None = None
     raw_root: Path | None = None
-    if artifact_root is not None:
+    if artifact_root is None:
+        errors.append({"reason": "retained-artifacts-root-required"})
+    else:
         candidate_root = artifact_root.resolve()
         output_root = candidate_root.parent if candidate_root.name == "raw-artifacts" else candidate_root
-        raw_root = candidate_root if candidate_root.name == "raw-artifacts" else candidate_root / "raw-artifacts"
+        raw_root = (candidate_root if candidate_root.name == "raw-artifacts" else candidate_root / "raw-artifacts").resolve()
         for group, sides in runs_by_group.items():
             mode, comparison_id, batch, repeat = group
             for side, run in sides.items():
@@ -2303,6 +2542,9 @@ def validate_assign_instruction_path_matrix(
                 if relative.parts and relative.parts[0] == raw_root.name:
                     relative = Path(*relative.parts[1:])
                 retained = (raw_root / relative).resolve()
+                if not retained.is_relative_to(raw_root):
+                    errors.append({"reason": "retained-r-code-path-escape", "group": list(group), "side": side})
+                    continue
                 expected = raw_root / mode / f"batch-{batch}" / f"repeat-{repeat}" / comparison_id / side / "program.r"
                 if retained != expected.resolve():
                     errors.append({"reason": "retained-r-code-path-mismatch", "group": list(group), "side": side})
@@ -2317,6 +2559,19 @@ def validate_assign_instruction_path_matrix(
                         or artifact.get("sha256") != sha256(data).hexdigest()
                     ):
                         errors.append({"reason": "retained-r-code-hash-mismatch", "group": list(group), "side": side})
+                    if run.get("r_code_size") != len(data) or run.get("r_code_sha256") != sha256(data).hexdigest():
+                        errors.append({"reason": "run-r-code-hash-mismatch", "group": list(group), "side": side})
+                    try:
+                        recalculated_segment_evidence = json.loads(
+                            json.dumps(segment_byte_evidence(data), ensure_ascii=False)
+                        )
+                    except (ValueError, OSError) as error:
+                        recalculated_segment_evidence = {
+                            "status": "unavailable",
+                            "reason": str(error),
+                        }
+                    if run.get("segment_evidence") != recalculated_segment_evidence:
+                        errors.append({"reason": "segment-evidence-mismatch", "group": list(group), "side": side})
                 sidecars = artifact_record.get("sidecars") if isinstance(artifact_record, dict) else None
                 expected_sidecars = {
                     "rcode_info": "rcode-info.txt",
@@ -2363,6 +2618,16 @@ def validate_assign_instruction_path_matrix(
                     if sidecar_relative.parts and sidecar_relative.parts[0] == raw_root.name:
                         sidecar_relative = Path(*sidecar_relative.parts[1:])
                     retained_sidecar = (raw_root / sidecar_relative).resolve()
+                    if not retained_sidecar.is_relative_to(raw_root):
+                        errors.append(
+                            {
+                                "reason": "sidecar-path-escape",
+                                "group": list(group),
+                                "side": side,
+                                "sidecar": sidecar_name,
+                            }
+                        )
+                        continue
                     expected_sidecar = expected.parent / "oracles" / filename
                     if retained_sidecar != expected_sidecar.resolve():
                         errors.append(
@@ -2401,7 +2666,14 @@ def validate_assign_instruction_path_matrix(
         for case in cases:
             if not isinstance(case, dict) or output_root is None:
                 continue
-            source_path = (output_root / str(case.get("source_file"))).resolve()
+            source_file = case.get("source_file")
+            if not safe_relative(source_file):
+                errors.append({"reason": "source-snapshot-path-invalid", "case_id": case.get("case_id")})
+                continue
+            source_path = (output_root / str(source_file)).resolve()
+            if not source_path.is_relative_to(output_root):
+                errors.append({"reason": "source-snapshot-path-escape", "case_id": case.get("case_id")})
+                continue
             if not source_path.is_file():
                 errors.append({"reason": "source-snapshot-not-found", "case_id": case.get("case_id")})
             else:
@@ -2414,8 +2686,8 @@ def validate_assign_instruction_path_matrix(
         "result_class": "metadata",
         "status": "pass" if not errors else "inconclusive",
         "claim": "Same-source-path compilation identity checks only; no opcode interpretation claimed.",
-        "report": {"path": str(report_path), "sha256": sha256(report_data).hexdigest()},
-        "artifact_check": "performed" if artifact_root is not None else "not-requested",
+        "report": {"path": str(report_path), "sha256": report_digest},
+        "artifact_check": "performed" if artifact_root is not None else "required",
         "errors": errors,
     }
 

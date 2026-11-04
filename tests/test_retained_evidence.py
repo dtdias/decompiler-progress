@@ -1,14 +1,165 @@
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from progress_decompiler.retained_evidence import _candidate_location, revalidate_retained_assign_report
+from progress_decompiler.retained_evidence import (
+    _candidate_location,
+    _matrix_segment_record,
+    _matrix_signature_occurrences,
+    revalidate_retained_assign_report,
+)
 from progress_decompiler.segments import RCODE_MAGIC, segment_byte_evidence
 
 
 class RetainedEvidenceTests(unittest.TestCase):
+    def test_matrix_signature_occurrences_keep_retained_identity(self) -> None:
+        span = {
+            "operation": "replace",
+            "left_span": {"start": 2, "end": 3},
+            "right_span": {"start": 2, "end": 3},
+            "removed_hex": "aa",
+            "added_hex": "bb",
+            "anchor": {
+                "status": "unique",
+                "match_mode": "independent",
+                "length": 4,
+                "left_before_start": 0,
+                "left_after_start": 3,
+                "right_before_start": 0,
+                "right_after_start": 3,
+                "before_hex": "01020304",
+                "after_hex": "05060708",
+            },
+        }
+        runs = {}
+        for mode in ("normal", "min-size"):
+            for side in ("left", "right"):
+                runs[(mode, "comparison", side, 1, 1)] = {
+                    "run": {
+                        "slot_id": f"{mode}/{side}",
+                        "r_code_sha256": "a" * 64,
+                        "segment_evidence": {
+                            "ranges": [{
+                                "range_id": "directory:1",
+                                "kind": "action_code",
+                                "source": "table",
+                                "rule": "test",
+                                "offset": 0,
+                                "end_exclusive": 8,
+                            }],
+                        },
+                    },
+                    "path": Path(f"{mode}-{side}.r"),
+                }
+
+        result = _matrix_signature_occurrences(
+            comparison_id="comparison",
+            normal={"stable_delta": {"candidates": [span], "stable_delta_spans": [span]}},
+            minimum={"stable_delta": {"candidates": [span], "stable_delta_spans": [span]}},
+            runs_by_slot=runs,
+            batches=1,
+            repeats=1,
+        )
+
+        occurrence = result["candidate_common"][0]["normal"][0]
+        self.assertEqual("comparison", occurrence["comparison_id"])
+        self.assertEqual("left", occurrence["side"])
+        self.assertEqual("normal/left", occurrence["slot_id"])
+        self.assertEqual("a" * 64, occurrence["r_code_sha256"])
+        self.assertEqual({"start": 2, "end": 3}, occurrence["offset"])
+        self.assertEqual("directory:1", occurrence["segment"]["range_id"])
+        self.assertEqual("unique", occurrence["anchor"]["status"])
+        self.assertEqual(
+            hashlib.sha256(bytes.fromhex("01020304")).hexdigest(),
+            occurrence["anchor"]["before_sha256"],
+        )
+        self.assertEqual(
+            "uncovered",
+            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 2, 9)["status"],
+        )
+        runs[("normal", "comparison", "left", 1, 1)]["run"]["segment_evidence"]["ranges"].append({
+            "range_id": "directory:overlap",
+            "kind": "action_code",
+            "source": "table",
+            "rule": "test",
+            "offset": 1,
+            "end_exclusive": 5,
+        })
+        self.assertEqual(
+            "ambiguous",
+            _matrix_segment_record(runs[("normal", "comparison", "left", 1, 1)]["run"], 2, 3)["status"],
+        )
+
+    def test_matrix_signature_occurrences_are_hash_seed_deterministic(self) -> None:
+        script = r'''
+import json
+from pathlib import Path
+from progress_decompiler.retained_evidence import _matrix_signature_occurrences
+
+def span(operation, start):
+    return {
+        "operation": operation,
+        "left_span": {"start": start, "end": start + 1},
+        "right_span": {"start": start, "end": start + 1},
+        "removed_hex": f"{start:02x}",
+        "added_hex": f"{start + 1:02x}",
+        "anchor": {
+            "status": "unique",
+            "match_mode": "independent",
+            "length": 4,
+            "left_before_start": 0,
+            "left_after_start": start + 1,
+            "right_before_start": 0,
+            "right_after_start": start + 1,
+            "before_hex": "01020304",
+            "after_hex": "05060708",
+        },
+    }
+
+spans = [span("z", 4), span("a", 2)]
+runs = {}
+for mode in ("normal", "min-size"):
+    for side in ("left", "right"):
+        runs[(mode, "comparison", side, 1, 1)] = {
+            "run": {
+                "slot_id": f"{mode}/{side}",
+                "r_code_sha256": "a" * 64,
+                "segment_evidence": {
+                    "ranges": [{"range_id": "directory:1", "offset": 0, "end_exclusive": 8}]
+                },
+            },
+            "path": Path(f"{mode}-{side}.r"),
+        }
+result = _matrix_signature_occurrences(
+    comparison_id="comparison",
+    normal={"stable_delta": {"candidates": spans, "stable_delta_spans": spans}},
+    minimum={"stable_delta": {"candidates": list(reversed(spans)), "stable_delta_spans": list(reversed(spans))}},
+    runs_by_slot=runs,
+    batches=1,
+    repeats=1,
+)
+print(json.dumps(result, sort_keys=True))
+'''
+        outputs = []
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+        for seed in ("1", "2"):
+            environment["PYTHONHASHSEED"] = seed
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=environment,
+            )
+            outputs.append(completed.stdout)
+        self.assertEqual(outputs[0], outputs[1])
+
     @staticmethod
     def _range(range_id: str, size: int) -> dict[str, object]:
         return {

@@ -9,8 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from .assign_instruction_hypothesis import analyze_assign_instruction_report, locate_frame
-from .openedge import _instruction_case_report, _segment_case_report
+from .binary_diff import diff_r_code
+from .openedge import (
+    _instruction_case_report,
+    _segment_case_report,
+    _summarize_diff,
+    validate_assign_instruction_path_matrix,
+)
 from .segments import segment_byte_evidence
+from .stability import analyze_case, derive_stable_case_deltas, observed_volatile_spans
 
 
 _PROVENANCE_FIELDS = frozenset({"source_field_offsets", "table_offset"})
@@ -618,6 +625,750 @@ def _hypothesis_summary(
         "rejection_reasons": hypothesis.get("rejection_reasons", []),
         "opcode": hypothesis.get("opcode"),
         "procedure_body_recovery": hypothesis.get("procedure_body_recovery"),
+    }
+
+
+def _matrix_artifact_roots(artifact_root: Path) -> tuple[Path, Path]:
+    candidate_root = artifact_root.resolve()
+    if candidate_root.name == "raw-artifacts":
+        return candidate_root.parent, candidate_root
+    return candidate_root, candidate_root / "raw-artifacts"
+
+
+def _resolve_matrix_artifact_path(artifact_root: Path, relative_path: object) -> Path:
+    if not isinstance(relative_path, str) or not relative_path:
+        raise ValueError("retained matrix artifact path must be a non-empty string")
+    relative = Path(relative_path)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("retained matrix artifact path must be relative")
+    _output_root, raw_root = _matrix_artifact_roots(artifact_root)
+    if relative.parts and relative.parts[0] == raw_root.name:
+        relative = Path(*relative.parts[1:])
+    resolved = (raw_root / relative).resolve()
+    if not resolved.is_relative_to(raw_root.resolve()):
+        raise ValueError(f"retained matrix artifact path escapes root: {relative_path}")
+    return resolved
+
+
+def _matrix_span_signature(span: object) -> tuple[object, ...]:
+    if not isinstance(span, dict):
+        return ("invalid", repr(span))
+    left = span.get("left_span")
+    right = span.get("right_span")
+    anchor = span.get("anchor")
+    left = left if isinstance(left, dict) else {}
+    right = right if isinstance(right, dict) else {}
+    anchor = anchor if isinstance(anchor, dict) else {}
+    return (
+        span.get("operation"),
+        int(left.get("end", 0)) - int(left.get("start", 0)),
+        int(right.get("end", 0)) - int(right.get("start", 0)),
+        span.get("removed_hex"),
+        span.get("added_hex"),
+        anchor.get("before_hex"),
+        anchor.get("after_hex"),
+        anchor.get("length"),
+    )
+
+
+def _matrix_span_signatures(delta: object, key: str) -> set[tuple[object, ...]]:
+    if not isinstance(delta, dict):
+        return set()
+    values = delta.get(key)
+    if not isinstance(values, list):
+        return set()
+    return {_matrix_span_signature(value) for value in values}
+
+
+def _matrix_json_sort_key(value: object) -> str:
+    return json.dumps(
+        _json_shape(value),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=repr,
+    )
+
+
+def _matrix_span_groups(
+    delta: object,
+    key: str,
+) -> dict[tuple[object, ...], list[dict[str, object]]]:
+    if not isinstance(delta, dict):
+        return {}
+    values = delta.get(key)
+    if not isinstance(values, list):
+        return {}
+    groups: dict[tuple[object, ...], list[dict[str, object]]] = {}
+    for value in values:
+        if isinstance(value, dict):
+            groups.setdefault(_matrix_span_signature(value), []).append(value)
+    for spans in groups.values():
+        spans.sort(key=_matrix_json_sort_key)
+    return groups
+
+
+def _matrix_sha256_hex(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return sha256(bytes.fromhex(value)).hexdigest()
+    except ValueError:
+        return None
+
+
+def _matrix_anchor_record(span: dict[str, object], side: str) -> dict[str, object]:
+    anchor = span.get("anchor")
+    if not isinstance(anchor, dict):
+        return {"status": "unknown"}
+    return {
+        "status": anchor.get("status"),
+        "match_mode": anchor.get("match_mode"),
+        "length": anchor.get("length"),
+        "before_start": anchor.get(f"{side}_before_start"),
+        "after_start": anchor.get(f"{side}_after_start"),
+        "before_sha256": _matrix_sha256_hex(anchor.get("before_hex")),
+        "after_sha256": _matrix_sha256_hex(anchor.get("after_hex")),
+    }
+
+
+def _matrix_segment_record(run: dict[str, object], start: int, end: int) -> dict[str, object]:
+    if end < start:
+        return {"status": "invalid", "range_ids": []}
+    evidence = run.get("segment_evidence")
+    ranges = evidence.get("ranges") if isinstance(evidence, dict) else None
+    matches = [
+        item
+        for item in ranges or []
+        if isinstance(item, dict)
+        and isinstance(item.get("offset"), int)
+        and isinstance(item.get("end_exclusive"), int)
+        and item["offset"] <= start < item["end_exclusive"]
+        and end <= item["end_exclusive"]
+    ]
+    if len(matches) != 1:
+        return {
+            "status": "ambiguous" if matches else "uncovered",
+            "range_ids": [item.get("range_id") for item in matches],
+        }
+    item = matches[0]
+    return {
+        "status": "observed",
+        "range_id": item.get("range_id"),
+        "kind": item.get("kind"),
+        "source": item.get("source"),
+        "rule": item.get("rule"),
+    }
+
+
+def _matrix_signature_record(signature: tuple[object, ...]) -> dict[str, object]:
+    return {
+        "operation": signature[0],
+        "left_length": signature[1],
+        "right_length": signature[2],
+        "removed_hex": signature[3],
+        "added_hex": signature[4],
+        "anchor_before_sha256": _matrix_sha256_hex(signature[5]),
+        "anchor_after_sha256": _matrix_sha256_hex(signature[6]),
+        "anchor_length": signature[7],
+    }
+
+
+def _matrix_span_occurrences(
+    *,
+    mode: str,
+    comparison_id: str,
+    spans: list[dict[str, object]],
+    runs_by_slot: dict[tuple[str, str, str, int, int], dict[str, object]],
+    batches: int,
+    repeats: int,
+) -> list[dict[str, object]]:
+    occurrences: list[dict[str, object]] = []
+    for span in spans:
+        for side in ("left", "right"):
+            side_span = span.get(f"{side}_span")
+            if not isinstance(side_span, dict):
+                continue
+            start = side_span.get("start")
+            end = side_span.get("end")
+            if not isinstance(start, int) or not isinstance(end, int):
+                continue
+            for batch in range(1, batches + 1):
+                for repeat in range(1, repeats + 1):
+                    item = runs_by_slot.get((mode, comparison_id, side, batch, repeat))
+                    if not isinstance(item, dict):
+                        continue
+                    run = item.get("run")
+                    path = item.get("path")
+                    if not isinstance(run, dict):
+                        continue
+                    occurrences.append(
+                        {
+                            "profile": mode,
+                            "comparison_id": comparison_id,
+                            "side": side,
+                            "slot_id": run.get("slot_id"),
+                            "r_code_sha256": run.get("r_code_sha256"),
+                            "artifact_path": str(path) if isinstance(path, Path) else None,
+                            "offset": {"start": start, "end": end},
+                            "segment": _matrix_segment_record(run, start, end),
+                            "anchor": _matrix_anchor_record(span, side),
+                        }
+                    )
+    return occurrences
+
+
+def _matrix_signature_occurrences(
+    *,
+    comparison_id: str,
+    normal: dict[str, object] | None,
+    minimum: dict[str, object] | None,
+    runs_by_slot: dict[tuple[str, str, str, int, int], dict[str, object]],
+    batches: int,
+    repeats: int,
+) -> dict[str, list[dict[str, object]]]:
+    result: dict[str, list[dict[str, object]]] = {
+        "candidate_common": [],
+        "candidate_normal_only": [],
+        "candidate_min_size_only": [],
+        "range_common": [],
+        "range_normal_only": [],
+        "range_min_size_only": [],
+    }
+    if normal is None or minimum is None:
+        return result
+    for label, key in (("candidate", "candidates"), ("range", "stable_delta_spans")):
+        normal_groups = _matrix_span_groups(normal.get("stable_delta"), key)
+        minimum_groups = _matrix_span_groups(minimum.get("stable_delta"), key)
+        categories = (
+            ("common", normal_groups.keys() & minimum_groups.keys()),
+            ("normal_only", normal_groups.keys() - minimum_groups.keys()),
+            ("min_size_only", minimum_groups.keys() - normal_groups.keys()),
+        )
+        for category, signatures in categories:
+            for signature in sorted(signatures, key=_matrix_json_sort_key):
+                normal_occurrences = _matrix_span_occurrences(
+                    mode="normal",
+                    comparison_id=comparison_id,
+                    spans=normal_groups.get(signature, []),
+                    runs_by_slot=runs_by_slot,
+                    batches=batches,
+                    repeats=repeats,
+                )
+                minimum_occurrences = _matrix_span_occurrences(
+                    mode="min-size",
+                    comparison_id=comparison_id,
+                    spans=minimum_groups.get(signature, []),
+                    runs_by_slot=runs_by_slot,
+                    batches=batches,
+                    repeats=repeats,
+                )
+                result[f"{label}_{category}"].append(
+                    {
+                        "signature": _matrix_signature_record(signature),
+                        "normal": normal_occurrences,
+                        "min_size": minimum_occurrences,
+                    }
+                )
+    return result
+
+
+def _matrix_mode_survival(
+    normal: dict[str, object] | None,
+    minimum: dict[str, object] | None,
+) -> dict[str, object]:
+    if normal is None or minimum is None:
+        return {
+            "status": "inconclusive",
+            "candidate_status": "inconclusive",
+            "range_status": "inconclusive",
+            "reason": "missing-mode-comparison",
+        }
+    if normal.get("classification") != "observed" or minimum.get("classification") != "observed":
+        return {
+            "status": "inconclusive",
+            "candidate_status": "inconclusive",
+            "range_status": "inconclusive",
+            "reason": "mode-comparison-not-observed",
+            "normal_classification": normal.get("classification"),
+            "min_size_classification": minimum.get("classification"),
+        }
+
+    statuses: dict[str, object] = {}
+    for label, key in (("candidate", "candidates"), ("range", "stable_delta_spans")):
+        normal_signatures = _matrix_span_signatures(normal, key)
+        minimum_signatures = _matrix_span_signatures(minimum, key)
+        common_signatures = normal_signatures & minimum_signatures
+        normal_only_signatures = normal_signatures - minimum_signatures
+        minimum_only_signatures = minimum_signatures - normal_signatures
+        if normal_signatures == minimum_signatures and normal_signatures:
+            status = "survives"
+        elif normal_signatures & minimum_signatures:
+            status = "partial"
+        elif not normal_signatures and not minimum_signatures:
+            status = "no-observed-spans"
+        else:
+            status = "relocated-or-changed"
+        statuses[f"{label}_status"] = status
+        statuses[f"normal_{label}_count"] = len(normal_signatures)
+        statuses[f"min_size_{label}_count"] = len(minimum_signatures)
+        statuses[f"common_{label}_count"] = len(common_signatures)
+        statuses[f"normal_only_{label}_count"] = len(normal_only_signatures)
+        statuses[f"min_size_only_{label}_count"] = len(minimum_only_signatures)
+    statuses["status"] = (
+        "survives"
+        if statuses["candidate_status"] == "survives"
+        else "partial"
+        if statuses["candidate_status"] == "partial"
+        else "no-observed-candidates"
+        if statuses["candidate_status"] == "no-observed-spans"
+        else "relocated-or-changed"
+    )
+    return statuses
+
+
+def analyze_retained_assign_instruction_path_matrix(
+    report_path: Path,
+    *,
+    artifact_root: Path | None = None,
+) -> dict[str, object]:
+    """Recompute retained ASSIGN path differentials without recompilation."""
+    report_path = report_path.resolve()
+    report_data = report_path.read_bytes()
+    source_report = {
+        "path": str(report_path),
+        "size": len(report_data),
+        "sha256": sha256(report_data).hexdigest(),
+    }
+    try:
+        report = json.loads(report_data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return {
+            "format": "progress-r-retained-assign-instruction-path-matrix-analysis-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "complete": False,
+            "claim": "Retained-byte differential reanalysis only; no opcode or source reconstruction claimed.",
+            "source_report": source_report,
+            "errors": [{"reason": "report-json-invalid", "detail": str(error)}],
+        }
+    if not isinstance(report, dict):
+        return {
+            "format": "progress-r-retained-assign-instruction-path-matrix-analysis-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "complete": False,
+            "claim": "Retained-byte differential reanalysis only; no opcode or source reconstruction claimed.",
+            "source_report": source_report,
+            "errors": [{"reason": "report-json-root-invalid"}],
+        }
+
+    validation = validate_assign_instruction_path_matrix(
+        report_path,
+        artifact_root=artifact_root,
+    )
+    if validation.get("status") != "pass":
+        return {
+            "format": "progress-r-retained-assign-instruction-path-matrix-analysis-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "complete": False,
+            "claim": "Retained-byte differential reanalysis only; no opcode or source reconstruction claimed.",
+            "source_report": source_report,
+            "validation": validation,
+            "errors": list(validation.get("errors", [])),
+        }
+    if artifact_root is None:
+        return {
+            "format": "progress-r-retained-assign-instruction-path-matrix-analysis-v1",
+            "result_class": "metadata",
+            "status": "inconclusive",
+            "complete": False,
+            "claim": "Retained-byte differential reanalysis only; no opcode or source reconstruction claimed.",
+            "source_report": source_report,
+            "validation": validation,
+            "errors": [{"reason": "retained-artifacts-root-required"}],
+        }
+
+    manifest = report["manifest"]
+    modes = [str(mode) for mode in report["modes"]]
+    comparisons = [item for item in manifest["comparisons"] if isinstance(item, dict)]
+    case_by_id = {
+        str(item["case_id"]): item
+        for item in manifest["cases"]
+        if isinstance(item, dict) and isinstance(item.get("case_id"), str)
+    }
+    runs_by_slot: dict[tuple[str, str, str, int, int], dict[str, object]] = {}
+    errors: list[dict[str, object]] = []
+    for run in report["runs"]:
+        if not isinstance(run, dict):
+            errors.append({"reason": "matrix-run-invalid"})
+            continue
+        key = (
+            str(run.get("mode")),
+            str(run.get("comparison_id")),
+            str(run.get("side")),
+            run.get("batch"),
+            run.get("repeat"),
+        )
+        try:
+            artifact_record = run["artifacts"]
+            artifact = artifact_record["r_code"]
+            path = _resolve_matrix_artifact_path(artifact_root, artifact["path"])
+            data = path.read_bytes()
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            errors.append({"reason": "retained-r-code-read-failed", "slot": list(key), "detail": str(error)})
+            continue
+        runs_by_slot[key] = {
+            "run": run,
+            "path": path,
+            "data": data,
+        }
+
+    observations: dict[str, dict[str, dict[str, list[bytes]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in comparisons
+        }
+        for mode in modes
+    }
+    segment_observations: dict[str, dict[str, dict[str, list[dict[str, bytes]]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in comparisons
+        }
+        for mode in modes
+    }
+    artifact_paths: dict[str, dict[str, dict[str, list[Path]]]] = {
+        mode: {
+            str(comparison["comparison_id"]): {"left": [], "right": []}
+            for comparison in comparisons
+        }
+        for mode in modes
+    }
+    batches = int(report["batches"])
+    repeats = int(report["repeats_per_batch"])
+    for mode in modes:
+        for comparison in comparisons:
+            comparison_id = str(comparison["comparison_id"])
+            for side in ("left", "right"):
+                for batch in range(1, batches + 1):
+                    for repeat in range(1, repeats + 1):
+                        item = runs_by_slot.get((mode, comparison_id, side, batch, repeat))
+                        if item is None:
+                            errors.append({
+                                "reason": "matrix-slot-not-loaded",
+                                "slot": [mode, comparison_id, side, batch, repeat],
+                            })
+                            continue
+                        data = item["data"]
+                        evidence = segment_byte_evidence(data)
+                        if evidence.get("status") != "observed":
+                            errors.append({
+                                "reason": "segment-evidence-not-observed",
+                                "slot": [mode, comparison_id, side, batch, repeat],
+                            })
+                            continue
+                        slices: dict[str, bytes] = {}
+                        for segment in evidence.get("ranges", []):
+                            if not isinstance(segment, dict):
+                                continue
+                            range_id = segment.get("range_id")
+                            start = segment.get("offset")
+                            end = segment.get("end_exclusive")
+                            if isinstance(range_id, str) and isinstance(start, int) and isinstance(end, int):
+                                slices[range_id] = data[start:end]
+                        observations[mode][comparison_id][side].append(data)
+                        segment_observations[mode][comparison_id][side].append(slices)
+                        artifact_paths[mode][comparison_id][side].append(item["path"])
+
+    stored_mode_reports = report.get("mode_reports")
+    if not isinstance(stored_mode_reports, dict):
+        errors.append({"reason": "stored-mode-reports-invalid"})
+        stored_mode_reports = {}
+    unexpected_modes = sorted(set(stored_mode_reports) - set(modes))
+    if unexpected_modes:
+        errors.append({"reason": "stored-mode-set-invalid", "modes": unexpected_modes})
+    recomputed_mode_reports: dict[str, dict[str, object]] = {}
+    comparison_index: dict[str, dict[str, dict[str, object]]] = {}
+    for mode in modes:
+        mode_comparisons: list[dict[str, object]] = []
+        mode_cases: dict[str, dict[str, object]] = {}
+        stored_mode = stored_mode_reports.get(mode)
+        if not isinstance(stored_mode, dict):
+            errors.append({"reason": "stored-mode-report-missing", "mode": mode})
+            stored_mode = {}
+        stored_comparisons_value = stored_mode.get("comparisons", [])
+        if not isinstance(stored_comparisons_value, list):
+            errors.append({"reason": "stored-mode-comparisons-invalid", "mode": mode})
+            stored_comparisons_value = []
+        elif any(not isinstance(item, dict) for item in stored_comparisons_value):
+            errors.append({"reason": "stored-mode-comparison-entry-invalid", "mode": mode})
+        stored_comparisons: dict[str, dict[str, object]] = {}
+        stored_comparison_ids: list[str] = []
+        for item in stored_comparisons_value:
+            if not isinstance(item, dict) or not isinstance(item.get("comparison_id"), str):
+                continue
+            comparison_id = str(item["comparison_id"])
+            if comparison_id in stored_comparisons:
+                errors.append(
+                    {
+                        "reason": "stored-mode-comparison-duplicate",
+                        "mode": mode,
+                        "comparison_id": comparison_id,
+                    }
+                )
+                continue
+            stored_comparisons[comparison_id] = item
+            stored_comparison_ids.append(comparison_id)
+        expected_comparison_ids = [str(item["comparison_id"]) for item in comparisons]
+        if set(stored_comparison_ids) != set(expected_comparison_ids):
+            errors.append(
+                {
+                    "reason": "stored-mode-comparison-set-invalid",
+                    "mode": mode,
+                    "missing": sorted(set(expected_comparison_ids) - set(stored_comparison_ids)),
+                    "unexpected": sorted(set(stored_comparison_ids) - set(expected_comparison_ids)),
+                }
+            )
+        stored_cases = stored_mode.get("cases")
+        if not isinstance(stored_cases, dict):
+            errors.append({"reason": "stored-mode-cases-invalid", "mode": mode})
+        elif any(not isinstance(item, dict) for item in stored_cases.values()):
+            errors.append({"reason": "stored-mode-case-entry-invalid", "mode": mode})
+        for comparison in comparisons:
+            comparison_id = str(comparison["comparison_id"])
+            left_case = str(comparison["left_case"])
+            right_case = str(comparison["right_case"])
+            left_values = observations[mode][comparison_id]["left"]
+            right_values = observations[mode][comparison_id]["right"]
+            left_volatile = observed_volatile_spans(left_values)[1] if left_values else []
+            right_volatile = observed_volatile_spans(right_values)[1] if right_values else []
+            left_key = f"{comparison_id}/left"
+            right_key = f"{comparison_id}/right"
+            left_case_report = analyze_case(left_key, left_values) if left_values else {
+                "case_id": left_key,
+                "observation_count": 0,
+                "status": "no-observations",
+            }
+            right_case_report = analyze_case(right_key, right_values) if right_values else {
+                "case_id": right_key,
+                "observation_count": 0,
+                "status": "no-observations",
+            }
+            segment_comparison = _segment_case_report(
+                {"comparisons": [comparison]},
+                {
+                    left_case: segment_observations[mode][comparison_id]["left"],
+                    right_case: segment_observations[mode][comparison_id]["right"],
+                },
+            )[0]
+            pair_identities = {
+                (batch, repeat): {
+                    side: runs_by_slot[(mode, comparison_id, side, batch, repeat)]["run"]
+                    for side in ("left", "right")
+                    if (mode, comparison_id, side, batch, repeat) in runs_by_slot
+                }
+                for batch in range(1, batches + 1)
+                for repeat in range(1, repeats + 1)
+            }
+            path_pairs = [
+                pair for pair in pair_identities.values()
+                if set(pair) == {"left", "right"}
+            ]
+            path_control = {
+                "same_source_path": bool(path_pairs) and all(
+                    pair["left"]["compile_identity"]["source_path"]
+                    == pair["right"]["compile_identity"]["source_path"]
+                    for pair in path_pairs
+                ),
+                "same_propath": bool(path_pairs) and all(
+                    pair["left"]["compile_identity"]["propath"]
+                    == pair["right"]["compile_identity"]["propath"]
+                    for pair in path_pairs
+                ),
+                "distinct_process_cwd": bool(path_pairs) and all(
+                    pair["left"]["compile_identity"]["process_cwd"]
+                    != pair["right"]["compile_identity"]["process_cwd"]
+                    for pair in path_pairs
+                ),
+                "source_hashes_differ": case_by_id[left_case]["source_sha256"]
+                != case_by_id[right_case]["source_sha256"],
+                "slot_count": len(path_pairs),
+            }
+            stable_delta = derive_stable_case_deltas(
+                left_case,
+                left_values,
+                right_case,
+                right_values,
+                left_volatile,
+                right_volatile,
+                changed_axis=str(comparison["axis"]),
+                comparison_id=comparison_id,
+            )
+            status = (
+                "observed"
+                if len(left_values) == batches * repeats and len(right_values) == batches * repeats
+                else "inconclusive"
+            )
+            recomputed: dict[str, object] = {
+                "comparison_id": comparison_id,
+                "left_case": left_case,
+                "right_case": right_case,
+                "axis": comparison["axis"],
+                "role": comparison["role"],
+                "status": status,
+                "path_control": path_control,
+                "segment_comparison": segment_comparison,
+            }
+            if status == "observed":
+                left_paths = artifact_paths[mode][comparison_id]["left"]
+                right_paths = artifact_paths[mode][comparison_id]["right"]
+                try:
+                    diff = _json_shape(
+                        _summarize_diff(
+                            diff_r_code(left_paths[0], right_paths[0]),
+                            left_case,
+                            right_case,
+                        )
+                    )
+                except (OSError, ValueError) as error:
+                    errors.append({
+                        "reason": "retained-diff-failed",
+                        "mode": mode,
+                        "comparison_id": comparison_id,
+                        "detail": str(error),
+                    })
+                else:
+                    recomputed.update(
+                        {
+                            "diff": diff,
+                            "stable_delta": stable_delta,
+                            "repeat_pair_hashes": {
+                                "left": [
+                                    item["run"].get("r_code_sha256")
+                                    for item in (
+                                        runs_by_slot[(mode, comparison_id, "left", batch, repeat)]
+                                        for batch in range(1, batches + 1)
+                                        for repeat in range(1, repeats + 1)
+                                    )
+                                ],
+                                "right": [
+                                    item["run"].get("r_code_sha256")
+                                    for item in (
+                                        runs_by_slot[(mode, comparison_id, "right", batch, repeat)]
+                                        for batch in range(1, batches + 1)
+                                        for repeat in range(1, repeats + 1)
+                                    )
+                                ],
+                            },
+                        }
+                    )
+            recomputed["cases"] = {
+                left_key: {**left_case_report, "source_case_id": left_case, "role": comparison["role"]},
+                right_key: {**right_case_report, "source_case_id": right_case, "role": comparison["role"]},
+            }
+            mode_cases.update(recomputed["cases"])
+            stored = stored_comparisons.get(comparison_id)
+            checks: dict[str, str] = {}
+            if stored is None:
+                errors.append({"reason": "stored-comparison-missing", "mode": mode, "comparison_id": comparison_id})
+            else:
+                for field in (
+                    "comparison_id",
+                    "left_case",
+                    "right_case",
+                    "axis",
+                    "role",
+                    "status",
+                    "path_control",
+                    "segment_comparison",
+                    "diff",
+                    "stable_delta",
+                    "repeat_pair_hashes",
+                ):
+                    if field in recomputed:
+                        checks[field] = "matched" if stored.get(field) == recomputed[field] else "mismatch"
+                        if checks[field] == "mismatch":
+                            errors.append({
+                                "reason": "stored-analysis-mismatch",
+                                "mode": mode,
+                                "comparison_id": comparison_id,
+                                "field": field,
+                            })
+            recomputed["stored_checks"] = checks
+            mode_comparisons.append(recomputed)
+            comparison_index.setdefault(comparison_id, {})[mode] = recomputed
+        expected_profile = report.get("profiles", {}).get(mode)
+        if stored_mode.get("profile") != expected_profile:
+            errors.append({"reason": "stored-mode-profile-mismatch", "mode": mode})
+        if stored_mode.get("cases") != mode_cases:
+            errors.append({"reason": "stored-mode-cases-mismatch", "mode": mode})
+        recomputed_mode_reports[mode] = {
+            "profile": expected_profile,
+            "cases": mode_cases,
+            "comparisons": mode_comparisons,
+        }
+
+    cross_mode: list[dict[str, object]] = []
+    for comparison in comparisons:
+        comparison_id = str(comparison["comparison_id"])
+        normal = comparison_index.get(comparison_id, {}).get("normal")
+        minimum = comparison_index.get(comparison_id, {}).get("min-size")
+        normal_delta = normal.get("stable_delta") if isinstance(normal, dict) else None
+        minimum_delta = minimum.get("stable_delta") if isinstance(minimum, dict) else None
+        survival = _matrix_mode_survival(normal_delta, minimum_delta)
+        cross_mode.append({
+            "comparison_id": comparison_id,
+            "axis": comparison["axis"],
+            "mode_survival": survival,
+            "signature_occurrences": _matrix_signature_occurrences(
+                comparison_id=comparison_id,
+                normal=normal,
+                minimum=minimum,
+                runs_by_slot=runs_by_slot,
+                batches=batches,
+                repeats=repeats,
+            ),
+        })
+
+    finding_status = (
+        "candidate-survives-both-modes"
+        if not errors and cross_mode and all(
+            item["mode_survival"].get("candidate_status") == "survives"
+            for item in cross_mode
+        )
+        else "inconclusive"
+    )
+    complete = not errors
+    return {
+        "format": "progress-r-retained-assign-instruction-path-matrix-analysis-v1",
+        "result_class": "metadata",
+        "status": "complete" if complete else "inconclusive",
+        "complete": complete,
+        "finding_status": finding_status,
+        "claim": "Retained-byte differential reanalysis only; no opcode or source reconstruction claimed.",
+        "not_claimed": [
+            "literal-pool boundaries",
+            "instruction boundaries",
+            "opcode decoding",
+            "operand semantics",
+            "procedure-body recovery",
+            "functional decompilation",
+        ],
+        "source_report": source_report,
+        "artifact_root": str(artifact_root.resolve()),
+        "validation": validation,
+        "observations": {
+            "expected": len(modes) * len(comparisons) * batches * repeats * 2,
+            "loaded": len(runs_by_slot),
+            "modes": modes,
+            "batches": batches,
+            "repeats_per_batch": repeats,
+        },
+        "mode_reports": recomputed_mode_reports,
+        "cross_mode": cross_mode,
+        "errors": errors,
     }
 
 

@@ -38,7 +38,10 @@ from .opcode_battery import (
     freeze_opcode_candidate,
     validate_opcode_holdout,
 )
-from .retained_evidence import revalidate_retained_assign_report
+from .retained_evidence import (
+    analyze_retained_assign_instruction_path_matrix,
+    revalidate_retained_assign_report,
+)
 from .procedure_link_audit import audit_retained_procedure_links
 
 
@@ -106,6 +109,7 @@ def main() -> int:
     parser.add_argument("--assign-instruction-rule", type=Path)
     parser.add_argument("--assign-instruction-rule-sha256")
     parser.add_argument("--revalidate-retained-report", type=Path)
+    parser.add_argument("--analyze-assign-instruction-path-matrix", type=Path)
     parser.add_argument("--audit-retained-procedure-links", type=Path)
     parser.add_argument("--retained-artifacts-root", type=Path)
     parser.add_argument("--analyze-retained-openedge-report", type=Path)
@@ -130,6 +134,18 @@ def main() -> int:
         write_json_report(args.output, report, corpus_directory=research_corpus)
         status = "complete" if report["complete"] else "incomplete"
         print(f"Wrote {args.output}: retained evidence {status}")
+        return 0 if report["complete"] else 1
+
+    if args.analyze_assign_instruction_path_matrix:
+        try:
+            report = analyze_retained_assign_instruction_path_matrix(
+                args.analyze_assign_instruction_path_matrix,
+                artifact_root=args.retained_artifacts_root,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        write_json_report(args.output, report, corpus_directory=research_corpus)
+        print(f"Wrote {args.output}: ASSIGN path matrix analysis {report['status']}")
         return 0 if report["complete"] else 1
 
     if args.audit_retained_procedure_links:
