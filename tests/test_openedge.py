@@ -23,6 +23,8 @@ from progress_decompiler.openedge import (
     run_opcode_count_derivation_experiments,
     run_opcode_count_holdout_experiments,
     run_assign_instruction_experiments,
+    run_assign_instruction_path_matrix_experiments,
+    validate_assign_instruction_path_matrix,
     run_openedge_experiments,
     run_stability_experiments,
     run_literal_holdout,
@@ -83,6 +85,37 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
         writer.assert_called_once()
         self.assertEqual(Path("referencias"), writer.call_args.kwargs["corpus_directory"])
+
+    def test_assign_instruction_path_cli_selects_derivation_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            arguments = [
+                "progress-decompiler",
+                "--config",
+                str(root / "config.json"),
+                "--run-openedge-assign-instruction-path-derivation",
+                str(root / "samples"),
+                "--openedge-executable",
+                str(root / "progres.exe"),
+                "--openedge-dlc",
+                str(root),
+                "--openedge-wrkdir",
+                str(root),
+                "--output",
+                str(root / "report.json"),
+            ]
+            report = {"manifest": {"comparisons": [{"comparison_id": "test"}]}}
+            with (
+                patch.object(sys, "argv", arguments),
+                patch(
+                    "progress_decompiler.cli.run_assign_instruction_path_matrix_experiments",
+                    return_value=report,
+                ) as runner,
+                patch("progress_decompiler.cli.write_json_report"),
+            ):
+                self.assertEqual(0, cli.main())
+
+        self.assertEqual(Path("referencias"), runner.call_args.kwargs["corpus_directory"])
 
     def test_assign_operand_holdout_cli_uses_internal_corpus_default(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -719,6 +752,79 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         first_artifacts = report["runs"][0]["artifacts"]
         self.assertEqual("observed", first_artifacts["segment_evidence"]["status"])
         self.assertTrue(report["mode_reports"]["normal"]["segment_case_deltas"])
+
+    def test_instruction_path_matrix_keeps_pair_source_path_and_validates_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = OpenEdgeConfig(Path(sys.executable), root, root, timeout_seconds=10, version="test")
+            module = __import__("progress_decompiler.openedge", fromlist=["_compile_one_with_oracles"])
+            original = module._compile_one_with_oracles
+
+            def fake_compile(source, driver, config, workdir):
+                output = workdir / "rcode"
+                output.mkdir(exist_ok=True)
+                r_code = output / "program.r"
+                data = self._segmented_r_code()
+                r_code.write_bytes(data)
+                oracles = workdir / "oracles"
+                oracles.mkdir(exist_ok=True)
+                oracle_files = {}
+                for kind, filename in (
+                    ("rcode_info", "rcode-info.txt"),
+                    ("listing", "program.listing"),
+                    ("xref", "program.xref"),
+                    ("debug_list", "program.debug-list"),
+                ):
+                    (oracles / filename).write_bytes(kind.encode("ascii"))
+                    oracle_files[kind] = {"file": filename}
+                return {
+                    "status": "compiled",
+                    "return_code": 0,
+                    "source": source.name,
+                    "r_code": r_code,
+                    "r_code_size": len(data),
+                    "r_code_sha256": __import__("hashlib").sha256(data).hexdigest(),
+                    "oracle_files": oracle_files,
+                }
+
+            module._compile_one_with_oracles = fake_compile
+            try:
+                report = run_assign_instruction_path_matrix_experiments(root / "samples", config)
+            finally:
+                module._compile_one_with_oracles = original
+
+            (root / "samples" / "report.json").write_text(
+                json.dumps(report),
+                encoding="utf-8",
+            )
+            validation = validate_assign_instruction_path_matrix(
+                root / "samples" / "report.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+            listing = report["runs"][0]["artifacts"]["sidecars"]["listing"]
+            listing_path = root / "samples" / "raw-artifacts" / Path(listing["path"]).relative_to("raw-artifacts")
+            listing_path.write_bytes(b"tampered")
+            invalid_sidecar = validate_assign_instruction_path_matrix(
+                root / "samples" / "report.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
+
+        self.assertEqual("metadata", report["result_class"])
+        self.assertEqual(160, len(report["runs"]))
+        self.assertTrue(report["execution"]["complete"])
+        self.assertTrue(
+            all(
+                item["status"] == "observed"
+                and item["path_control"]["same_source_path"]
+                and item["path_control"]["same_propath"]
+                and item["path_control"]["distinct_process_cwd"]
+                for mode in report["mode_reports"].values()
+                for item in mode["comparisons"]
+            )
+        )
+        self.assertEqual("pass", validation["status"], validation["errors"])
+        self.assertEqual("inconclusive", invalid_sidecar["status"])
+        self.assertIn("sidecar-hash-mismatch", {item["reason"] for item in invalid_sidecar["errors"]})
 
     def test_holdout_runner_uses_frozen_rule_without_fitting(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
