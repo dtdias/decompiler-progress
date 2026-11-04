@@ -29,6 +29,9 @@ This log records static, reproducible observations about untrusted R-code bytes.
 
 - `referencias/matador.r` has 12 identifiable structural procedure markers.
 - `NUL + PROC` marker extraction and printable ASCII sequences are byte observations only. They do not identify instruction boundaries, operands, or codepages.
+- `extract_text_evidence()` reports displayable single-byte candidates as ASCII, UTF-8, or CP850 and also scans ASCII-shaped UTF-16LE/BE runs. Every candidate retains its byte interval and `raw_hex`; encoding selection is a text-candidate heuristic, not a verified R-code text-segment rule.
+- Documentary `.p` output writes those candidates as CP850 comments and preserves their original bytes in nearby `raw_hex` metadata. Its result class is `partial-non-compilable`; it never emits executable ABL from an unproven opcode mapping.
+- A missing text candidate is not proof that the corresponding bytes are non-text: control-byte separators, unsupported encodings, truncation limits, and binary ambiguity remain explicit limitations.
 - Existing OpenEdge 12.2.15 controlled samples establish profile-scoped ASSIGN storage/reference correlation and one frozen `REPEAT` action-code byte shape reproduced by an independently revalidated holdout. Neither result identifies instruction boundaries, operands, or opcode semantics; the decoder gate remains blocked.
 - A fresh boundary-oriented `REPEAT` rerun reproduced count-like `directory:1` byte shapes (`03 -> 04` and `04 -> 05`) while body/header controls stayed without an action candidate. Procedure-name controls remain confounded by source-name bytes; this is not instruction-boundary, operand, or semantic evidence.
 - An equal-length procedure-name control (`Alpha` versus `Bravo`) still changed `directory:1` and `directory:43`, showing that name content itself is a compiler-byte confound. Name controls remain diagnostic only.

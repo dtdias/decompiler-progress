@@ -17,6 +17,7 @@ from .models import (
     ProgressCallback,
 )
 from .report import build_inspection_report, write_json_report
+from .reconstruction import write_documentary_reconstruction
 from .samples import assert_safe_output_directory
 
 
@@ -25,7 +26,35 @@ class InspectionCancelled(RuntimeError):
 
 
 class OutputConflictError(ValueError):
-    """Raised when report output exists and overwrite was not requested."""
+    """Raised when an output exists and overwrite was not requested."""
+
+
+def _suffix_output_path(path: Path, index: int) -> Path:
+    if path.name.endswith(".relatorio.json"):
+        stem = path.name[: -len(".relatorio.json")]
+        return path.with_name(f"{stem}.{index}.relatorio.json")
+    return path.with_name(f"{path.stem}.{index}{path.suffix}")
+
+
+def plan_output_paths(paths: Iterable[Path], policy: ConflictPolicy) -> tuple[Path, ...]:
+    """Reserve matching output names without overwriting an existing artifact."""
+    requested = tuple(Path(path).expanduser().resolve() for path in paths)
+    if len(set(requested)) != len(requested):
+        raise ValueError("output paths must be distinct")
+    if policy not in {"fail", "suffix"}:
+        raise ValueError(f"unsupported conflict policy: {policy}")
+    existing = next((path for path in requested if path.exists()), None)
+    if existing is None:
+        return requested
+    if policy == "fail":
+        label = "report" if existing.name.endswith(".relatorio.json") else "source"
+        raise OutputConflictError(f"{label} already exists: {existing}")
+    index = 2
+    while True:
+        candidates = tuple(_suffix_output_path(path, index) for path in requested)
+        if not any(path.exists() for path in candidates):
+            return candidates
+        index += 1
 
 
 def collect_r_code_inputs(paths: Iterable[Path], *, recursive: bool = True) -> InputCollection:
@@ -87,6 +116,8 @@ class InspectionService:
         cancel_event: Event | None = None,
     ) -> InspectionResult:
         """Inspect one item; validation or I/O errors become item-local results."""
+        report_path = None
+        source_path = None
         try:
             self._raise_if_cancelled(cancel_event)
             input_path = request.input_path.expanduser().resolve()
@@ -109,23 +140,32 @@ class InspectionService:
                 corpus_root=corpus_directory,
                 corpus_snapshot=corpus,
             )
-            report_path = None
-            if request.write_report and request.output_directory is not None:
+            if request.output_directory is not None and (request.write_report or request.write_source):
                 output_directory = request.output_directory.expanduser().resolve()
                 if corpus_directory is not None:
                     assert_safe_output_directory(output_directory, corpus_directory)
-                report_path = self._report_path(
-                    output_directory,
-                    input_path,
-                    request.conflict_policy,
-                )
-                write_json_report(report_path, report, corpus_directory=corpus_directory)
+                output_directory.mkdir(parents=True, exist_ok=True)
+                requested_paths: list[Path] = []
+                if request.write_report:
+                    requested_paths.append(output_directory / f"{input_path.stem}.relatorio.json")
+                if request.write_source:
+                    requested_paths.append(output_directory / f"{input_path.stem}.p")
+                planned_paths = plan_output_paths(requested_paths, request.conflict_policy)
+                if request.write_report:
+                    report_path = planned_paths[0]
+                if request.write_source:
+                    source_path = planned_paths[-1]
+                if report_path is not None:
+                    write_json_report(report_path, report, corpus_directory=corpus_directory)
+                if source_path is not None:
+                    write_documentary_reconstruction(source_path, report)
             return InspectionResult(
                 input_path=input_path,
                 status="completed",
                 result_class=str(report["result_class"]),
                 report=report,
                 report_path=report_path,
+                source_path=source_path,
             )
         except InspectionCancelled:
             return InspectionResult(
@@ -137,6 +177,8 @@ class InspectionService:
             return InspectionResult(
                 input_path=request.input_path,
                 status="failed",
+                report_path=report_path,
+                source_path=source_path,
                 error=str(error),
             )
 
@@ -216,23 +258,6 @@ class InspectionService:
             raise ValueError("input path is not a regular file")
         if path.suffix.casefold() != ".r":
             raise ValueError("only .r files are supported")
-
-    @staticmethod
-    def _report_path(output_directory: Path, input_path: Path, policy: ConflictPolicy) -> Path:
-        output_directory.mkdir(parents=True, exist_ok=True)
-        base = output_directory / f"{input_path.stem}.relatorio.json"
-        if not base.exists():
-            return base
-        if policy == "fail":
-            raise OutputConflictError(f"report already exists: {base}")
-        if policy != "suffix":
-            raise ValueError(f"unsupported conflict policy: {policy}")
-        index = 2
-        while True:
-            candidate = output_directory / f"{input_path.stem}.{index}.relatorio.json"
-            if not candidate.exists():
-                return candidate
-            index += 1
 
     @staticmethod
     def _raise_if_cancelled(cancel_event: Event | None) -> None:

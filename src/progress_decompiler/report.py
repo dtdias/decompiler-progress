@@ -14,6 +14,7 @@ from .procedure_links import (
     procedure_code_links_as_dict,
 )
 from .procedure_records import parse_proc_records, records_as_dict
+from .reconstruction import build_documentary_reconstruction
 from .r_code import inspect_r_code_bytes
 from .segments import parse_segments_from_bytes, verified_segment_ranges
 from .encoding import write_bytes_atomically
@@ -64,7 +65,7 @@ def build_inspection_report(
     except (ValueError, OSError) as error:
         segments_data = None
         procedure_code_links["reason"] = str(error)
-    return {
+    report = {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
         "corpus": (
@@ -82,6 +83,10 @@ def build_inspection_report(
         "procedure_code_links": procedure_code_links,
         "segments": segments_data,
     }
+    reconstruction = build_documentary_reconstruction(report)
+    report["reconstructed_abl"] = reconstruction.source
+    report["reconstruction"] = reconstruction.metadata
+    return report
 
 
 def write_json_report(

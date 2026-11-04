@@ -6,15 +6,15 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
-- Produto atual: inspetor estrutural de R-code, metadata-only.
+- Produto atual: inspetor estrutural de R-code com recuperação textual documental em `.p` CP850.
 - Descompilação funcional ainda não demonstrada.
-- Integração atual: `dev`; esta etapa registra o fechamento da Fase 0 após probe
-  nativo sem Evidence retornada.
+- Integração anterior: `dev`; branch de trabalho atual: `stage/1-text-recovery`.
+- Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
+  saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50, #51, #52, #53 e #54.
 - Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `224/224` testes aprovados; `compileall` e `git diff --check`
-  limpos após a matriz ASSIGN same-source-path e sua reanálise offline.
+- Suíte desta etapa: `233/233` testes aprovados; `git diff --check` limpo.
 - `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
@@ -23,6 +23,20 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   desambiguação de IDs normais repetidos e diagnósticos de overlap.
 - `graphify-out/GRAPH_REPORT.md` é navegação auxiliar; `referencias/` continua
   fora do grafo por regra de ignore.
+
+### Recuperação textual documental — branch stage/1-text-recovery
+
+- [x] Extrair candidatos ASCII, CP850, UTF-8, UTF-16LE e UTF-16BE com offsets,
+      intervalos, confiança e `raw_hex`.
+- [x] Não limitar strings por padrão na inspeção de um arquivo admitido.
+- [x] Gerar `.p` CP850 documental com marcadores de procedure e textos observados.
+- [x] Marcar saída como `partial-non-compilable`; corpos e lógica permanecem
+      desconhecidos.
+- [x] Integrar saída no serviço, CLI, relatório JSON, aba Código `.p` e logs GUI.
+- [x] Planejar JSON e `.p` como par; política CLI `fail`/`suffix` não sobrescreve
+      artefatos existentes.
+- [ ] Provar cobertura de todos os segmentos textuais de um perfil OpenEdge 12.2.
+- [ ] Recuperar comandos/expressões/fluxo com decoder de opcode validado.
 
 ## 2. Concluído
 
@@ -140,7 +154,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - [ ] Recuperação de corpos de procedures.
 - [ ] Decoder de instruções por perfil validado.
 - [ ] AST/IR e reconstrução de fluxo.
-- [ ] Geração de .p a partir de lógica recuperada do .r.
+- [ ] Geração de .p a partir de lógica recuperada do .r; a saída atual é somente
+      documental e não representa essa etapa.
 - [ ] Primeiro .p reconstruído recompilável e comportamento verificado.
 
 Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
