@@ -2,8 +2,9 @@
 
 ## Scope
 
-Phase 1 adds a PySide6 desktop shell around the existing metadata-only inspector.
-It does not add opcode decoding, procedure-body recovery, IR, or source reconstruction.
+Phase 1 adds a PySide6 desktop shell around the structural inspector and a
+documentary text-recovery output. It does not add opcode decoding,
+procedure-body recovery, IR, or functional source reconstruction.
 
 ## Implemented
 
@@ -27,11 +28,15 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 - `packaging/verify_release.py` gates the profile-only PyInstaller data manifest and executable-only Inno Setup input.
 - Release script verifies generated PyInstaller executable and Inno Setup installer exist and are non-empty before reporting success.
 - A 20-item `.r` batch test confirms independent report generation without changing original bytes.
+- Text candidates are extracted without assuming one input codepage; each item keeps offset, byte interval, encoding, confidence, and `raw_hex`.
+- Each inspection can emit `<stem>.p` as strict CP850 documentary output with observed procedure markers and text candidates; the nested result class is `partial-non-compilable`.
+- CLI `--source-output` selects the documentary `.p` destination; the default is beside the JSON report.
+- CLI `--conflict-policy fail|suffix` plans JSON and `.p` names as one output pair; existing files are not overwritten by inspection mode.
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -q`: 209 tests passed in the current rerun.
-- `QT_QPA_PLATFORM=offscreen`: the same 209 tests passed, including 7-tab verification, honest code disclaimer, and binary differential view.
+- `PYTHONPATH=src python -m unittest discover -s tests -v`: 233 tests passed in the current rerun.
+- The GUI smoke tests pass, including 7-tab verification, documentary code view, and binary differential view.
 - `python -m compileall -q src tests packaging`: passed.
 - `python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
 - `dist\progress-r-inspector.exe` passed `verify_release.py`, started for a five-second smoke run, and was then terminated by the test harness.
@@ -42,7 +47,8 @@ It does not add opcode decoding, procedure-body recovery, IR, or source reconstr
 ## Known Gaps
 
 - No verified R-code family or input codepage detector exists; `unknown` is intentional.
-- Result class remains `metadata`; no `.p` is generated from current evidence.
+- Top-level result class remains `metadata`; generated `.p` is documentary and `partial-non-compilable`, not functional ABL reconstruction.
+- Text extraction is heuristic and may produce possible candidates from binary-looking byte runs; raw bytes and confidence must be reviewed.
 - Cancellation is checked between service phases; large single-file reads are not interruptible.
 - UI details include bounded hexdump; full-file and interactive offset navigation remain future work.
 - Packaging was smoke-tested on the current Windows host, not on a clean Windows image.
