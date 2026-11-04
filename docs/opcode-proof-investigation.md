@@ -472,3 +472,41 @@ On 2026-11-03, retained R-code artifacts were audited with
   `observed` body link was produced.
 - Result remains metadata-only. Name anchors do not prove procedure bodies,
   instruction boundaries, opcodes, operands, or execution order.
+
+## ASSIGN Same-Source-Path Matrix
+
+On 2026-11-04, a new controlled matrix isolated the absolute source-path
+variable inside ASSIGN differentials. Each comparison compiled both source
+variants as `program.p` at the same absolute path and with the same `PROPATH`;
+the source hashes remained distinct. Compiler process CWD and temporary
+directories were kept isolated and recorded because OpenEdge rejects unsafe
+reuse of its `-T` directory.
+
+- Derivation report:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-report.json`;
+  SHA-256 `212fd221c24550c88b2f078b94ece4d6001d518c6533a68a9d1f452760b24596`.
+- Derivation validation:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-validation-current.json`;
+  SHA-256 `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`;
+  `status=pass`.
+- Holdout report:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-report.json`;
+  SHA-256 `29a869e905fac9f21db99e8a6b1a3bc3bffc6d3852c2699fd0ac2901203ced96`.
+- Holdout validation:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-validation-current.json`;
+  SHA-256 `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`;
+  `status=pass`.
+- Each phase has four comparisons: procedure, order, operand, and target;
+  normal and `MIN-SIZE`; five repeats in two batches; `160/160` accepted
+  observations; retained R-code, sidecars, and verified segment evidence.
+- Every admitted pair records `same_source_path=true`, `same_propath=true`,
+  `source_hashes_differ=true`, and the separate process CWD values.
+- The validator also rechecks retained R-code, all four audit sidecar hashes,
+  expected artifact paths, source snapshots, and verified segment evidence;
+  sidecar tampering is rejected as `inconclusive`.
+
+The matrix removes changing source path and `PROPATH` as explanations for the
+within-pair byte differentials. It does not identify instruction boundaries,
+opcode, operand semantics, or procedure bodies; candidate interpretations stay
+`unknown`, and the decoder/IR gate remains blocked. A stronger same-CWD attempt
+was not admitted after OpenEdge returned error `354` for reused temporary state.
