@@ -717,6 +717,15 @@ def _matrix_sha256_hex(value: object) -> str | None:
         return None
 
 
+def _matrix_hex_bytes(value: object) -> bytes | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        return None
+
+
 def _matrix_anchor_record(span: dict[str, object], side: str) -> dict[str, object]:
     anchor = span.get("anchor")
     if not isinstance(anchor, dict):
@@ -729,6 +738,119 @@ def _matrix_anchor_record(span: dict[str, object], side: str) -> dict[str, objec
         "after_start": anchor.get(f"{side}_after_start"),
         "before_sha256": _matrix_sha256_hex(anchor.get("before_hex")),
         "after_sha256": _matrix_sha256_hex(anchor.get("after_hex")),
+    }
+
+
+def _matrix_anchor_verification(
+    data: bytes,
+    span: dict[str, object],
+    side: str,
+) -> dict[str, object]:
+    anchor = span.get("anchor")
+    if not isinstance(anchor, dict):
+        return {"status": "unavailable", "reason": "anchor-missing"}
+    anchor_status = anchor.get("status")
+    if anchor_status not in {"unique", "unique_pair"}:
+        return {"status": "unavailable", "reason": anchor_status or "anchor-not-verified"}
+    length = anchor.get("length")
+    before_start = anchor.get(f"{side}_before_start")
+    after_start = anchor.get(f"{side}_after_start")
+    before_expected = _matrix_hex_bytes(anchor.get("before_hex"))
+    after_expected = _matrix_hex_bytes(anchor.get("after_hex"))
+    if (
+        not isinstance(length, int)
+        or length < 1
+        or not isinstance(before_start, int)
+        or not isinstance(after_start, int)
+        or before_start < 0
+        or after_start < 0
+        or before_expected is None
+        or after_expected is None
+        or len(before_expected) != length
+        or len(after_expected) != length
+        or before_start + length > len(data)
+        or after_start + length > len(data)
+    ):
+        return {"status": "invalid-bounds-or-anchor"}
+    before_actual = data[before_start : before_start + length]
+    after_actual = data[after_start : after_start + length]
+    before_sha256 = sha256(before_actual).hexdigest()
+    after_sha256 = sha256(after_actual).hexdigest()
+    expected_before_sha256 = sha256(before_expected).hexdigest()
+    expected_after_sha256 = sha256(after_expected).hexdigest()
+    return {
+        "status": "verified"
+        if before_actual == before_expected and after_actual == after_expected
+        else "mismatch",
+        "before_sha256": before_sha256,
+        "after_sha256": after_sha256,
+        "expected_before_sha256": expected_before_sha256,
+        "expected_after_sha256": expected_after_sha256,
+        "length": length,
+    }
+
+
+def _matrix_occurrence_verification(
+    run: dict[str, object],
+    data: bytes,
+    span: dict[str, object],
+    side: str,
+    start: int,
+    end: int,
+    segment: dict[str, object],
+) -> dict[str, object]:
+    actual_file_sha256 = sha256(data).hexdigest()
+    declared_file_sha256 = run.get("r_code_sha256")
+    artifact = {
+        "status": "verified"
+        if isinstance(declared_file_sha256, str) and declared_file_sha256 == actual_file_sha256
+        else "mismatch"
+        if isinstance(declared_file_sha256, str)
+        else "unavailable",
+        "declared_sha256": declared_file_sha256,
+        "actual_sha256": actual_file_sha256,
+    }
+    expected_hex = span.get("removed_hex" if side == "left" else "added_hex")
+    expected_bytes = _matrix_hex_bytes(expected_hex)
+    if start < 0 or end < start or end > len(data):
+        changed_bytes = {
+            "status": "invalid-bounds",
+            "expected_length": len(expected_bytes) if expected_bytes is not None else None,
+            "actual_length": None,
+        }
+    elif expected_bytes is None:
+        changed_bytes = {"status": "expected-hex-invalid"}
+    else:
+        actual_bytes = data[start:end]
+        changed_bytes = {
+            "status": "verified"
+            if len(expected_bytes) == len(actual_bytes) and actual_bytes == expected_bytes
+            else "preview-only"
+            if len(expected_bytes) != len(actual_bytes)
+            else "mismatch",
+            "expected_length": len(expected_bytes),
+            "actual_length": len(actual_bytes),
+            "expected_sha256": sha256(expected_bytes).hexdigest(),
+            "actual_sha256": sha256(actual_bytes).hexdigest(),
+        }
+    anchor = _matrix_anchor_verification(data, span, side)
+    segment_verification = {
+        "status": "verified" if segment.get("status") == "observed" else segment.get("status")
+    }
+    required = (artifact, changed_bytes, segment_verification, anchor)
+    status = (
+        "verified"
+        if all(item.get("status") == "verified" for item in required)
+        else "mismatch"
+        if any(item.get("status") in {"mismatch", "invalid-bounds", "expected-hex-invalid"} for item in required)
+        else "partial"
+    )
+    return {
+        "status": status,
+        "artifact": artifact,
+        "segment": segment_verification,
+        "changed_bytes": changed_bytes,
+        "anchor": anchor,
     }
 
 
@@ -800,8 +922,12 @@ def _matrix_span_occurrences(
                         continue
                     run = item.get("run")
                     path = item.get("path")
+                    data = item.get("data")
                     if not isinstance(run, dict):
                         continue
+                    if not isinstance(data, bytes):
+                        data = b""
+                    segment = _matrix_segment_record(run, start, end)
                     occurrences.append(
                         {
                             "profile": mode,
@@ -811,8 +937,17 @@ def _matrix_span_occurrences(
                             "r_code_sha256": run.get("r_code_sha256"),
                             "artifact_path": str(path) if isinstance(path, Path) else None,
                             "offset": {"start": start, "end": end},
-                            "segment": _matrix_segment_record(run, start, end),
+                            "segment": segment,
                             "anchor": _matrix_anchor_record(span, side),
+                            "verification": _matrix_occurrence_verification(
+                                run,
+                                data,
+                                span,
+                                side,
+                                start,
+                                end,
+                                segment,
+                            ),
                         }
                     )
     return occurrences
@@ -1107,9 +1242,20 @@ def analyze_retained_assign_instruction_path_matrix(
         stored_comparisons: dict[str, dict[str, object]] = {}
         stored_comparison_ids: list[str] = []
         for item in stored_comparisons_value:
-            if not isinstance(item, dict) or not isinstance(item.get("comparison_id"), str):
+            if not isinstance(item, dict):
+                errors.append({"reason": "stored-mode-comparison-entry-invalid", "mode": mode})
                 continue
-            comparison_id = str(item["comparison_id"])
+            raw_comparison_id = item.get("comparison_id")
+            if not isinstance(raw_comparison_id, str) or not raw_comparison_id.strip():
+                errors.append(
+                    {
+                        "reason": "stored-mode-comparison-id-invalid",
+                        "mode": mode,
+                        "comparison_id": raw_comparison_id,
+                    }
+                )
+                continue
+            comparison_id = raw_comparison_id
             if comparison_id in stored_comparisons:
                 errors.append(
                     {

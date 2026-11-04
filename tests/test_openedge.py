@@ -922,6 +922,23 @@ class OpenEdgeExperimentTests(unittest.TestCase):
                 root / "samples" / "comparison-missing-tampered.json",
                 artifact_root=root / "samples" / "raw-artifacts",
             )
+            comparison_id_invalid_tampered = json.loads(json.dumps(report))
+            comparison_id_invalid_tampered["mode_reports"]["normal"]["comparisons"].extend(
+                [
+                    {"comparison_id": 123},
+                    {"comparison_id": None},
+                    {"comparison_id": ""},
+                    {},
+                ]
+            )
+            (root / "samples" / "comparison-id-invalid-tampered.json").write_text(
+                json.dumps(comparison_id_invalid_tampered),
+                encoding="utf-8",
+            )
+            invalid_comparison_id_analysis = analyze_retained_assign_instruction_path_matrix(
+                root / "samples" / "comparison-id-invalid-tampered.json",
+                artifact_root=root / "samples" / "raw-artifacts",
+            )
             duplicate_tampered = json.loads(json.dumps(report))
             duplicate_tampered["runs"].append(dict(duplicate_tampered["runs"][0]))
             (root / "samples" / "duplicate-tampered.json").write_text(
@@ -1113,6 +1130,15 @@ class OpenEdgeExperimentTests(unittest.TestCase):
         self.assertIn(
             "stored-mode-comparison-set-invalid",
             {item["reason"] for item in invalid_comparison_missing_analysis["errors"]},
+        )
+        self.assertEqual("inconclusive", invalid_comparison_id_analysis["status"])
+        self.assertFalse(invalid_comparison_id_analysis["complete"])
+        self.assertEqual(
+            4,
+            sum(
+                item["reason"] == "stored-mode-comparison-id-invalid"
+                for item in invalid_comparison_id_analysis["errors"]
+            ),
         )
         self.assertEqual("inconclusive", invalid_duplicate["status"])
         self.assertIn("matrix-slot-duplicate", {item["reason"] for item in invalid_duplicate["errors"]})
