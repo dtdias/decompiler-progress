@@ -46,6 +46,93 @@ from .retained_evidence import (
     revalidate_retained_assign_report,
 )
 from .procedure_link_audit import audit_retained_procedure_links
+from .opcode_stride import (
+    PHASES as STRIDE_PHASES,
+    analyze_stride,
+    file_sha256 as stride_file_sha256,
+    freeze_stride_rule,
+    run_stride_matrix,
+    validate_stride_holdout,
+)
+
+
+def _write_stride_json(path: Path, payload: dict[str, object], corpus: Path) -> None:
+    """Write stride evidence as sorted UTF-8 JSON; never inside the reference corpus; never overwrite."""
+    import json
+
+    assert_safe_output_directory(path.resolve().parent, corpus)
+    if path.exists():
+        raise ValueError(f"output already exists: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes((json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n").encode("utf-8"))
+
+
+def _run_stride_operation(parser: argparse.ArgumentParser, args: argparse.Namespace, corpus: Path) -> int:
+    import json
+
+    try:
+        if args.run_openedge_opcode_stride is not None:
+            required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+            if any(value is None for value in required):
+                parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required")
+            report = run_stride_matrix(
+                args.run_openedge_opcode_stride,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                compile_mode=args.opcode_count_compile_mode,
+                corpus_directory=corpus,
+                phase=args.stride_phase,
+                compile_directory=args.stride_compile_directory,
+            )
+            _write_stride_json(args.output, report, corpus)
+            execution = report["execution"]
+            print(
+                f"Wrote {args.output}: stride {args.stride_phase} ({args.opcode_count_compile_mode}) "
+                f"{execution['accepted_observations']}/{execution['scheduled_slots']} compilations"
+            )
+            return 0 if execution["complete"] else 1
+        if args.analyze_opcode_stride is not None:
+            report = json.loads(args.analyze_opcode_stride.read_text(encoding="utf-8"))
+            analysis = analyze_stride(report, args.analyze_opcode_stride.resolve().parent)
+            _write_stride_json(args.output, analysis, corpus)
+            print(f"Wrote {args.output}: stride analysis {analysis['status']}")
+            return 0 if analysis["status"] == "complete" else 1
+        if args.freeze_opcode_stride_rule is not None:
+            if args.stride_report is None:
+                parser.error("--stride-report is required with --freeze-opcode-stride-rule")
+            analysis = json.loads(args.freeze_opcode_stride_rule.read_text(encoding="utf-8"))
+            rule = freeze_stride_rule(
+                analysis,
+                analysis_sha256=stride_file_sha256(args.freeze_opcode_stride_rule),
+                report_sha256=stride_file_sha256(args.stride_report),
+            )
+            _write_stride_json(args.output, rule, corpus)
+            print(f"Wrote {args.output}: frozen stride rule; SHA-256 {stride_file_sha256(args.output)}")
+            return 0
+        if args.stride_rule is None or args.stride_derivation_report is None:
+            parser.error("--stride-rule and --stride-derivation-report are required for validation")
+        validation = validate_stride_holdout(
+            args.stride_rule,
+            args.stride_derivation_report,
+            args.stride_derivation_report.resolve().parent,
+            args.validate_opcode_stride_holdout,
+            args.validate_opcode_stride_holdout.resolve().parent,
+            rule_sha256=args.stride_rule_sha256,
+        )
+        _write_stride_json(args.output, validation, corpus)
+        print(
+            f"Wrote {args.output}: stride holdout {validation['status']} "
+            f"({validation.get('failed_items', 0)} failed of {validation.get('gated_items', 0)} gated items)"
+        )
+        return 0 if validation["status"] == "pass" else 1
+    except (OpenEdgeConfigurationError, OSError, ValueError, KeyError) as error:
+        parser.error(f"stride operation failed: {error}")
+    return 1
 
 
 def main() -> int:
@@ -123,10 +210,34 @@ def main() -> int:
     parser.add_argument("--validate-opcode-holdout", type=Path)
     parser.add_argument("--opcode-candidate-rule", type=Path)
     parser.add_argument("--opcode-candidate-rule-sha256")
+    parser.add_argument("--run-openedge-opcode-stride", type=Path, metavar="OUTPUT_DIRECTORY")
+    parser.add_argument("--stride-phase", choices=STRIDE_PHASES, default="derivation")
+    parser.add_argument("--stride-compile-directory", type=Path)
+    parser.add_argument("--analyze-opcode-stride", type=Path, metavar="DERIVATION_REPORT")
+    parser.add_argument("--freeze-opcode-stride-rule", type=Path, metavar="ANALYSIS")
+    parser.add_argument("--stride-report", type=Path, help="derivation report the analysis came from")
+    parser.add_argument("--validate-opcode-stride-holdout", type=Path, metavar="HOLDOUT_REPORT")
+    parser.add_argument("--stride-rule", type=Path)
+    parser.add_argument("--stride-rule-sha256")
+    parser.add_argument("--stride-derivation-report", type=Path)
     args = parser.parse_args()
     settings = load_config(args.config, persist_missing=False).settings
+    explicit_output = args.output
     args.output = args.output or settings.output_directory / "relatorio.json"
     research_corpus = args.corpus or Path("referencias")
+
+    stride_modes = (
+        args.run_openedge_opcode_stride,
+        args.analyze_opcode_stride,
+        args.freeze_opcode_stride_rule,
+        args.validate_opcode_stride_holdout,
+    )
+    if any(value is not None for value in stride_modes):
+        if sum(value is not None for value in stride_modes) != 1:
+            parser.error("choose one opcode stride operation")
+        if explicit_output is None:
+            parser.error("--output is required for opcode stride operations")
+        return _run_stride_operation(parser, args, research_corpus)
 
     if args.revalidate_retained_report:
         try:
