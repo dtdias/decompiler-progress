@@ -35,14 +35,67 @@ procedure-body recovery, IR, or functional source reconstruction.
 
 ## Verification
 
-- `PYTHONPATH=src python -m unittest discover -s tests -v`: 233 tests passed in the current rerun.
+- `PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v`: 275 tests passed (1 opt-in PowerShell parse test skipped by default). Five consecutive full runs were clean.
 - The GUI smoke tests pass, including 7-tab verification, documentary code view, and binary differential view.
 - `python -m compileall -q src tests packaging`: passed.
-- `python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\progress_r_inspector.spec`: passed with PyInstaller 6.13.0.
-- `dist\progress-r-inspector.exe` passed `verify_release.py`, started for a five-second smoke run, and was then terminated by the test harness.
-- A previous `build_release.ps1` run passed with PyInstaller 6.13.0 and Inno Setup 6.5.4; Inno Setup is unavailable on the current host, so it was not regenerated in the latest rerun.
 - `git diff --check`: passed.
+- `packaging\build_release.ps1` (Python 3.13.3, PyInstaller 6.13.0, Inno Setup 6 `ISCC`): built the release and passed `verify_release.py` for the executable and installer.
+  - `dist\progress-r-inspector.exe`: 45,539,070 bytes, SHA-256 `39aa54d48ae17abd4c1bca6584694f823b9d64d07b5e72d8bc970e4ff66f4d4e`.
+  - `installer-output\progress-r-inspector-setup.exe`: 47,428,547 bytes, SHA-256 `8b3e7dc62b18d0b7517a71930b628069899a49f77c52577fdbad36e386dd0b11`.
+  - The build is not byte-reproducible, so a rebuild changes these hashes; the evidence below is tied to this installer.
+- The packaged executable passed `--self-test` on the build host (exit 0, `metadata`, CP850).
 - Release outputs use ignored `dist/`, `build/`, and `installer-output/` paths; installer source includes only the built executable.
+- `build_release.ps1` now syntax-checks every packaging PowerShell script before packaging.
+
+## Clean-Windows Homologation (Windows Sandbox)
+
+`packaging\sandbox\Invoke-Homologation.ps1` starts a fresh Windows Sandbox with the `wsb` CLI
+(networking disabled; clipboard, audio, video and printer redirection disabled), maps only the
+installer, `homologate.ps1` and a synthetic `sample.r` read-only (never `referencias/`), runs
+`homologate.ps1` as the sandbox user, validates `homologation.json` with
+`packaging\homologation_report.py`, and always stops the VM in a `finally` block.
+
+Result for the installer above (validator exit 0, status `pass`):
+
+| Step | Result |
+|---|---|
+| install (`/VERYSILENT`, per-user, no admin) | pass, exit 0 |
+| installed executable present | pass, 45,539,070 bytes |
+| `--self-test` from the installed executable | pass, exit 0, result class `metadata`, CP850 |
+| GUI launch | pass, process alive after 5 s |
+| uninstall (`/VERYSILENT`) | pass, exit 0 |
+| application directory removed | pass |
+
+- Environment: Windows 11 Enterprise build 26100 Sandbox image, user `WDAGUtilityAccount`, no Python on `PATH`.
+- Durable copy outside git: `%USERPROFILE%\Documents\progress-r-evidence\phase1-homologation-20261109\`; `homologation.json` SHA-256 `7401f57b611c203d6981b635f79dc2cf407b046eea8c1ae12e6d45b3c5232ff9`.
+- `%APPDATA%\ProgressRInspector\config.json` is created by the first launch and intentionally survives uninstall (user data).
+- Two earlier runs produced no report. Cause found and fixed: on Windows PowerShell 5.1, `ConvertTo-Json` throws `Argument types do not match` for `@($List)`, so `homologate.ps1` died before writing the report and before shutting the VM down. The script now serializes `$Steps.ToArray()`, bounds every child process with a timeout, logs each step, and writes the report from a `finally` block.
+- The Sandbox image is a Windows 11 Enterprise base, so this is one clean-Windows data point, not a matrix of Windows versions.
+
+## Requirement Coverage (PRD Section 6, P0)
+
+Test ids are `module.Class.test_name` under `tests/`. Rows marked **new** were added in
+`stage/1-mvp-desktop-closeout` to close a gap found while mapping.
+
+| RF | Acceptance criterion | Covering tests | Gap |
+|---|---|---|---|
+| RF-01 | Add/remove files, folder, drag and drop; list shows path, size, status; invalid entries ignored with a clear message | `test_models.*test_input_collection_is_recursive_unique_and_diagnostic`, `*test_non_recursive_collection_does_not_enter_subdirectories`; `test_input_model.*test_model_deduplicates_and_updates_status`; **new** `test_phase1_acceptance.*test_rf01_queue_shows_path_size_and_status`, `*test_rf01_remove_and_clear_buttons_update_the_queue`, `*test_rf01_invalid_entries_are_ignored_with_a_clear_message`, `*test_rf01_drop_adds_files_and_folders_recursively`, `*test_rf01_drag_accepts_urls_and_rejects_other_data` | none |
+| RF-02 | Static inspection without executing R-code; SHA-256, header hex, strings, references with offsets | `test_r_code.*test_inspection_emits_hash_header_and_does_not_assume_text_encoding`, `*test_string_extraction_preserves_byte_offsets_and_honors_limit`, `*test_hex_dump_is_bounded_and_preserves_offsets`, `*test_matador_report_contains_bounded_binary_evidence` | none |
+| RF-03 | Version/family and codepage detector returns value plus evidence, or `desconhecido` | `test_detector.*test_verified_profile_requires_exact_signature`, `*test_ambiguous_profiles_stay_unknown`, `*test_unclassified_header_stays_unknown_with_observed_evidence` | no verified profile exists, so output is `unknown` by design |
+| RF-04 | Recover identifiable procedures; `matador.r` yields its 12 names; numeric types stay uninterpreted | `test_procedure_records.*test_matador_has_twelve_records_and_nineteen_parameters`, `test_corpus.*test_matador_has_twelve_structural_procedure_names`, `test_procedure_records.*test_malformed_field_is_preserved_and_not_inferred` | structural extraction only, not body recovery |
+| RF-05 | Batch mode with per-file progress, independent results, failure diagnostics | `test_inspection_service.*test_batch_keeps_invalid_item_failure_local_and_emits_progress`, `*test_cancelled_batch_returns_cancelled_item`, `*test_twenty_inputs_complete_without_modifying_originals`; **new** `test_phase1_acceptance.*test_rf05_failed_item_is_local_and_logged_without_hiding_successes` | cancellation is checked between phases, not inside one read |
+| RF-06 | Export with `encoding='cp850'`, no silent replacement | `test_encoding.*test_writer_preserves_cp850_bytes`, `*test_writer_reports_unrepresentable_character`, `test_reconstruction.*test_documentary_source_escapes_unrepresentable_display_and_keeps_raw_hex`; **new** `test_phase1_acceptance.*test_rf06_emitted_source_keeps_accented_characters_as_cp850_bytes` | emitted `.p` uses LF; the PRD's preferred, configurable CRLF is not implemented |
+| RF-07 | Provenance: offsets, rule/parser, confidence | `test_report.*test_report_keeps_metadata_claim_and_provenance`, `test_reconstruction.*test_documentary_source_preserves_text_bytes_and_procedure_metadata`, `test_detector.*test_unclassified_header_stays_unknown_with_observed_evidence` | none |
+| RF-08 | Honest output: no unproven ABL; undecidable parts flagged | `test_inspection_service.*test_inspection_writes_metadata_report_and_cp850_source_output`, `test_reconstruction.*test_documentary_source_preserves_text_bytes_and_procedure_metadata` (`partial-non-compilable`), `test_gui_smoke.*test_window_accepts_r_code_and_exposes_metadata_only_actions` (disclaimer in the Código `.p` tab) | none |
+| RF-16 | `%APPDATA%\ProgressRInspector\config.json`, `C:\` default output, changes survive restart, internal corpus not exposed | `test_config.*test_defaults_use_windows_root_without_internal_corpus_path`, `*test_config_round_trip_persists_user_paths_and_policy`, `*test_missing_config_is_created_with_defaults`, `*test_legacy_reference_path_is_ignored`, `test_gui_smoke.*test_window_persists_runtime_configuration`; **new** `test_phase1_acceptance.*test_rf16_settings_survive_a_restart` | none |
+
+## Headless Self-Test
+
+`progress-r-inspector.exe --self-test INPUT.r OUTPUT_DIR` (`progress_decompiler.selftest`)
+runs the normal inspection service without importing Qt, never executes the R-code, and
+verifies the emitted JSON report and strict-CP850 `.p`. The windowed executable has no
+console, so the verdict is also written to `OUTPUT_DIR/self-test.json`; the exit code is
+`0` pass, `2` failure, `64` usage. Existing outputs are never overwritten.
 
 ## Known Gaps
 
@@ -51,6 +104,8 @@ procedure-body recovery, IR, or functional source reconstruction.
 - Text extraction is heuristic and may produce possible candidates from binary-looking byte runs; raw bytes and confidence must be reviewed.
 - Cancellation is checked between service phases; large single-file reads are not interruptible.
 - UI details include bounded hexdump; full-file and interactive offset navigation remain future work.
-- Packaging was smoke-tested on the current Windows host, not on a clean Windows image.
-- The installer was compiled but not executed; clean-machine installation remains a release-environment check.
+- The emitted `.p` uses LF line endings; the PRD's preferred, configurable CRLF option is not implemented.
+- Homologation covers one Windows 11 Sandbox image and the per-user installer; there is no CI-based clean-machine run and no Windows 10 data point.
+- The executable and installer are unsigned.
+- Spawning `powershell` from the unit suite made unrelated tests' temp cleanups flaky on this host (8 of 13 measured full-suite runs failed with it, 0 of 22 without it). The mechanism was not identified; the parse test is opt-in (`PROGRESS_R_TEST_POWERSHELL=1`) and `build_release.ps1` performs the same check.
 - Instruction-frame evidence remains inconclusive; Phase 2 reconstruction gate remains closed.
