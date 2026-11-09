@@ -52,6 +52,27 @@ fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
   foi ajustado após ver a rodada 2 falhar, então não é um pass pré-registrado.
 - Evidência em `Documents\progress-r-evidence\stride-*` (hashes em
   `docs/opcode-proof-investigation.md`).
+
+### Etapa 2 — B: alvo (variável) de cada statement (2026-11-09)
+
+- [x] Reanálise sem compilar: o "N-1 e N-2 sumidos" era artefato. O statement 1 não
+      difere entre `spread` e `sequence`, e os demais registros ficam **fora dos
+      ranges verificados** (a pilha atravessa o fim de `directory:1` e a lacuna
+      antes de `fixed:init`). Os campos de ponteiro voláteis não têm relação com os ids.
+- [x] Descoberto por busca (só casos `spread`): registros contíguos com passo 112 em
+      coordenadas de arquivo, id em `+0` e `+14`, âncora do mais novo em `fixed:init`+60
+      (normal) e fim de `directory:1`+99 (`MIN-SIZE`), id = nº de declaração + 1.
+      526 bytes verificados por perfil nos 41 casos de derivação, 0 inconsistentes.
+- [x] Regra congelada antes do holdout: normal
+      `852df461ac8bb166baea325fb11c02e3f56b136f2483e42a380a1cbc02ce2d17`,
+      `MIN-SIZE` `28ac27584bcddb04a7764b518136f7b73e9ae35d69363c3fc6ef277e0962be34`.
+- [x] Holdout `holdout-target` (permutações, repetições, só `sampleVal12`, N até 12;
+      nenhuma ordem identidade): **pass na 1ª rodada** nos dois perfis, 14/14 itens,
+      116 bytes cada, 0 divergências. Controles negativos reais reprovam (constante,
+      passo, âncora e offset alterados).
+- Limites: só `ASSIGN sampleValNN = literal.`, OpenEdge 12.2, id de 1 byte. Não
+  cobre `a = a + 1`, outros tipos/statements, tabelas, escopos nem fluxo. Ainda não é
+  decoder: não há fronteira de instrução/opcode nem `.p` gerado.
 - Não provado: alvo (variável) de todos os statements (ids dos dois anteriores ao
   mais recente não localizados), `a = a + 1`, outros comandos, fluxo, outras
   versões. Decoder, IR e `.p` funcional continuam bloqueados.
@@ -241,8 +262,9 @@ Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
 `inspector/partial reconstructor`; decoder gate continua bloqueado.
 Etapa 2 (2026-11-09): regra de layout para N `ASSIGN var = literal` seguidos
 (pilha de frames de 32 bytes, literal int32) validada em holdout nos dois perfis
-(rodada 3), com ressalvas registradas; o alvo (variável) de todos os statements
-ainda não está provado. Isso não é decoder: o estado oficial não muda.
+(rodada 3), com ressalvas registradas, e o alvo (variável) de cada statement
+localizado e validado em holdout (etapa B). Isso ainda não é decoder: não há
+fronteira de instrução/opcode nem `.p` gerado, então o estado oficial não muda.
 
 Subgate legado de shape: aberto para `REPEAT loop` no perfil OpenEdge 12.2.
 Validação v2 estrita inicial: fechada por divergência de âncora; holdout v8
