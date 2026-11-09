@@ -738,15 +738,48 @@ per-case repeat mask did not cover them.
 Post-hoc diagnostic, not a gate: masking every range-relative position that was volatile in any
 derivation cell makes the round-2 normal field items pass 3/3 (MIN-SIZE stays 3/3).
 
+### Round 3 (beyond the agreed 2-round time-box)
+
+Run with the user's go-ahead after round 2, as a declared extension of the protocol. Rules
+untouched (hashes above). Compile path, `PROPATH` and profile identical to derivation.
+
+- Declared change, fixed before compiling: the field gate keeps round 2's scope (verified ranges,
+  same-session anchor) and additionally ignores range-relative positions that were volatile in any
+  derivation case (17 positions normal, 12 `MIN-SIZE`). The validator refuses the mask if it ever
+  covers a literal slot, so a wrong literal cannot hide behind it.
+- New data only: gated counts 18 and 19 (derivation reached 14, round 1 used 16 and 17), field
+  literals `777777777`, `1000`, `65535`, plus the declared lit7 anchor. 20/20 compilations per
+  profile.
+
+| Item | normal | MIN-SIZE |
+|---|---|---|
+| range and file sizes (increment, literal, sequence at N = 18, 19) | 36/36 | 30/30 |
+| every literal at the predicted stack position | 4/4 | 4/4 |
+| invariant frame bytes | 4/4 | 4/4 |
+| counters | 8/8 | 2/2 |
+| new literal changes only its slots | 3/3 | 3/3 |
+
+Result: `status=pass` in both profiles (0 failed of 55 and of 43 gated items).
+
+Caveats that matter:
+
+- **The mask was not needed this time.** Re-evaluating the three field items with round 2's gate
+  (no mask) also passes. The pointer-like fields happened to agree between repeats, so round 3 did
+  not exercise the fix. The pass is evidence about fresh data, not about the mask; the mask remains
+  justified only by the round-2 post-hoc analysis.
+- The validator was adjusted after seeing round 2 fail, so this is not a pre-registered pass in the
+  strict sense. Rules, profile and data were never touched to obtain it.
+- Round 1's field gate failure and round 2's normal failure stay on the record as results.
+
 ### Status
 
-- The 2-round time-box is used. Round 1 failed its field gate by design, round 2 passed in one
-  profile and failed one of three items in the other. By the protocol this is **not a clean
-  pass**. The post-hoc diagnostic suggests the failure is a validator masking weakness, but a
-  third round has not been run and needs an explicit decision.
+- Rounds: round 1 failed its field gate (validator mis-specification), round 2 passed `MIN-SIZE`
+  3/3 and failed one of three items in the normal profile, round 3 passed both profiles on new
+  counts and literals. The agreed 2-round time-box was exceeded by one extension.
 - What the data supports, with the caveats above: sizes, the frame stack, literal slot
-  encoding, the invariant frame bytes and exact counters held on counts and literals never seen
-  in derivation, in both profiles.
+  encoding, the invariant frame bytes and exact counters held on counts (16 to 19) and literals
+  never seen in derivation, in both profiles. This is a validated byte-layout rule for N
+  consecutive `ASSIGN variable = integer literal` statements in OpenEdge 12.2, not a decoder.
 - What it does not support: instruction boundaries as an interpreter sees them, the meaning of any
   byte, the target operand of every statement, expression forms (`a = a + 1`), other statement
   kinds, control flow, other versions, or any functional reconstruction. The decoder/IR gate
@@ -770,6 +803,10 @@ derivation cell makes the round-2 normal field items pass 3/3 (MIN-SIZE stays 3/
 | `stride-holdout-round2-min-size-v1\report.json` | `0e4d64d6bab44bb3572158bd804d1b475e0121050b5610a2f125a03a0d0a8b28` |
 | `stride-validation-round2-normal-v1.json` | `fa9fd8f66dff6df0481d58ea988687f9949219b39bd670589bdec702a2c9b671` |
 | `stride-validation-round2-min-size-v1.json` | `e29b6aeb7b4e1ed809eef9e6b84872b5ee3bad0a497e1468ad08bfea92410450` |
+| `stride-holdout-round3-normal-v1\report.json` | `770d55d23f213a635996d03db99c0e4de4c8cea2f4e7130828b05da8c698eebe` |
+| `stride-holdout-round3-min-size-v1\report.json` | `ccb2cad7c582625545ccd7cc9c58f6039aed26241dc3fc1db3d250f4169aa3a9` |
+| `stride-validation-round3-normal-v1.json` | `04ccb1bf5aa62fdd7042d3a736e8996be5b05f825b5b8c812169464b849f7d96` |
+| `stride-validation-round3-min-size-v1.json` | `c83eac0b858a9cab3b9d8c5d33d889056b928b42be73de024811c06cd6878623` |
 
 Reproduce: `--run-openedge-opcode-stride <dir> --stride-phase <phase> --stride-compile-directory <dir>`,
 `--analyze-opcode-stride`, `--freeze-opcode-stride-rule`, `--validate-opcode-stride-holdout`

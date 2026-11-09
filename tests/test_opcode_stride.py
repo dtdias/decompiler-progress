@@ -67,6 +67,22 @@ class SampleTests(unittest.TestCase):
         holdout_ids = {case.case_id for case in stride.HOLDOUT_CASES}
         self.assertTrue(stride.EXPLORATORY_CASE_IDS <= holdout_ids)
 
+    def test_round3_uses_new_counts_and_literals_and_only_the_declared_anchor(self) -> None:
+        earlier = {
+            stride.stride_source(case)
+            for phase in ("derivation", "holdout", "holdout-round2")
+            for case in stride.CASES_BY_PHASE[phase]
+        }
+        round3 = stride.CASES_BY_PHASE["holdout-round3"]
+        self.assertEqual([stride.ROUND2_ANCHOR_ID], [c.case_id for c in round3 if stride.stride_source(c) in earlier])
+        gated = [c for c in round3 if c.group in stride.GATED_GROUPS]
+        self.assertTrue(all(c.count > max(x.count for x in stride.DERIVATION_CASES) for c in gated if c.case_id != stride.ROUND2_ANCHOR_ID))
+        self.assertFalse(
+            {c.literal for c in round3 if c.group == stride.FIELD}
+            & {c.literal for phase in ("derivation", "holdout", "holdout-round2") for c in stride.CASES_BY_PHASE[phase] if c.group == stride.FIELD}
+        )
+        self.assertEqual(frozenset({stride.ROUND2_ANCHOR_ID}), stride.ANCHOR_CASE_IDS["holdout-round3"])
+
     def test_holdout_counts_lie_beyond_every_derivation_count(self) -> None:
         derivation_max = max(case.count for case in stride.DERIVATION_CASES)
         gated = [
@@ -434,6 +450,33 @@ class RuleAndItemTests(unittest.TestCase):
 
         inside = _cell(3, literal=4660, tamper={640: 1})
         self.assertEqual("fail", stride._field_item(self.rule, entry, inside, baseline, ranges_only=True)["status"])
+
+    def test_derivation_volatile_mask_hides_pointer_like_bytes_but_never_a_literal_slot(self) -> None:
+        entry = _entry("field-x-lit4660-n3", stride.FIELD, 3, "literal", literal=4660)
+        baseline = _cell(3, literal=stride.LITERAL_BASELINE)
+        # 750 is inside fixed:init (range-relative 150): a byte that changed without being masked.
+        drifting = _cell(3, literal=4660, tamper={750: 0x42})
+        self.assertEqual("fail", stride._field_item(self.rule, entry, drifting, baseline, ranges_only=True)["status"])
+
+        derivation = {
+            "a": Cell("a", baseline.file, frozenset({750}), baseline.ranges),
+        }
+        mask = stride.derivation_volatile_mask(derivation)
+        self.assertEqual(frozenset({("fixed:init", 150)}), mask)
+        masked = stride._field_item(self.rule, entry, drifting, baseline, ranges_only=True, mask=mask)
+        self.assertEqual(("pass", "verified-ranges+derivation-volatile-mask"), (masked["status"], masked["scope"]))
+
+        # A mask that touches a literal slot is refused, so a wrong literal can never hide behind it.
+        slot_position = baseline.ranges["fixed:init"][0] + 79
+        bad_mask = frozenset({("fixed:init", 79)})
+        covered = stride._field_item(self.rule, entry, _cell(3, literal=4660), baseline, ranges_only=True, mask=bad_mask)
+        self.assertEqual("fail", covered["status"])
+        self.assertIn("covers a literal slot", covered["reason"])
+        self.assertEqual([slot_position], covered["covered"])  # only the one masked byte is reported
+
+        # A wrong literal still fails with the mask applied.
+        wrong = stride._field_item(self.rule, entry, _cell(3, literal=4661), baseline, ranges_only=True, mask=mask)
+        self.assertEqual(("fail", False), (wrong["status"], wrong["slot_encoding_ok"]))
 
         wrong_literal = _cell(3, literal=4661)
         item = stride._field_item(self.rule, entry, wrong_literal, baseline)

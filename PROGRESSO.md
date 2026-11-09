@@ -44,8 +44,13 @@ fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
   voláteis que as duas repetições não marcaram por acaso).
 - Diagnóstico pós-hoc (não é gate): com máscara de voláteis unida da derivação,
   a rodada 2 passaria 3/3 nos dois perfis.
-- **Time-box de 2 rodadas esgotado sem pass limpo.** Terceira rodada exige decisão
-  explícita. Evidência em `Documents\progress-r-evidence\stride-*` (hashes em
+- Holdout rodada 3 (extensão do time-box, com o aval do usuário; regra intacta;
+  contagens 18/19 e literais `777777777`, `1000`, `65535` inéditos; gate de campo
+  com a máscara de voláteis da derivação, recusada se cobrir um slot de literal):
+  **pass nos dois perfis** (55/55 normal, 43/43 `MIN-SIZE`). A máscara não foi
+  necessária: os 3 itens de campo também passam com o gate da rodada 2. O validador
+  foi ajustado após ver a rodada 2 falhar, então não é um pass pré-registrado.
+- Evidência em `Documents\progress-r-evidence\stride-*` (hashes em
   `docs/opcode-proof-investigation.md`).
 - Não provado: alvo (variável) de todos os statements (ids dos dois anteriores ao
   mais recente não localizados), `a = a + 1`, outros comandos, fluxo, outras
@@ -234,10 +239,10 @@ Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em para
 
 Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
 `inspector/partial reconstructor`; decoder gate continua bloqueado.
-Etapa 2 (2026-11-09): há regra de layout validada em holdout em quase todos os
-itens (pilha de frames de 32 bytes, literal int32), mas o protocolo de 2 rodadas
-não fechou com pass limpo e o alvo dos statements está incompleto; o estado
-oficial não muda.
+Etapa 2 (2026-11-09): regra de layout para N `ASSIGN var = literal` seguidos
+(pilha de frames de 32 bytes, literal int32) validada em holdout nos dois perfis
+(rodada 3), com ressalvas registradas; o alvo (variável) de todos os statements
+ainda não está provado. Isso não é decoder: o estado oficial não muda.
 
 Subgate legado de shape: aberto para `REPEAT loop` no perfil OpenEdge 12.2.
 Validação v2 estrita inicial: fechada por divergência de âncora; holdout v8
