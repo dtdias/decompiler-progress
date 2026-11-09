@@ -904,3 +904,101 @@ Reproduce with `--run-openedge-opcode-stride --stride-phase holdout-target`,
 `--validate-opcode-target-holdout` (explicit `--output`, no overwrite). Re-running the CLI on the
 stored reports reproduces the stored analyses and validations; the stored rule files were written with
 CRLF line endings, so a CLI-written rule is equal as JSON but has a different file hash.
+
+
+## Minimal Reconstruction (stage 4, step D)
+
+Question: with the literal layout and the target records located, can a decoder read the program of
+an `ASSIGN variable = integer literal.` sequence **from the R-code bytes alone**, and can a generator
+turn it into a `.p` that recompiles to the same bytes?
+
+### Decoder (`assign_decoder.py`) and generator (`assign_generator.py`)
+
+- Rules come from the four hash-pinned frozen rule files (embedded in `assign_rules.py`; a test
+  re-derives the table from the evidence files and compares). Nothing is re-fitted.
+- The decoder reads bytes only; no source, no manifest. Every statement carries provenance (offset,
+  length, rule, confidence). Anything outside the proven family returns `unknown` with a reason.
+- Recovered from the bytes: the statement count N (four segment sizes and up to four counters must
+  agree on one N), per-statement literal (little-endian int32 in the 32-byte frame stack, fixed frame
+  bytes checked), per-statement variable (id byte stored twice per 112-byte record, id = declaration
+  number + 1), the 12 variable names (NUL-terminated string table after the `TXS` marker), and the two
+  procedure names with their original letter case (NUL-delimited tokens; the normal profile also has
+  `PROC` records, which must agree).
+- Proven domain: N 2..19 (normal) and 1..19 (MIN-SIZE), literals 0..2147483647, exactly 12 declared
+  variables, two procedures, OpenEdge 12.2, one compile path length. A negative literal, `a = a + 1`,
+  N outside the domain, a different tail, a different range set or any other statement shape is refused.
+- The generator sees only the decoded program. A test enforces it by AST (no file access, one import).
+
+### Findings that came out of a smoke compile (before freezing anything)
+
+A smoke run on two cases that are not in any plan found two real differences:
+
+1. The *counters* of the layout rule are source line numbers: the original has one comment line
+   before the first declaration, so a generated source without it was off by exactly one in 13 bytes.
+   The generator now emits one comment line whose content is declared not recoverable.
+2. In MIN-SIZE the mixed-case procedure names are stored (NUL-delimited, around `fixed:text`/`fixed:debug`)
+   next to the upper-cased table entries; the decoder now recovers the case from those tokens.
+
+### Gate (pre-registered before the holdout)
+
+For each profile: every gate case decodes, recompiles and matches the original byte for byte inside
+every verified segment range and in file length, after masking bytes volatile between repeats (inside
+the original pair, the regenerated pair, or any derivation cell); the mask must never cover a decoded
+byte; every control is refused (`a = a + 1`, a negative literal, N = 20 and 24, a variable copy, an
+`IF` statement); every `.r` under the read-only reference corpus (445 files) is refused; truncation is
+refused and random byte flips never raise. Exploratory cases never gate. Time-box: two rounds.
+Compilation only: nothing is executed.
+
+### Round 1 (plan `dbac0727…5ea3`, frozen 19:04)
+
+- MIN-SIZE: **pass**, 0 failed of 16 gated items.
+- normal: **fail**, 1 of 16. All 8 gate cases and every control passed; the failing item was
+  `control:corruption`: a file truncated by one byte (the last padding byte) still decoded.
+  The decoder never verified the file tail. A failure on record, not an inconclusive.
+
+### Round 2 (declared change; plan `db35223a…29a5`, frozen 19:09)
+
+Declared change: a single decoder rule, "the file ends in one non-NUL byte followed by exactly 7 NUL
+bytes (normal) or 1 (MIN-SIZE)", observed in 178 of 178 retained compiles per profile. All gate,
+control and exploratory sources were replaced by fresh ones (a test checks disjointness from the 16
+round-1 source hashes). Because this fix follows an observed failure, a pass is weaker evidence than
+a clean first-round pass and is reported that way.
+
+| Item | normal | MIN-SIZE |
+|---|---|---|
+| 8 gate cases decode and recompile byte-identical in all verified ranges | 8/8 (2219..4727 bytes compared each, 13..17 masked) | 8/8 (1268..3860 compared, 12 masked) |
+| 6 controls refused | 6/6 | 6/6 |
+| reference corpus refused | 445/445 | 445/445 |
+| corruption control (truncations refused, 400 byte flips never raise) | pass | pass |
+
+Result: `status=pass`, 0 failed of 16 gated items in both profiles.
+
+Exploratory (never gating): variable names in non-alphabetical declaration order with different names
+decoded and recompiled identical in both profiles (the id follows declaration order, not alphabetical
+order). `v = literal.` without the `ASSIGN` keyword is refused (it compiles to different sizes).
+
+### Limits
+
+- Family only: `DEFINE VARIABLE x AS INTEGER NO-UNDO` for 12 variables, a first procedure that only
+  returns, a last procedure holding every `ASSIGN`, OpenEdge 12.2, two compile profiles, one source path.
+  Those template parts are assumptions the recompilation tests, not facts read from the bytes.
+- The content of the one leading comment line is not recoverable.
+- This is a functional reconstruction **of one controlled family**, not a general decompiler: no control
+  flow, expressions, other types, tables, parameters, other versions. The product remains an inspector /
+  partial reconstructor; a decoded file is labelled family-validated, never a general class.
+- Normal N = 1 and N = 0 are outside the domain (the counters read other bytes there).
+
+### Evidence (outside git, `Documents\progress-r-evidence`)
+
+| File | SHA-256 |
+|---|---|
+| `recon-plan-v1.json` | `dbac072758e07007cc70dc25719ad2b44617ed647fa732058591e71040e25ea3` |
+| `recon-result-normal-v1.json` | `e9965adbe3665340b3ed6432841be7b6f5169309375d96734e6472b8d11ac21e` |
+| `recon-result-min-size-v1.json` | `33d4626b5d3e2c7c0c6027324bf63d3cb9b219ca10d07145ab7d8b00b952f507` |
+| `recon-plan-v2.json` | `db35223a94a87f3bd71f573d49038d5103de31ecf1fe064d854453e8b0c429a5` |
+| `recon-result-normal-v2.json` | `61b969d26b9f0de42a2d9fd7d64465366a09086ad32eaf41a90674560664b3fa` |
+| `recon-result-min-size-v2.json` | `50ae9d12a24aea980a15bb9628592e9d8f14dca4968741ad2b55914019dd0608` |
+
+Retained originals, generated sources and recompiled R-code are under `recon-holdout-<profile>-v1|v2\raw-artifacts`.
+Reproduce with `--freeze-reconstruction-plan`, `--run-openedge-reconstruction` and
+`--reconstruct-assign-literals R_CODE --output OUT.p` (explicit output, never overwrites, never inside the corpus).
