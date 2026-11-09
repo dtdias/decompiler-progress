@@ -654,3 +654,300 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------------------------
+# Target-record stack
+# --------------------------------------------------------------------------------------------
+
+TARGET_INIT_START = 1800  # synthetic fixed:init offset; the id stack ends 60 bytes into it
+TARGET_STRIDE = 112
+
+
+def _target_file(numbers: list[int], *, tamper: dict | None = None, stride: int = TARGET_STRIDE, id_offset: int = 14) -> bytes:
+    """Synthetic R-code whose statement ids form a contiguous stack across segment boundaries."""
+    data = bytearray(3000)
+    data[:4] = RCODE_MAGIC
+    struct.pack_into("<I", data, 0x38, 64)
+    # text 200..400, debug 400..1600, a 200-byte gap, init 1800..2800: no two range edges coincide.
+    struct.pack_into("<8I", data, 64, 200, 400, TARGET_INIT_START, 200, 200, 1200, 1000, 0)
+    newest = TARGET_INIT_START + 60
+    for index, number in enumerate(numbers, start=1):
+        position = newest - stride * (len(numbers) - index)
+        data[position] = number + 1
+        data[position + id_offset] = number + 1
+    for position, value in (tamper or {}).items():
+        data[position] = value
+    return bytes(data)
+
+
+def _statements(numbers: list[int]) -> list[str]:
+    return [f"ASSIGN sampleVal{number:02d} = {stride.sequence_literal(index)}." for index, number in enumerate(numbers, start=1)]
+
+
+def _target_report(root: Path, phase: str, cases: list[tuple[str, str, list[int]]], *, compile_mode="normal", tamper=None, **file_options) -> Path:
+    directory = root / phase
+    entries, cells = [], {}
+    for case_id, group, numbers in cases:
+        data = _target_file(numbers, tamper=(tamper or {}).get(case_id), **file_options)
+        statements = _statements(numbers)
+        entry = {
+            "case_id": case_id,
+            "group": group,
+            "count": len(numbers),
+            "mode": "targets",
+            "literal": None,
+            "anchor": False,
+            "statements": statements,
+            "source_sha256": sha256(f"{phase}/{case_id}/{statements}".encode()).hexdigest(),
+        }
+        entries.append(entry)
+        runs = []
+        for repeat in (1, 2):
+            path = directory / "raw-artifacts" / case_id / f"repeat-{repeat}" / "program.r"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            runs.append(
+                {
+                    "repeat": repeat,
+                    "source_sha256": entry["source_sha256"],
+                    "artifacts": {
+                        "status": "retained",
+                        "r_code": {"path": path.relative_to(directory).as_posix(), "size": len(data), "sha256": sha256(data).hexdigest()},
+                    },
+                }
+            )
+        cells[case_id] = runs
+    report = {
+        "format": stride.STRIDE_RESULT_FORMAT,
+        "openedge": {"compile_mode": compile_mode, "executable_sha256": CONFIG_SHA, "flags": ["-b"]},
+        "manifest": {"phase": phase, "compile_source": "C:\\x\\program.p", "cases": entries},
+        "cells": cells,
+        "execution": {"scheduled_slots": len(entries) * 2, "accepted_observations": len(entries) * 2, "complete": True},
+    }
+    (directory / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    return directory
+
+
+def _derivation_cases(counts=range(4, 9)) -> list[tuple[str, str, list[int]]]:
+    cases = []
+    for count in counts:
+        cases.append((f"count-sequence-n{count}", stride.COUNT_SEQUENCE, [1] * count))
+        cases.append((f"count-spread-n{count}", stride.COUNT_SPREAD, list(range(1, count + 1))))
+    cases.append(("count-literal-n3", stride.COUNT_LITERAL, [1, 1, 1]))
+    cases.append(("field-x-n3", stride.FIELD, [2, 2, 2]))
+    return cases
+
+
+class TargetSampleTests(unittest.TestCase):
+    def test_statement_variable_numbers_accepts_only_plain_literal_assignments(self) -> None:
+        self.assertEqual([3, 12], stride.statement_variable_numbers(["ASSIGN sampleVal03 = 7.", "ASSIGN sampleVal12 = -2."]))
+        self.assertEqual([], stride.statement_variable_numbers([]))
+        for bad in ("ASSIGN sampleVal01 = sampleVal01 + 1.", "ASSIGN other = 7.", "ASSIGN sampleVal1 = 7."):
+            self.assertIsNone(stride.statement_variable_numbers(["ASSIGN sampleVal01 = 7.", bad]))
+
+    def test_target_holdout_cases_are_fresh_and_cover_the_hard_shapes(self) -> None:
+        cases = stride.CASES_BY_PHASE["holdout-target"]
+        earlier = {
+            stride.stride_source(case)
+            for phase in ("derivation", "holdout", "holdout-round2", "holdout-round3")
+            for case in stride.CASES_BY_PHASE[phase]
+        }
+        self.assertFalse(any(stride.stride_source(case) in earlier for case in cases))
+        self.assertEqual(len(cases), len({stride.stride_source(case) for case in cases}))
+        shapes = {case.case_id: stride.statement_variable_numbers(list(case.statements)) for case in cases}
+        self.assertTrue(all(numbers for numbers in shapes.values()))
+        self.assertTrue(any(len(set(numbers)) == 1 for numbers in shapes.values()))  # one variable repeated
+        self.assertTrue(any(numbers != sorted(numbers) for numbers in shapes.values()))  # a permutation
+        self.assertTrue(any(len(numbers) > 8 for numbers in shapes.values()))  # beyond the spread counts
+        self.assertIn(12, [n for numbers in shapes.values() for n in numbers])
+        self.assertFalse(any(numbers == list(range(1, len(numbers) + 1)) for numbers in shapes.values()))  # never identity
+
+    def test_targets_mode_validates_its_variables(self) -> None:
+        with self.assertRaises(ValueError):
+            StrideCase("x", "g", 2, "sampleVal01", None, "targets", ("sampleVal01",))
+        with self.assertRaises(ValueError):
+            StrideCase("x", "g", 1, "sampleVal01", None, "targets", ("nope",))
+        with self.assertRaises(ValueError):
+            StrideCase("x", "g", 1, "sampleVal01", 1, "literal", ("sampleVal01",))
+        case = StrideCase("x", "g", 2, "sampleVal01", None, "targets", ("sampleVal07", "sampleVal02"))
+        self.assertEqual(
+            (f"ASSIGN sampleVal07 = {stride.sequence_literal(1)}.", f"ASSIGN sampleVal02 = {stride.sequence_literal(2)}."),
+            case.statements,
+        )
+
+
+class TargetRecordTests(unittest.TestCase):
+    def _freeze(self, root: Path, **options) -> tuple[Path, Path, dict]:
+        derivation = _target_report(root, "derivation", _derivation_cases(), **options)
+        report = json.loads((derivation / "report.json").read_text(encoding="utf-8"))
+        analysis = stride.analyze_target_records(report, derivation)
+        analysis_path = root / "analysis.json"
+        analysis_path.write_text(json.dumps(analysis), encoding="utf-8")
+        rule = stride.freeze_target_rule(
+            analysis,
+            analysis_sha256=stride.file_sha256(analysis_path),
+            report_sha256=stride.file_sha256(derivation / "report.json"),
+        )
+        rule_path = root / "rule.json"
+        rule_path.write_text(json.dumps(rule), encoding="utf-8")
+        return derivation, rule_path, analysis
+
+    def test_analysis_rediscovers_stride_offsets_anchor_and_id_encoding(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            _derivation, _rule, analysis = self._freeze(Path(temporary_directory))
+
+            self.assertEqual("complete", analysis["status"], analysis.get("reason"))
+            self.assertEqual(TARGET_STRIDE, analysis["stride"])
+            self.assertEqual([0, 14], analysis["record_offsets"])
+            self.assertEqual({"range_id": "fixed:init", "edge": "start", "relative_offset": 60}, analysis["anchor"])
+            self.assertEqual({"kind": "declaration-number-plus-constant", "constant": 1, "width_bytes": 1}, analysis["id_encoding"])
+            self.assertEqual([4, 5, 6, 7, 8], analysis["discovery_cases"])
+            self.assertEqual(0, analysis["verification"]["inconsistent_bytes"])
+            self.assertGreater(analysis["verification"]["checked_bytes"], 100)
+            self.assertEqual({"count-literal", "count-sequence", "count-spread", "field"}, set(analysis["verification"]["cases_by_group"]))
+            # Every alternative anchor is a different edge that lands on the same file position.
+            newest = TARGET_INIT_START + 60
+            starts = {"fixed:text": 200, "fixed:debug": 400, "fixed:init": TARGET_INIT_START}
+            ends = {"fixed:text": 400, "fixed:debug": 1600, "fixed:init": 2800}
+            for alternative in analysis["anchor_alternatives"]:
+                edge = (starts if alternative["edge"] == "start" else ends)[alternative["range_id"]]
+                self.assertEqual(newest, edge + alternative["relative_offset"])
+
+    def test_analysis_is_inconclusive_without_enough_spread_cases_or_with_a_broken_stack(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            few = _target_report(root, "derivation", _derivation_cases(range(4, 6)))
+            report = json.loads((few / "report.json").read_text(encoding="utf-8"))
+            analysis = stride.analyze_target_records(report, few)
+            self.assertEqual("inconclusive", analysis["status"])
+            self.assertIn("three spread cases", analysis["reason"])
+
+            broken = _target_report(root, "broken", _derivation_cases(), tamper={"count-spread-n6": {TARGET_INIT_START + 60 - TARGET_STRIDE * 2: 0x55}})
+            report = json.loads((broken / "report.json").read_text(encoding="utf-8"))
+            report["manifest"]["phase"] = "derivation"  # the helper names the phase after the directory
+            analysis = stride.analyze_target_records(report, broken)
+            self.assertEqual("inconclusive", analysis["status"])
+
+            holdout = _target_report(root, "holdout-target", [("target-a", "target", [3, 1, 2])])
+            report = json.loads((holdout / "report.json").read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ValueError, "derivation stride report"):
+                stride.analyze_target_records(report, holdout)
+
+    def test_a_wrong_id_constant_in_one_derivation_case_blocks_the_freeze(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            newest = TARGET_INIT_START + 60
+            tamper = {"field-x-n3": {newest: 99}}
+            derivation = _target_report(root, "derivation", _derivation_cases(), tamper=tamper)
+            report = json.loads((derivation / "report.json").read_text(encoding="utf-8"))
+            analysis = stride.analyze_target_records(report, derivation)
+            self.assertEqual("inconclusive", analysis["status"])
+            self.assertGreater(analysis["verification"]["inconsistent_bytes"], 0)
+            with self.assertRaises(ValueError):
+                stride.freeze_target_rule(analysis, analysis_sha256="1" * 64, report_sha256="2" * 64)
+
+    def test_holdout_passes_on_permutations_and_repeats_and_fails_on_a_wrong_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            derivation, rule_path, _analysis = self._freeze(root)
+            cases = [
+                ("target-perm-n3", "target", [3, 1, 2]),
+                ("target-perm-n9", "target", [5, 2, 9, 1, 7, 3, 8, 4, 6]),
+                ("target-repeat-n10", "target", [4, 4, 9, 4, 2, 9, 2, 4, 12, 12]),
+                ("target-single-n11", "target", [12] * 11),
+            ]
+            holdout = _target_report(root, "holdout-target", cases)
+            good = stride.validate_target_holdout(
+                rule_path, derivation / "report.json", derivation, holdout / "report.json", holdout,
+                rule_sha256=stride.file_sha256(rule_path),
+            )
+            self.assertEqual("pass", good["status"], good["errors"] or [i for i in good["items"] if i["status"] != "pass"])
+            self.assertEqual((8, 0), (good["gated_items"], good["failed_items"]))
+
+            position = TARGET_INIT_START + 60 - TARGET_STRIDE * 4 + 14  # second field of statement 6 of the n10 case
+            wrong = _target_report(root, "wrong", cases, tamper={"target-repeat-n10": {position: 0x20}})
+            report = json.loads((wrong / "report.json").read_text(encoding="utf-8"))
+            report["manifest"]["phase"] = "holdout-target"
+            (wrong / "report.json").write_text(json.dumps(report), encoding="utf-8")
+            failed = stride.validate_target_holdout(rule_path, derivation / "report.json", derivation, wrong / "report.json", wrong)
+            self.assertEqual("fail", failed["status"])
+            bad = [item for item in failed["items"] if item["status"] == "fail"]
+            self.assertEqual(["target:target-repeat-n10"], [item["item"] for item in bad])
+            self.assertEqual(6, bad[0]["mismatches"][0]["statement"])
+
+    def test_holdout_refuses_a_different_stride_or_id_offset_than_the_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            derivation, rule_path, _analysis = self._freeze(root)
+            for name, options in (("stride", {"stride": 120}), ("offset", {"id_offset": 15})):
+                holdout = _target_report(root, f"holdout-{name}", [("target-a", "target", [5, 2, 9, 1, 7])], **options)
+                report = json.loads((holdout / "report.json").read_text(encoding="utf-8"))
+                report["manifest"]["phase"] = "holdout-target"
+                (holdout / "report.json").write_text(json.dumps(report), encoding="utf-8")
+                result = stride.validate_target_holdout(rule_path, derivation / "report.json", derivation, holdout / "report.json", holdout)
+                self.assertEqual("fail", result["status"], name)
+
+    def test_holdout_integrity_failures_are_inconclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            derivation, rule_path, _analysis = self._freeze(root)
+
+            def validate(directory: Path, **keyword):
+                return stride.validate_target_holdout(rule_path, derivation / "report.json", derivation, directory / "report.json", directory, **keyword)
+
+            def build(name: str, change=None, cases=None) -> Path:
+                directory = _target_report(root, name, cases or [("target-a", "target", [3, 1, 2])])
+                report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
+                report["manifest"]["phase"] = "holdout-target"
+                if change:
+                    change(report)
+                (directory / "report.json").write_text(json.dumps(report), encoding="utf-8")
+                return directory
+
+            self.assertEqual("pass", validate(build("ok"))["status"])
+            self.assertIn("SHA-256 differs", validate(build("hash"), rule_sha256="0" * 64)["errors"][0])
+            self.assertIn("profile or source path", validate(build("profile", lambda r: r["openedge"].update({"compile_mode": "min-size"})))["errors"][0])
+            self.assertIn("profile or source path", validate(build("path", lambda r: r["manifest"].update({"compile_source": "D:\\x\\program.p"})))["errors"][0])
+            derivation_hash = json.loads((derivation / "report.json").read_text(encoding="utf-8"))["manifest"]["cases"][0]["source_sha256"]
+            self.assertIn("reuses a derivation source", validate(build("reuse", lambda r: r["manifest"]["cases"][0].update({"source_sha256": derivation_hash})))["errors"][0])
+            self.assertEqual("inconclusive", validate(build("partial", lambda r: r["execution"].update({"complete": False})))["status"])
+            wrong_phase = build("phase", lambda r: r["manifest"].update({"phase": "holdout"}))
+            self.assertIn("holdout-target", validate(wrong_phase)["errors"][0])
+
+            tampered = derivation / "report.json"
+            report = json.loads(tampered.read_text(encoding="utf-8"))
+            report["manifest"]["extra"] = 1
+            tampered.write_text(json.dumps(report), encoding="utf-8")
+            self.assertIn("derivation report differs", validate(build("late"))["errors"][0])
+
+    def test_target_cli_round_trip_and_no_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            derivation = _target_report(root, "derivation", _derivation_cases())
+            holdout = _target_report(root, "holdout-target", [("target-a", "target", [3, 1, 2]), ("target-b", "target", [12, 12, 5, 1])])
+            analysis, rule, validation = root / "out" / "a.json", root / "out" / "r.json", root / "out" / "v.json"
+            corpus = ["--corpus", str(root / "corpus")]
+
+            def run(*arguments: str) -> int:
+                with patch.object(sys, "argv", ["progress-decompiler", *arguments, *corpus]):
+                    return cli.main()
+
+            self.assertEqual(0, run("--analyze-opcode-target-records", str(derivation / "report.json"), "--output", str(analysis)))
+            self.assertEqual(
+                0,
+                run("--freeze-opcode-target-rule", str(analysis), "--stride-report", str(derivation / "report.json"), "--output", str(rule)),
+            )
+            self.assertEqual(
+                0,
+                run(
+                    "--validate-opcode-target-holdout", str(holdout / "report.json"),
+                    "--stride-rule", str(rule), "--stride-rule-sha256", stride.file_sha256(rule),
+                    "--stride-derivation-report", str(derivation / "report.json"), "--output", str(validation),
+                ),
+            )
+            self.assertEqual("pass", json.loads(validation.read_text(encoding="utf-8"))["status"])
+            with self.assertRaises(SystemExit):
+                run("--analyze-opcode-target-records", str(derivation / "report.json"), "--output", str(analysis))
+            with self.assertRaises(SystemExit):
+                run("--freeze-opcode-target-rule", str(analysis), "--output", str(root / "out" / "x.json"))
