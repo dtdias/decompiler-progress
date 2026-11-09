@@ -14,7 +14,29 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50 a #60.
-- Suíte: `233/233` testes aprovados; `git diff --check` limpo.
+- Suíte: `275` testes aprovados (1 opt-in PowerShell ignorado), cinco rodadas
+  completas limpas; `compileall` e `git diff --check` limpos.
+
+### Fase 1 — fechamento em stage/1-mvp-desktop-closeout (2026-11-09)
+
+- [x] `--self-test INPUT.r OUTPUT_DIR` headless no `.exe`: inspeciona, valida JSON
+      e `.p` CP850, nunca sobrescreve, grava `self-test.json` (exit 0/2/64).
+- [x] Release regenerado: instalador 47.428.547 bytes, SHA-256
+      `8b3e7dc62b18d0b7517a71930b628069899a49f77c52577fdbad36e386dd0b11`.
+- [x] Homologação em Windows Sandbox limpo (Windows 11 Enterprise 26100, sem
+      Python, rede desligada): instalar, `--self-test`, abrir GUI, desinstalar,
+      diretório removido; validador exit 0. Evidência durável em
+      `Documents\progress-r-evidence\phase1-homologation-20261109\`;
+      `homologation.json` SHA-256
+      `7401f57b611c203d6981b635f79dc2cf407b046eea8c1ae12e6d45b3c5232ff9`.
+- [x] Matriz RF-01..08 e RF-16 com testes nomeados em
+      `docs/phase-1-verification.md`; 8 testes de aceite novos.
+- Lacunas registradas: `.p` com LF (CRLF configurável do PRD não implementado);
+  uma imagem de Windows (sem Windows 10, sem CI); executável não assinado;
+  cancelamento dentro de uma etapa; teste que lança `powershell` deixava a suíte
+  intermitente (8/13 com, 0/22 sem; mecanismo não identificado) e virou opt-in.
+- Decoder, IR, opcode e `.p` funcional continuam bloqueados; produto segue
+  `inspector/partial reconstructor`.
 
 ### Plano decidido em 2026-11-09
 
@@ -22,9 +44,8 @@ Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em para
 
 - Etapa 0: sincronizar este documento; branch `stage/0-assign-path-admission`
   não existe mais, local nem remota (confirmado por `git ls-remote`).
-- Etapa 1 (`stage/1-mvp-desktop-closeout`): Inno Setup regenerado, instalação e
-  desinstalação em Windows limpo (Windows Sandbox), mapa RF-01..08 e RF-16 para
-  testes em `docs/phase-1-verification.md`. Gate para promover `dev` a `main`.
+- Etapa 1 (`stage/1-mvp-desktop-closeout`): concluída acima (instalador
+  regenerado, Windows Sandbox aprovado, mapa RF). Gate para promover `dev` a `main`.
 - Etapa 2 (`stage/2-opcode-stride`): N cópias (1..8) de statement idêntico em
   procedure fixa, perfis normal e MIN-SIZE, path/`PROPATH` controlados; medir
   largura `k` por regressão de `directory:43`, diff N vs N+1, séries de campo
