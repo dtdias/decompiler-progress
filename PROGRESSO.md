@@ -1,6 +1,6 @@
 # Progresso — Progress R-Code Decompiler
 
-Atualizado: 2026-11-04.
+Atualizado: 2026-11-09.
 Documento de continuidade para Build com GPT Luna.
 Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
@@ -8,13 +8,34 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 - Produto atual: inspetor estrutural de R-code com recuperação textual documental em `.p` CP850.
 - Descompilação funcional ainda não demonstrada.
-- Integração anterior: `dev`; branch de trabalho atual: `stage/1-text-recovery`.
+- Integração: `dev` (PR #60, `stage/1-text-recovery`, integrado). `main` está
+  135 commits atrás de `dev`; promoção só após o gate da Fase 1.
 - Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
-- PRs recentes integrados: #50, #51, #52, #53 e #54.
-- Suíte anterior: `190/190` testes aprovados; contrato de admissão coberto.
-- Suíte desta etapa: `233/233` testes aprovados; `git diff --check` limpo.
+- PRs recentes integrados: #50 a #60.
+- Suíte: `233/233` testes aprovados; `git diff --check` limpo.
+
+### Plano decidido em 2026-11-09
+
+Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em paralelo.
+
+- Etapa 0: sincronizar este documento; branch `stage/0-assign-path-admission`
+  removida localmente. Remoção remota pendente: `git push origin --delete`
+  retornou `Repository not found` (`gh` autenticado como `Hashinfo-Dev`, repo em
+  `dtdias`).
+- Etapa 1 (`stage/1-mvp-desktop-closeout`): Inno Setup regenerado, instalação e
+  desinstalação em Windows limpo (Windows Sandbox), mapa RF-01..08 e RF-16 para
+  testes em `docs/phase-1-verification.md`. Gate para promover `dev` a `main`.
+- Etapa 2 (`stage/2-opcode-stride`): N cópias (1..8) de statement idêntico em
+  procedure fixa, perfis normal e MIN-SIZE, path/`PROPATH` controlados; medir
+  largura `k` por regressão de `directory:43`, diff N vs N+1, séries de campo
+  (alvo e literal); congelar `k`, layout e hash; holdout N=11 e variável nova.
+  Time-box: 2 rodadas. Sem `k` estável e holdout `pass`, registrar bloqueio e
+  manter o produto como inspetor (foco Fase 4).
+- Etapa 3: Ghidra headless local só sobre `0x00a130f0`, estático, sem executar
+  o alvo, timeout maior. Depuração dinâmica não autorizada.
+- Etapa 4 (reconstrução mínima) só se a etapa 2 passar.
 - `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
   EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
 - compileall e git diff --check aprovados.
