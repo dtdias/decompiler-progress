@@ -28,7 +28,7 @@ SOURCE_STEM = "program"
 REPEATS = 2
 DECLARED_VARIABLES = tuple(f"sampleVal{index:02d}" for index in range(1, 13))
 DEFAULT_TARGET = DECLARED_VARIABLES[0]
-PHASES = ("derivation", "holdout", "holdout-round2")
+PHASES = ("derivation", "holdout", "holdout-round2", "holdout-round3")
 
 _FIXED_CONTROL = (
     "PROCEDURE FixedExperimentControl:\r\n"
@@ -174,9 +174,37 @@ ROUND2_CASES = (
     _field_case(DECLARED_VARIABLES[0], 2000000011),
     _field_case(DECLARED_VARIABLES[0], 16777216),
 )
-ANCHOR_CASE_IDS = {"derivation": frozenset(), "holdout": frozenset(), "holdout-round2": frozenset({ROUND2_ANCHOR_ID})}
+# Round 3 (declared change, after round 2 passed MIN-SIZE 3/3 and normal 2/3): the field gate keeps
+# round 2's rules and additionally ignores range-relative positions that were volatile in ANY
+# derivation cell (pointer-like fields whose repeats can agree by chance). Rules are untouched. All
+# counts and literals are new: counts 18/19 for the gated groups and three fresh field literals. The
+# validator refuses the mask if it ever covers a literal slot. Because this fix follows an observed
+# failure, a pass is weaker evidence than a pre-declared one and is reported that way.
+ROUND3_COUNTS = (18, 19)
+ROUND3_CASES = (
+    StrideCase(ROUND2_ANCHOR_ID, COUNT_LITERAL, 3, DEFAULT_TARGET, LITERAL_BASELINE, "literal"),
+    *_count_cases(COUNT_INCREMENT, ROUND3_COUNTS, None, mode="increment"),
+    *_count_cases(COUNT_LITERAL, ROUND3_COUNTS, LITERAL_BASELINE, mode="literal"),
+    *_count_cases(COUNT_SEQUENCE, ROUND3_COUNTS, None, mode="sequence"),
+    _field_case(DEFAULT_TARGET, 777777777),
+    _field_case(DEFAULT_TARGET, 1000),
+    _field_case(DEFAULT_TARGET, 65535),
+)
+ANCHOR_CASE_IDS = {
+    "derivation": frozenset(),
+    "holdout": frozenset(),
+    "holdout-round2": frozenset({ROUND2_ANCHOR_ID}),
+    "holdout-round3": frozenset({ROUND2_ANCHOR_ID}),
+}
 
-CASES_BY_PHASE = {"derivation": DERIVATION_CASES, "holdout": HOLDOUT_CASES, "holdout-round2": ROUND2_CASES}
+CASES_BY_PHASE = {
+    "derivation": DERIVATION_CASES,
+    "holdout": HOLDOUT_CASES,
+    "holdout-round2": ROUND2_CASES,
+    "holdout-round3": ROUND3_CASES,
+}
+SAME_SESSION_PHASES = frozenset({"holdout-round2", "holdout-round3"})
+HOLDOUT_PHASES = frozenset({"holdout", "holdout-round2", "holdout-round3"})
 
 
 def _source_sha256(source: str) -> str:
@@ -950,7 +978,30 @@ def _inside_ranges(cell: Cell, position: int) -> bool:
     return _containing_range(cell, position) is not None
 
 
-def _field_item(rule: dict, entry: dict, cell: Cell, baseline: Cell, *, ranges_only: bool = False) -> dict[str, object]:
+def derivation_volatile_mask(derivation: dict[str, Cell]) -> frozenset[tuple[str, int]]:
+    """Range-relative positions that differed between the two repeats of ANY derivation case."""
+    mask: set[tuple[str, int]] = set()
+    for cell in derivation.values():
+        for position in cell.volatile:
+            located = _containing_range(cell, position)
+            if located is not None:
+                mask.add(located)
+    return frozenset(mask)
+
+
+def _masked(cell: Cell, position: int, mask: frozenset[tuple[str, int]]) -> bool:
+    return _containing_range(cell, position) in mask
+
+
+def _field_item(
+    rule: dict,
+    entry: dict,
+    cell: Cell,
+    baseline: Cell,
+    *,
+    ranges_only: bool = False,
+    mask: frozenset[tuple[str, int]] | None = None,
+) -> dict[str, object]:
     """New literal: only the literal slots may differ from the lit7 baseline.
 
     ``ranges_only`` restricts the comparison to bytes inside verified segment ranges of both cells
@@ -971,6 +1022,17 @@ def _field_item(rule: dict, entry: dict, cell: Cell, baseline: Cell, *, ranges_o
         for offset in range(4)
         if le32(literal)[offset] != le32(LITERAL_BASELINE)[offset]
     }
+    if mask:
+        # A mask is only admissible if it can never hide a literal slot: otherwise a wrong literal
+        # could pass. Checked per case, on every slot byte, in both cells.
+        covered = [
+            slot + offset
+            for slot in slots
+            for offset in range(4)
+            if _masked(cell, slot + offset, mask) or _masked(baseline, slot + offset, mask)
+        ]
+        if covered:
+            return _item(item_id, "fail", reason="derivation-volatile mask covers a literal slot", covered=covered[:10])
     observed_changes = {
         position
         for position in range(len(cell.file))
@@ -978,14 +1040,19 @@ def _field_item(rule: dict, entry: dict, cell: Cell, baseline: Cell, *, ranges_o
         and position not in cell.volatile
         and position not in baseline.volatile
         and (not ranges_only or (_inside_ranges(cell, position) and _inside_ranges(baseline, position)))
+        and not (mask and (_masked(cell, position, mask) or _masked(baseline, position, mask)))
     }
     slot_ok = all(cell.file[slot : slot + 4] == le32(literal) for slot in slots)
     status = "pass" if slot_ok and observed_changes == expected_changes else "fail"
+    scope = "verified-ranges" if ranges_only else "whole-file"
+    if mask:
+        scope += "+derivation-volatile-mask"
     return _item(
         item_id,
         status,
         literal=literal,
-        scope="verified-ranges" if ranges_only else "whole-file",
+        scope=scope,
+        mask_positions=len(mask) if mask else 0,
         slot_encoding_ok=slot_ok,
         unexpected_changes=sorted(observed_changes - expected_changes)[:10],
         missing_changes=sorted(expected_changes - observed_changes)[:10],
@@ -1063,7 +1130,7 @@ def validate_stride_holdout(
     if file_sha256(derivation_report_path) != rule["derivation"]["report_sha256"]:
         return inconclusive("derivation report differs from the one the rule was frozen from")
     phase = holdout_report.get("manifest", {}).get("phase")
-    if holdout_report.get("format") != STRIDE_RESULT_FORMAT or phase not in {"holdout", "holdout-round2"}:
+    if holdout_report.get("format") != STRIDE_RESULT_FORMAT or phase not in HOLDOUT_PHASES:
         return inconclusive("a holdout stride report is required")
     result["phase"] = phase
     profile = rule["profile"]
@@ -1094,9 +1161,10 @@ def validate_stride_holdout(
 
     exploratory = set(rule["exploratory_case_ids"])
     items: list[dict[str, object]] = []
-    round2 = phase == "holdout-round2"
-    # Round 2 compares against the same-session anchor; round 1 used the derivation cell.
-    baseline = holdout_cells.get(ROUND2_ANCHOR_ID) if round2 else derivation_cells.get(f"{COUNT_LITERAL}-n3")
+    same_session = phase in SAME_SESSION_PHASES
+    mask = derivation_volatile_mask(derivation_cells) if phase == "holdout-round3" else None
+    # Rounds 2 and 3 compare against the same-session anchor; round 1 used the derivation cell.
+    baseline = holdout_cells.get(ROUND2_ANCHOR_ID) if same_session else derivation_cells.get(f"{COUNT_LITERAL}-n3")
     for case_id, entry in entries.items():
         if case_id in exploratory or entry.get("anchor"):
             continue
@@ -1111,7 +1179,7 @@ def validate_stride_holdout(
         if entry["group"] == FIELD:
             if baseline is None:
                 return inconclusive("the lit7 baseline for the field gate is missing")
-            items.append(_field_item(rule, entry, cell, baseline, ranges_only=round2))
+            items.append(_field_item(rule, entry, cell, baseline, ranges_only=same_session, mask=mask))
     exploratory_items = _exploratory_items(rule, entries, holdout_cells, derivation_cells)
     failed = [item for item in items if item["status"] != "pass"]
     result.update(
