@@ -21,9 +21,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em paralelo.
 
 - Etapa 0: sincronizar este documento; branch `stage/0-assign-path-admission`
-  removida localmente. Remoção remota pendente: `git push origin --delete`
-  retornou `Repository not found` (`gh` autenticado como `Hashinfo-Dev`, repo em
-  `dtdias`).
+  não existe mais, local nem remota (confirmado por `git ls-remote`).
 - Etapa 1 (`stage/1-mvp-desktop-closeout`): Inno Setup regenerado, instalação e
   desinstalação em Windows limpo (Windows Sandbox), mapa RF-01..08 e RF-16 para
   testes em `docs/phase-1-verification.md`. Gate para promover `dev` a `main`.
