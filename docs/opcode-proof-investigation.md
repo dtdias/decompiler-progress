@@ -639,3 +639,142 @@ This strengthens provenance of retained occurrences only. It still does not
 establish literal-pool boundaries, instruction boundaries, opcode decoding,
 operand semantics, procedure-body recovery, or functional decompilation. The
 decoder/IR gate remains blocked.
+
+
+## Opcode Stride Matrix (stage 2)
+
+Stage 2 replaced the earlier A/B differential matrices with a direct question: how do the R-code
+bytes change as N identical `ASSIGN` statements are added, and where does each statement's literal
+live? Everything below is controlled-sample byte evidence in one profile (OpenEdge 12.2
+`_progres.exe`, flags `-b -cpinternal IBM850 -cpstream IBM850`); no R-code was executed.
+
+### Design
+
+- `ASSIGN sampleVal01 = <integer literal>.` repeated N times in one procedure, behind a fixed
+  control procedure, with 12 declared variables in every source. Only the statement list varies.
+- Groups: `count-increment` (`a = a + 1`, N 0..14), `count-literal` (`a = 7`, N 1..14),
+  `count-sequence` (statement j assigns a distinct literal `0x01234567 + j * 0x01010101`, N 1..14),
+  `count-spread` (statement j targets variable j, N 2..8), plus a `field` group (N = 3, one literal
+  or target at a time).
+- One compile path (`...\Temp\progress-r-stride-compile\program.p`) and one `PROPATH` for every case
+  and both phases; process working directories are isolated per attempt; every case is compiled
+  twice. Normal and `MIN-SIZE` are separate profiles with separate rules.
+- Derivation: 56 cases x 2 repeats = 112 compilations per profile, 112/112 accepted.
+- Holdout (round 1): counts 16 and 17 for increment, literal and sequence (everything derived was
+  at N <= 14), literals `4660` and `1450744508` never seen in derivation, plus exploratory cases
+  (negative literal, a new target variable, spread ids). 24/24 compilations per profile.
+- Disjointness: no holdout source equals a derivation source (enforced in code and tests). The only
+  deliberate repeat is the round-2 anchor.
+
+### What derivation showed (both profiles)
+
+- **Statement frames form one contiguous stack of 32-byte frames in file coordinates.** The literal
+  of the statement of age `t` (newest = 0) sits at `A - 32 * t`, stored as a little-endian signed
+  32-bit integer. The segment labels (`directory:1`, `directory:43`, `fixed:debug`) only say where
+  a frame falls; the stack crosses segment boundaries (so a frame can straddle two segments).
+  Anchor `A`: `directory:1` offset 79 in the normal profile, `directory:43` offset 255 in `MIN-SIZE`.
+  Located for every N from 2 to 14 in both profiles.
+- Literal widths seen in the `field` group: `1`, `255`, `256` (`00 01`), `23130` (`5a 5a`),
+  `305419896` (`78 56 34 12`) all occupy the same 4-byte slot.
+- The 32-byte window ending 17 bytes after the literal has invariant zero bytes plus `04 04` at
+  offsets 9 and 10 for literal assignments (identical in both profiles). `a = a + 1` produces
+  different frames. These are candidate bytes, not an opcode claim.
+- Segment growth per statement (exact over N 0..14): `directory:1` +112, `fixed:debug` +32 for a
+  literal assignment and +72 for `a = a + 1`, `directory:43` constant (320), `fixed:text`
+  constant; normal `fixed:init` grows +8 every second statement; whole file +144 (`MIN-SIZE`) or
+  alternating +144/+152 (normal) per literal statement.
+- A single byte whose value is exactly `N + 18` (normal `directory:1` offset 487, `MIN-SIZE`
+  `directory:1` offset 343, plus three more in normal `fixed:init`). The constant matches the
+  source line number of `END PROCEDURE`, which is a hypothesis only; it has not been tested by
+  shifting the source lines.
+- The target variable id (declaration index + 1) is stored in 112-byte records, at `+0` and `+14`
+  within the record: for statements `1..N-3` in normal `directory:1` at `643 + 112 * (j - 1)`, and
+  for the newest statement in normal `fixed:init` at 60/74. The ids of the two statements before
+  the newest were **not located**. Four-byte fields at `directory:1` 207..210 and 527..530 and
+  `fixed:debug` 39..42 change on every compilation (pointer-like) and are masked.
+- Outside every verified range the file carries compile-time metadata that differs between
+  sessions: the header timestamp (`[4,8)`), a two-byte checksum-like value (offsets 581/582 and
+  3786/3787 in the normal profile), and a 32-byte high-entropy block (751..782).
+
+### Frozen rule and holdout
+
+Rules were frozen from derivation only and hashed before any holdout was compiled:
+
+- normal: `03dec0d17e12edcca87e19d4491ea7b32d9055f13f1e7e8229d6f9eb398b8932`
+- MIN-SIZE: `35225d4c9cd74d8af72caff89f63340b4869c1705f9e8f54817219319dc5bd12`
+
+Each rule states, per profile: exact predicted sizes for every range and the whole file
+(linear, constant, or periodic models), the frame stack (stride, anchor, literal encoding), the
+invariant frame bytes, and the exact counters. Target-id records are not part of the gate.
+
+Round 1 (held-out counts 16, 17 and literals 4660, 1450744508):
+
+| Item | normal | MIN-SIZE |
+|---|---|---|
+| range and file sizes for N = 16, 17 (increment, literal, sequence) | 36/36 | 30/30 |
+| every literal of N = 16, 17 at the predicted stack position | 4/4 | 4/4 |
+| invariant frame bytes | 4/4 | 4/4 |
+| counters | 8/8 | 2/2 |
+| new literal changes only its slots | **0/2** | **0/2** |
+
+Result: `status=fail`. The new literals did land exactly in the predicted slots (`slot_encoding_ok`
+true), but the field gate compared the whole file against a baseline compiled in another session,
+and the file header differs by compile-time metadata (timestamp +146 s, the checksum-like pair,
+the 32-byte block). The gate was mis-specified; the rule was not contradicted inside any segment.
+
+Round 2 (the single change declared for the second and last time-boxed round: the field gate
+compares only bytes inside verified ranges, against an anchor compiled in the same session, with
+fresh literals `31337`, `2000000011`, `16777216`; rule files unchanged):
+
+| Profile | Result |
+|---|---|
+| MIN-SIZE | pass, 3/3 |
+| normal | 2/3: `2000000011` fails on `directory:1` offsets 210 and 530 |
+
+Those two offsets are the fourth byte of the volatile pointer-like fields. They were volatile in
+36 and 30 of the 56 derivation cells, but in this run both repeats happened to agree there, so the
+per-case repeat mask did not cover them.
+
+Post-hoc diagnostic, not a gate: masking every range-relative position that was volatile in any
+derivation cell makes the round-2 normal field items pass 3/3 (MIN-SIZE stays 3/3).
+
+### Status
+
+- The 2-round time-box is used. Round 1 failed its field gate by design, round 2 passed in one
+  profile and failed one of three items in the other. By the protocol this is **not a clean
+  pass**. The post-hoc diagnostic suggests the failure is a validator masking weakness, but a
+  third round has not been run and needs an explicit decision.
+- What the data supports, with the caveats above: sizes, the frame stack, literal slot
+  encoding, the invariant frame bytes and exact counters held on counts and literals never seen
+  in derivation, in both profiles.
+- What it does not support: instruction boundaries as an interpreter sees them, the meaning of any
+  byte, the target operand of every statement, expression forms (`a = a + 1`), other statement
+  kinds, control flow, other versions, or any functional reconstruction. The decoder/IR gate
+  remains blocked and the product remains an inspector/partial reconstructor.
+
+### Evidence (outside git, `C:\Users\daniel_trajano\Documents\progress-r-evidence`)
+
+| File | SHA-256 |
+|---|---|
+| `stride-derivation-normal-v1\report.json` | `080076b50e99666c5f5b4bf4d0ba082adc5596fc3379f41c7744c83a24e0e780` |
+| `stride-derivation-normal-v1\analysis.json` | `9f410a086db6f8904fe023dba8c23f2866e92495103f2ca2431aa12dba697de7` |
+| `stride-derivation-min-size-v1\report.json` | `27f554d80e46b2c137814014d0f15e10a6740048929a8eb1dfeb06496a83a58d` |
+| `stride-derivation-min-size-v1\analysis.json` | `e406e223941476f45d2146afaa1a4005ded7db3debd7ff36471bb6b6063afdf5` |
+| `stride-rule-normal-v1.json` | `03dec0d17e12edcca87e19d4491ea7b32d9055f13f1e7e8229d6f9eb398b8932` |
+| `stride-rule-min-size-v1.json` | `35225d4c9cd74d8af72caff89f63340b4869c1705f9e8f54817219319dc5bd12` |
+| `stride-holdout-normal-v1\report.json` | `6cfe3945e8de50a11ffb163aa88d84b13547338b902d4bc54047d70a929a7a59` |
+| `stride-holdout-min-size-v1\report.json` | `1bfba77ee6ca1d69563085384630ecdad3891f99fcafe8aab340daa96bd54453` |
+| `stride-validation-normal-v1.json` | `ece22a96cc803ec4fe93c233f2cbaec7e215ab79f9dc3c3576f32c7379a72beb` |
+| `stride-validation-min-size-v1.json` | `2c603d1113818c4cf90abe96f318a4850361cb5961a7f7b885be5be9debf5605` |
+| `stride-holdout-round2-normal-v1\report.json` | `8494c733866f5ca02a495a3a96c1cb6ac4d3818d62b66668293cc732977d2a2b` |
+| `stride-holdout-round2-min-size-v1\report.json` | `0e4d64d6bab44bb3572158bd804d1b475e0121050b5610a2f125a03a0d0a8b28` |
+| `stride-validation-round2-normal-v1.json` | `fa9fd8f66dff6df0481d58ea988687f9949219b39bd670589bdec702a2c9b671` |
+| `stride-validation-round2-min-size-v1.json` | `e29b6aeb7b4e1ed809eef9e6b84872b5ee3bad0a497e1468ad08bfea92410450` |
+
+Reproduce: `--run-openedge-opcode-stride <dir> --stride-phase <phase> --stride-compile-directory <dir>`,
+`--analyze-opcode-stride`, `--freeze-opcode-stride-rule`, `--validate-opcode-stride-holdout`
+(all require an explicit `--output` and refuse to overwrite). Re-running the CLI on the stored
+reports reproduces the stored analyses exactly and the stored validations (round 1 differs only by a
+`phase` key added afterwards). Several exploratory probe compilations (N 9..14, target placement)
+informed the design before the rule was frozen; they were derivation-side and are not in the
+holdout, whose counts (16, 17) and literals were never compiled before the rule was frozen.

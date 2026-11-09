@@ -14,8 +14,42 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50 a #60.
-- Suíte: `275` testes aprovados (1 opt-in PowerShell ignorado), cinco rodadas
+- Suíte: `305` testes aprovados (1 opt-in PowerShell ignorado), duas rodadas
   completas limpas; `compileall` e `git diff --check` limpos.
+- Branch de trabalho: `stage/2-opcode-stride` (a partir de `dev` com o PR #62).
+
+### Etapa 2 — experimento de stride (2026-11-09)
+
+Pergunta: como os bytes do R-code crescem com N statements `ASSIGN` idênticos e onde
+fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
+
+- [x] Matriz: 56 casos na derivação (N até 14), 12 no holdout (N = 16, 17 e
+      literais inéditos); um só caminho de compilação e `PROPATH`; 112/112 e
+      24/24 compilações aceitas por perfil. Nenhum R-code executado.
+- [x] Derivação (ambos os perfis): os literais formam uma pilha **contígua de
+      frames de 32 bytes** em coordenadas de arquivo, literal como int32 little-
+      endian em `A - 32*t` (`A`: `directory:1`+79 normal, `directory:43`+255
+      `MIN-SIZE`); bytes invariantes `04 04` nos offsets 9–10 da janela; modelos
+      exatos de crescimento por segmento; contadores `N+18`.
+- [x] Regra congelada antes do holdout: normal
+      `03dec0d17e12edcca87e19d4491ea7b32d9055f13f1e7e8229d6f9eb398b8932`,
+      `MIN-SIZE` `35225d4c9cd74d8af72caff89f63340b4869c1705f9e8f54817219319dc5bd12`.
+- Holdout rodada 1: tamanhos 36/36 e 30/30, pilha de literais 4/4, template 4/4,
+  contadores 8/8 e 2/2; **gate de campo 0/2 nos dois perfis** (comparava o arquivo
+  inteiro com baseline de outra sessão; cabeçalho tem timestamp, par checksum-like
+  e 32 bytes de alta entropia). Resultado oficial: `fail`.
+- Holdout rodada 2 (única mudança declarada: campo só em ranges verificados, com
+  âncora da mesma sessão e literais novos; regra intacta): `MIN-SIZE` pass 3/3,
+  normal 2/3 (`2000000011` muda `directory:1` 210 e 530, 4º byte de campos
+  voláteis que as duas repetições não marcaram por acaso).
+- Diagnóstico pós-hoc (não é gate): com máscara de voláteis unida da derivação,
+  a rodada 2 passaria 3/3 nos dois perfis.
+- **Time-box de 2 rodadas esgotado sem pass limpo.** Terceira rodada exige decisão
+  explícita. Evidência em `Documents\progress-r-evidence\stride-*` (hashes em
+  `docs/opcode-proof-investigation.md`).
+- Não provado: alvo (variável) de todos os statements (ids dos dois anteriores ao
+  mais recente não localizados), `a = a + 1`, outros comandos, fluxo, outras
+  versões. Decoder, IR e `.p` funcional continuam bloqueados.
 
 ### Fase 1 — fechamento em stage/1-mvp-desktop-closeout (2026-11-09)
 
@@ -200,6 +234,10 @@ Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em para
 
 Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
 `inspector/partial reconstructor`; decoder gate continua bloqueado.
+Etapa 2 (2026-11-09): há regra de layout validada em holdout em quase todos os
+itens (pilha de frames de 32 bytes, literal int32), mas o protocolo de 2 rodadas
+não fechou com pass limpo e o alvo dos statements está incompleto; o estado
+oficial não muda.
 
 Subgate legado de shape: aberto para `REPEAT loop` no perfil OpenEdge 12.2.
 Validação v2 estrita inicial: fechada por divergência de âncora; holdout v8
