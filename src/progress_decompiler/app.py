@@ -5,9 +5,15 @@ from __future__ import annotations
 import sys
 
 from .config import load_config
+from .selftest import SELF_TEST_FLAG, self_test_main
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = list(argv[1:]) if argv is not None else sys.argv[1:]
+    if arguments and arguments[0] == SELF_TEST_FLAG:
+        # Headless path: no Qt import, so it runs where no display exists.
+        return self_test_main(arguments[1:], stdout=sys.stdout, stderr=sys.stderr)
+
     try:
         from PySide6.QtWidgets import QApplication
     except ImportError as error:
