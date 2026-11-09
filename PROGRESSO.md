@@ -7,16 +7,19 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 ## 1. Estado atual
 
 - Produto atual: inspetor estrutural de R-code com recuperação textual documental em `.p` CP850.
-- Descompilação funcional ainda não demonstrada.
+- Descompilação funcional **geral** não demonstrada. Existe uma reconstrução funcional
+  restrita a uma família controlada (`ASSIGN variável = literal.`, ver etapa D abaixo):
+  decodificada só do `.r` e recompilada byte a byte nos ranges verificados. O produto
+  segue inspetor/reconstrutor parcial.
 - Integração: `dev` (PR #60, `stage/1-text-recovery`, integrado). `main` está
   135 commits atrás de `dev`; promoção só após o gate da Fase 1.
 - Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
 - PRs recentes integrados: #50 a #60.
-- Suíte: `305` testes aprovados (1 opt-in PowerShell ignorado), duas rodadas
-  completas limpas; `compileall` e `git diff --check` limpos.
-- Branch de trabalho: `stage/2-opcode-stride` (a partir de `dev` com o PR #62).
+- Suíte: `362` testes aprovados (1 opt-in PowerShell ignorado); `compileall` e
+  `git diff --check` limpos.
+- Branch de trabalho: `stage/4-min-reconstruction` (a partir de `dev` com o PR #65).
 
 ### Etapa 2 — experimento de stride (2026-11-09)
 
@@ -73,9 +76,38 @@ fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
 - Limites: só `ASSIGN sampleValNN = literal.`, OpenEdge 12.2, id de 1 byte. Não
   cobre `a = a + 1`, outros tipos/statements, tabelas, escopos nem fluxo. Ainda não é
   decoder: não há fronteira de instrução/opcode nem `.p` gerado.
-- Não provado: alvo (variável) de todos os statements (ids dos dois anteriores ao
-  mais recente não localizados), `a = a + 1`, outros comandos, fluxo, outras
-  versões. Decoder, IR e `.p` funcional continuam bloqueados.
+- Não provado: `a = a + 1`, outros comandos, fluxo, outras versões. O decoder desta
+  família foi construído na etapa D, abaixo.
+
+### Etapa 4 — D: reconstrução mínima (2026-11-09)
+
+- [x] `assign_decoder.py` (só bytes; recusa com motivo; proveniência por statement),
+      `assign_generator.py` (só a IR; teste AST proíbe acesso a arquivos),
+      `assign_rules.py` (regras congeladas embutidas, conferidas contra a evidência),
+      `recon.py` (harness: recompila e compara) e CLI `--freeze-reconstruction-plan`,
+      `--run-openedge-reconstruction`, `--reconstruct-assign-literals`.
+- [x] Do `.r` sai: N (tamanhos de 4 ranges e contadores concordam), literais, variável de
+      cada statement, 12 nomes de variável, 2 procedures com a caixa original. Domínio:
+      N 2..19 (normal) e 1..19 (`MIN-SIZE`), literais 0..2147483647.
+- [x] Smoke antes do congelamento achou duas diferenças reais: os "contadores" são números
+      de linha (o original tem 1 linha de comentário) e `MIN-SIZE` guarda a caixa dos
+      nomes de procedure em tokens NUL-delimitados.
+- [x] Rodada 1 (plano `dbac0727…`): `MIN-SIZE` pass 16/16; **normal fail 1/16**: arquivo
+      truncado em 1 byte de padding ainda decodificava. Falha registrada.
+- [x] Rodada 2 (mudança declarada: checagem da cauda do arquivo; fontes todas novas;
+      plano `db35223a…`): **pass 16/16 nos dois perfis**. 8 casos de gate idênticos nos
+      ranges verificados (1268..4727 bytes comparados cada), 6 controles recusados
+      (`a = a + 1`, literal negativo, N=20 e 24, cópia de variável, `IF`), 445 `.r` do
+      corpus recusados, truncamentos recusados e 400 flips sem exceção. Exploratório:
+      nomes fora de ordem alfabética também recompilam idênticos (id = ordem de declaração).
+      Como o ajuste seguiu uma falha, o pass é mais fraco que um pass de 1ª rodada.
+- Ponta a ponta: `--reconstruct-assign-literals` num `.r` do holdout gera um `.p` igual à
+  fonte original, exceto o comentário da linha 1 (conteúdo não recuperável).
+- Limites: só a família (12 `INTEGER NO-UNDO`, 1ª procedure só `RETURN.`, última com todos
+  os `ASSIGN`), OpenEdge 12.2, um comprimento de caminho de compilação. Sem fluxo,
+  expressões, outros tipos, tabelas, parâmetros. Classe do resultado: `family-validated`.
+- Evidência em `Documents\progress-r-evidence\recon-*` (hashes em
+  `docs/opcode-proof-investigation.md`).
 
 ### Fase 1 — fechamento em stage/1-mvp-desktop-closeout (2026-11-09)
 
