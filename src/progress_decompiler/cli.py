@@ -49,10 +49,13 @@ from .procedure_link_audit import audit_retained_procedure_links
 from .opcode_stride import (
     PHASES as STRIDE_PHASES,
     analyze_stride,
+    analyze_target_records,
     file_sha256 as stride_file_sha256,
     freeze_stride_rule,
+    freeze_target_rule,
     run_stride_matrix,
     validate_stride_holdout,
+    validate_target_holdout,
 )
 
 
@@ -114,8 +117,41 @@ def _run_stride_operation(parser: argparse.ArgumentParser, args: argparse.Namesp
             _write_stride_json(args.output, rule, corpus)
             print(f"Wrote {args.output}: frozen stride rule; SHA-256 {stride_file_sha256(args.output)}")
             return 0
+        if args.analyze_opcode_target_records is not None:
+            report = json.loads(args.analyze_opcode_target_records.read_text(encoding="utf-8"))
+            analysis = analyze_target_records(report, args.analyze_opcode_target_records.resolve().parent)
+            _write_stride_json(args.output, analysis, corpus)
+            print(f"Wrote {args.output}: target-record analysis {analysis['status']}")
+            return 0 if analysis["status"] == "complete" else 1
+        if args.freeze_opcode_target_rule is not None:
+            if args.stride_report is None:
+                parser.error("--stride-report is required with --freeze-opcode-target-rule")
+            analysis = json.loads(args.freeze_opcode_target_rule.read_text(encoding="utf-8"))
+            rule = freeze_target_rule(
+                analysis,
+                analysis_sha256=stride_file_sha256(args.freeze_opcode_target_rule),
+                report_sha256=stride_file_sha256(args.stride_report),
+            )
+            _write_stride_json(args.output, rule, corpus)
+            print(f"Wrote {args.output}: frozen target-record rule; SHA-256 {stride_file_sha256(args.output)}")
+            return 0
         if args.stride_rule is None or args.stride_derivation_report is None:
             parser.error("--stride-rule and --stride-derivation-report are required for validation")
+        if args.validate_opcode_target_holdout is not None:
+            validation = validate_target_holdout(
+                args.stride_rule,
+                args.stride_derivation_report,
+                args.stride_derivation_report.resolve().parent,
+                args.validate_opcode_target_holdout,
+                args.validate_opcode_target_holdout.resolve().parent,
+                rule_sha256=args.stride_rule_sha256,
+            )
+            _write_stride_json(args.output, validation, corpus)
+            print(
+                f"Wrote {args.output}: target holdout {validation['status']} "
+                f"({validation.get('failed_items', 0)} failed of {validation.get('gated_items', 0)} gated items)"
+            )
+            return 0 if validation["status"] == "pass" else 1
         validation = validate_stride_holdout(
             args.stride_rule,
             args.stride_derivation_report,
@@ -220,6 +256,9 @@ def main() -> int:
     parser.add_argument("--stride-rule", type=Path)
     parser.add_argument("--stride-rule-sha256")
     parser.add_argument("--stride-derivation-report", type=Path)
+    parser.add_argument("--analyze-opcode-target-records", type=Path, metavar="DERIVATION_REPORT")
+    parser.add_argument("--freeze-opcode-target-rule", type=Path, metavar="TARGET_ANALYSIS")
+    parser.add_argument("--validate-opcode-target-holdout", type=Path, metavar="HOLDOUT_REPORT")
     args = parser.parse_args()
     settings = load_config(args.config, persist_missing=False).settings
     explicit_output = args.output
@@ -231,6 +270,9 @@ def main() -> int:
         args.analyze_opcode_stride,
         args.freeze_opcode_stride_rule,
         args.validate_opcode_stride_holdout,
+        args.analyze_opcode_target_records,
+        args.freeze_opcode_target_rule,
+        args.validate_opcode_target_holdout,
     )
     if any(value is not None for value in stride_modes):
         if sum(value is not None for value in stride_modes) != 1:
