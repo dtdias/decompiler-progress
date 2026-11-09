@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+import re
 import tempfile
 
 from . import openedge
@@ -28,7 +29,7 @@ SOURCE_STEM = "program"
 REPEATS = 2
 DECLARED_VARIABLES = tuple(f"sampleVal{index:02d}" for index in range(1, 13))
 DEFAULT_TARGET = DECLARED_VARIABLES[0]
-PHASES = ("derivation", "holdout", "holdout-round2", "holdout-round3")
+PHASES = ("derivation", "holdout", "holdout-round2", "holdout-round3", "holdout-target")
 
 _FIXED_CONTROL = (
     "PROCEDURE FixedExperimentControl:\r\n"
@@ -39,7 +40,7 @@ _FIXED_CONTROL = (
 
 SEQUENCE_BASE = 0x01234567
 SEQUENCE_STEP = 0x01010101
-MODES = ("increment", "literal", "sequence", "spread")
+MODES = ("increment", "literal", "sequence", "spread", "targets")
 
 
 def sequence_literal(index: int) -> int:
@@ -64,10 +65,16 @@ class StrideCase:
     target: str
     literal: int | None
     mode: str = "literal"
+    targets: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
+        if self.mode == "targets":
+            if len(self.targets) != self.count or any(name not in DECLARED_VARIABLES for name in self.targets):
+                raise ValueError("targets mode needs exactly one declared variable per statement")
+        elif self.targets:
+            raise ValueError("targets are only valid in targets mode")
         if self.mode == "literal" and self.literal is None:
             raise ValueError("literal mode needs a literal")
         if self.mode == "spread" and self.count > len(DECLARED_VARIABLES):
@@ -83,6 +90,8 @@ class StrideCase:
                 rows.append(f"ASSIGN {self.target} = {self.literal}.")
             elif self.mode == "sequence":
                 rows.append(f"ASSIGN {self.target} = {sequence_literal(index)}.")
+            elif self.mode == "targets":
+                rows.append(f"ASSIGN {self.targets[index - 1]} = {sequence_literal(index)}.")
             else:
                 rows.append(f"ASSIGN {DECLARED_VARIABLES[index - 1]} = {sequence_literal(index)}.")
         return tuple(rows)
@@ -190,11 +199,39 @@ ROUND3_CASES = (
     _field_case(DEFAULT_TARGET, 1000),
     _field_case(DEFAULT_TARGET, 65535),
 )
+# Target-record holdout: fresh permutations and repeated variables. Variables are named by their
+# declaration number (1..12); statement j assigns the distinct literal sequence_literal(j). Nothing
+# here appears in derivation (spread only ever used the identity order), and the validator also
+# enforces source disjointness from every derivation case.
+TARGET_HOLDOUT_PLAN = (
+    ("perm-n3", (3, 1, 2)),
+    ("ascending-n4", (2, 3, 4, 5)),
+    ("perm-n9", (5, 2, 9, 1, 7, 3, 8, 4, 6)),
+    ("alternating-n9", (6, 11, 6, 11, 6, 11, 6, 11, 6)),
+    ("repeat-n10", (4, 4, 9, 4, 2, 9, 2, 4, 12, 12)),
+    ("single-var12-n11", (12,) * 11),
+    ("perm-n12", (12, 7, 3, 10, 1, 5, 11, 2, 9, 4, 8, 6)),
+)
+TARGET_GROUP = "target"
+TARGET_HOLDOUT_CASES = tuple(
+    StrideCase(
+        f"{TARGET_GROUP}-{label}",
+        TARGET_GROUP,
+        len(order),
+        DEFAULT_TARGET,
+        None,
+        "targets",
+        tuple(DECLARED_VARIABLES[index - 1] for index in order),
+    )
+    for label, order in TARGET_HOLDOUT_PLAN
+)
+
 ANCHOR_CASE_IDS = {
     "derivation": frozenset(),
     "holdout": frozenset(),
     "holdout-round2": frozenset({ROUND2_ANCHOR_ID}),
     "holdout-round3": frozenset({ROUND2_ANCHOR_ID}),
+    "holdout-target": frozenset(),
 }
 
 CASES_BY_PHASE = {
@@ -202,6 +239,7 @@ CASES_BY_PHASE = {
     "holdout": HOLDOUT_CASES,
     "holdout-round2": ROUND2_CASES,
     "holdout-round3": ROUND3_CASES,
+    "holdout-target": TARGET_HOLDOUT_CASES,
 }
 SAME_SESSION_PHASES = frozenset({"holdout-round2", "holdout-round3"})
 HOLDOUT_PHASES = frozenset({"holdout", "holdout-round2", "holdout-round3"})
@@ -238,6 +276,7 @@ def write_stride_samples(
                 "count": case.count,
                 "mode": case.mode,
                 "anchor": case.case_id in ANCHOR_CASE_IDS[phase],
+                "targets": list(case.targets),
                 "target": case.target,
                 "literal": case.literal,
                 "statements": list(case.statements),
@@ -1189,6 +1228,335 @@ def validate_stride_holdout(
             "failed_items": len(failed),
             "items": items,
             "exploratory": exploratory_items,
+        }
+    )
+    return result
+
+
+# --------------------------------------------------------------------------------------------
+# Target-record stack (which variable does each statement assign?)
+# --------------------------------------------------------------------------------------------
+
+TARGET_ANALYSIS_FORMAT = "progress-r-opcode-target-analysis-v1"
+TARGET_RULE_FORMAT = "progress-r-opcode-target-rule-v1"
+TARGET_VALIDATION_FORMAT = "progress-r-opcode-target-validation-v1"
+_STATEMENT = re.compile(r"^ASSIGN sampleVal(\d{2}) = -?\d+\.$")
+STRIDE_SEARCH = range(8, 257)
+OFFSET_SEARCH = range(1, 129)
+
+
+def statement_variable_numbers(statements: list[str]) -> list[int] | None:
+    """Declaration numbers (1..12) of each `ASSIGN sampleValNN = literal.`; None for any other form."""
+    numbers = []
+    for statement in statements:
+        match = _STATEMENT.match(statement)
+        if match is None:
+            return None
+        numbers.append(int(match.group(1)))
+    return numbers
+
+
+def _edges(cell: Cell) -> dict[tuple[str, str], int]:
+    edges: dict[tuple[str, str], int] = {}
+    for range_id, (offset, size) in cell.ranges.items():
+        edges[(range_id, "start")] = offset
+        edges[(range_id, "end")] = offset + size
+    return edges
+
+
+def _delta_map(spread: Cell, sequence: Cell, count: int) -> dict[int, int]:
+    """File positions where spread differs from the all-first-variable sequence by 1..count-1."""
+    deltas: dict[int, int] = {}
+    for position in range(len(spread.file)):
+        if position in spread.volatile or position in sequence.volatile:
+            continue
+        difference = spread.file[position] - sequence.file[position]
+        if 1 <= difference <= count - 1:
+            deltas[position] = difference
+    return deltas
+
+
+def analyze_target_records(report: dict, base_directory: Path) -> dict[str, object]:
+    """Locate the per-statement variable ids in a derivation report; discover stride, offsets, anchor."""
+    if report.get("format") != STRIDE_RESULT_FORMAT or report["manifest"].get("phase") != "derivation":
+        raise ValueError("a derivation stride report is required")
+    cells, errors = load_cells(report, base_directory)
+    entries = _entries(report)
+    result: dict[str, object] = {
+        "format": TARGET_ANALYSIS_FORMAT,
+        "result_class": "metadata",
+        "claim": "Byte-level location of per-statement variable ids in controlled samples; no semantics claimed.",
+        "phase": "derivation",
+        "openedge": report["openedge"],
+        "compile_source": report["manifest"]["compile_source"],
+        "loaded_cases": len(cells),
+        "expected_cases": len(entries),
+        "errors": errors,
+    }
+    if errors or len(cells) != len(entries) or not report["execution"]["complete"]:
+        result["status"] = "inconclusive"
+        return result
+
+    # Discovery uses only spread cases (statement j -> variable j) against sequence cases (all variable 1):
+    # the byte that differs by j - 1 at a position is a candidate id of statement j.
+    discovery = []
+    for case_id, entry in sorted(entries.items()):
+        if entry["group"] != COUNT_SPREAD or int(entry["count"]) < 4:
+            continue
+        sequence = cells.get(f"{COUNT_SEQUENCE}-n{entry['count']}")
+        spread = cells[case_id]
+        if sequence is None or len(sequence.file) != len(spread.file):
+            continue
+        discovery.append((int(entry["count"]), spread, _delta_map(spread, sequence, int(entry["count"]))))
+    if len(discovery) < 3:
+        result.update({"status": "inconclusive", "reason": "need at least three spread cases with four or more statements"})
+        return result
+
+    valid_strides: set[int] | None = None
+    newest: dict[int, int] = {}
+    for count, _spread, deltas in discovery:
+        strides: set[int] = set()
+        anchors: dict[int, int] = {}
+        for position, difference in deltas.items():
+            if difference != count - 1:
+                continue
+            for stride in STRIDE_SEARCH:
+                if all(deltas.get(position - stride * (count - index)) == index - 1 for index in range(2, count + 1)):
+                    strides.add(stride)
+                    anchors.setdefault(stride, position)
+                    anchors[stride] = min(anchors[stride], position)
+        valid_strides = strides if valid_strides is None else valid_strides & strides
+        newest[count] = anchors
+    if not valid_strides or len(valid_strides) != 1:
+        result.update({"status": "inconclusive", "reason": f"strides consistent with every spread case: {sorted(valid_strides or [])}"})
+        return result
+    stride = next(iter(valid_strides))
+
+    offsets: set[int] | None = None
+    positions: dict[int, int] = {}
+    for count, _spread, deltas in discovery:
+        position = newest[count][stride]
+        positions[count] = position
+        partners = {
+            offset
+            for offset in OFFSET_SEARCH
+            if all(deltas.get(position + offset - stride * (count - index)) == index - 1 for index in range(2, count + 1))
+        }
+        offsets = partners if offsets is None else offsets & partners
+    record_offsets = [0, *sorted(offsets or set())]
+
+    candidates: dict[tuple[str, str], int] | None = None
+    for count, spread, _deltas in discovery:
+        relative = {key: positions[count] - edge for key, edge in _edges(spread).items()}
+        candidates = relative if candidates is None else {k: v for k, v in candidates.items() if relative.get(k) == v}
+    if not candidates:
+        result.update({"status": "inconclusive", "reason": "no range edge anchors the record stack in every case", "stride": stride})
+        return result
+    ordered = sorted(candidates.items(), key=lambda item: (abs(item[1]), item[0]))
+    anchor = {"range_id": ordered[0][0][0], "edge": ordered[0][0][1], "relative_offset": ordered[0][1]}
+    alternatives = [{"range_id": k[0], "edge": k[1], "relative_offset": v} for k, v in ordered[1:]]
+
+    # Verification and id encoding over EVERY derivation case that is a plain literal assignment list.
+    constants: dict[int, int] = {}
+    checked = skipped = 0
+    mismatches: list[dict[str, object]] = []
+    covered_groups: dict[str, int] = {}
+    for case_id, entry in sorted(entries.items()):
+        numbers = statement_variable_numbers(entry["statements"])
+        if not numbers:
+            continue
+        cell = cells[case_id]
+        edge = _edges(cell).get((anchor["range_id"], anchor["edge"]))
+        if edge is None:
+            mismatches.append({"case": case_id, "reason": "anchor range missing"})
+            continue
+        base = edge + anchor["relative_offset"]
+        covered_groups[entry["group"]] = covered_groups.get(entry["group"], 0) + 1
+        for index, number in enumerate(numbers, start=1):
+            for offset in record_offsets:
+                position = base - stride * (len(numbers) - index) + offset
+                if position < 0 or position >= len(cell.file):
+                    mismatches.append({"case": case_id, "statement": index, "offset": offset, "reason": "outside file"})
+                elif position in cell.volatile:
+                    skipped += 1
+                else:
+                    checked += 1
+                    constants[cell.file[position] - number] = constants.get(cell.file[position] - number, 0) + 1
+    constant = max(constants, key=constants.get) if constants else None
+    wrong = sum(count for value, count in constants.items() if value != constant)
+    result.update(
+        {
+            "status": "complete" if constant is not None and not mismatches and wrong == 0 else "inconclusive",
+            "stride": stride,
+            "record_offsets": record_offsets,
+            "anchor": anchor,
+            "anchor_alternatives": alternatives,
+            "id_encoding": {"kind": "declaration-number-plus-constant", "constant": constant, "width_bytes": 1},
+            "discovery_cases": [count for count, _s, _d in discovery],
+            "verification": {
+                "checked_bytes": checked,
+                "skipped_volatile": skipped,
+                "inconsistent_bytes": wrong,
+                "constants_seen": {str(k): v for k, v in sorted(constants.items())},
+                "cases_by_group": covered_groups,
+                "mismatches": mismatches[:10],
+            },
+        }
+    )
+    return result
+
+
+def freeze_target_rule(analysis: dict, *, analysis_sha256: str, report_sha256: str) -> dict[str, object]:
+    if analysis.get("format") != TARGET_ANALYSIS_FORMAT or analysis.get("status") != "complete":
+        raise ValueError("a complete target-record analysis is required to freeze a rule")
+    return {
+        "format": TARGET_RULE_FORMAT,
+        "result_class": "metadata",
+        "claim": (
+            "Frozen byte-layout rule: for N consecutive `ASSIGN sampleValNN = integer literal` statements "
+            "in one compile profile, the variable id of each statement is stored at a fixed stride in file "
+            "coordinates. Not a decoder; the meaning of the id is not claimed beyond the observed mapping."
+        ),
+        "profile": {
+            "compile_mode": analysis["openedge"]["compile_mode"],
+            "compiler_sha256": analysis["openedge"]["executable_sha256"],
+            "flags": analysis["openedge"]["flags"],
+            "compile_source": analysis["compile_source"],
+        },
+        "derivation": {"analysis_sha256": analysis_sha256, "report_sha256": report_sha256, "cases": analysis["loaded_cases"]},
+        "stride": analysis["stride"],
+        "record_offsets": analysis["record_offsets"],
+        "anchor": analysis["anchor"],
+        "anchor_alternatives": analysis["anchor_alternatives"],
+        "id_encoding": analysis["id_encoding"],
+        "gate": "every statement of every holdout case: every non-volatile record byte equals declaration number + constant",
+    }
+
+
+def _target_item(rule: dict, entry: dict, cell: Cell) -> list[dict[str, object]]:
+    numbers = statement_variable_numbers(entry["statements"])
+    case_id = str(entry["case_id"])
+    if not numbers:
+        return [_item(f"target:{case_id}", "fail", reason="statements are not plain literal assignments")]
+    stride = int(rule["stride"])
+    constant = int(rule["id_encoding"]["constant"])
+    anchor = rule["anchor"]
+    edges = _edges(cell)
+    key = (anchor["range_id"], anchor["edge"])
+    if key not in edges:
+        return [_item(f"target:{case_id}", "fail", reason="anchor range missing in holdout R-code")]
+    base = edges[key] + int(anchor["relative_offset"])
+    items: list[dict[str, object]] = []
+    disagreeing = [
+        alternative
+        for alternative in rule["anchor_alternatives"]
+        if (alternative["range_id"], alternative["edge"]) in edges
+        and edges[(alternative["range_id"], alternative["edge"])] + int(alternative["relative_offset"]) != base
+    ]
+    items.append(_item(f"anchor-agreement:{case_id}", "fail" if disagreeing else "pass", disagreeing=disagreeing[:3]))
+    wrong: list[dict[str, object]] = []
+    unverified: list[int] = []
+    checked = 0
+    for index, number in enumerate(numbers, start=1):
+        verified = 0
+        for offset in rule["record_offsets"]:
+            position = base - stride * (len(numbers) - index) + int(offset)
+            if position < 0 or position >= len(cell.file):
+                wrong.append({"statement": index, "offset": offset, "reason": "outside file"})
+            elif position in cell.volatile:
+                continue
+            else:
+                verified += 1
+                checked += 1
+                if cell.file[position] != number + constant:
+                    wrong.append(
+                        {"statement": index, "offset": offset, "position": position, "observed": cell.file[position], "expected": number + constant}
+                    )
+        if not verified:
+            unverified.append(index)
+    status = "fail" if wrong or unverified else "pass"
+    items.append(
+        _item(
+            f"target:{case_id}",
+            status,
+            statements=len(numbers),
+            distinct_variables=len(set(numbers)),
+            bytes_checked=checked,
+            unverified_statements=unverified,
+            mismatches=wrong[:5],
+        )
+    )
+    return items
+
+
+def validate_target_holdout(
+    rule_path: Path,
+    derivation_report_path: Path,
+    derivation_directory: Path,
+    holdout_report_path: Path,
+    holdout_directory: Path,
+    *,
+    rule_sha256: str | None = None,
+) -> dict[str, object]:
+    """Test a frozen target-record rule on a disjoint holdout. Integrity problems are inconclusive."""
+    import json
+
+    result: dict[str, object] = {
+        "format": TARGET_VALIDATION_FORMAT,
+        "result_class": "metadata",
+        "claim": "Holdout validation of a target-record layout rule; no decoder or semantics claimed.",
+        "rule_sha256": file_sha256(rule_path),
+        "items": [],
+        "errors": [],
+    }
+    errors: list[str] = result["errors"]  # type: ignore[assignment]
+
+    def inconclusive(message: str) -> dict[str, object]:
+        errors.append(message)
+        result["status"] = "inconclusive"
+        return result
+
+    if rule_sha256 is not None and result["rule_sha256"] != rule_sha256.lower():
+        return inconclusive("rule file SHA-256 differs from the frozen value")
+    rule = json.loads(rule_path.read_text(encoding="utf-8"))
+    derivation_report = json.loads(derivation_report_path.read_text(encoding="utf-8"))
+    holdout_report = json.loads(holdout_report_path.read_text(encoding="utf-8"))
+    if rule.get("format") != TARGET_RULE_FORMAT:
+        return inconclusive("not a target-record rule")
+    if file_sha256(derivation_report_path) != rule["derivation"]["report_sha256"]:
+        return inconclusive("derivation report differs from the one the rule was frozen from")
+    if holdout_report.get("format") != STRIDE_RESULT_FORMAT or holdout_report.get("manifest", {}).get("phase") != "holdout-target":
+        return inconclusive("a holdout-target stride report is required")
+    profile = rule["profile"]
+    holdout_openedge = holdout_report["openedge"]
+    if (
+        holdout_openedge["compile_mode"] != profile["compile_mode"]
+        or holdout_openedge["executable_sha256"] != profile["compiler_sha256"]
+        or holdout_openedge["flags"] != profile["flags"]
+        or holdout_report["manifest"]["compile_source"] != profile["compile_source"]
+    ):
+        return inconclusive("holdout compile profile or source path differs from the frozen profile")
+    derivation_sources = {e["source_sha256"] for e in derivation_report["manifest"]["cases"]}
+    if any(e["source_sha256"] in derivation_sources for e in holdout_report["manifest"]["cases"]):
+        return inconclusive("holdout reuses a derivation source")
+
+    holdout_cells, holdout_errors = load_cells(holdout_report, holdout_directory)
+    errors.extend(holdout_errors)
+    entries = _entries(holdout_report)
+    if errors or len(holdout_cells) != len(entries) or not holdout_report["execution"]["complete"]:
+        return inconclusive("holdout artifacts are incomplete or unverifiable")
+
+    items: list[dict[str, object]] = []
+    for case_id, entry in entries.items():
+        items.extend(_target_item(rule, entry, holdout_cells[case_id]))
+    failed = [item for item in items if item["status"] != "pass"]
+    result.update(
+        {
+            "phase": "holdout-target",
+            "status": "fail" if failed else ("pass" if items else "inconclusive"),
+            "gated_items": len(items),
+            "failed_items": len(failed),
+            "items": items,
         }
     )
     return result

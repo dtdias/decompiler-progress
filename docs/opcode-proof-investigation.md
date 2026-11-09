@@ -815,3 +815,92 @@ reports reproduces the stored analyses exactly and the stored validations (round
 `phase` key added afterwards). Several exploratory probe compilations (N 9..14, target placement)
 informed the design before the rule was frozen; they were derivation-side and are not in the
 holdout, whose counts (16, 17) and literals were never compiled before the rule was frozen.
+
+
+## Statement Target Records (stage 2, step B)
+
+Question: which variable does each `ASSIGN` statement assign, and where is that stored? The layout
+rule above located the literals; the variable ids of the statements before the newest were still
+unlocated.
+
+### Reanalysis of retained derivation artifacts (no compilation)
+
+- The earlier "N-1 and N-2 are missing" was a bookkeeping artifact in two ways. Statement 1 targets
+  the first variable in both `spread` and `sequence`, so it never differs. The remaining records were
+  filtered out because they lie **outside every verified segment range**: the record stack continues
+  past the end of `directory:1` and across the uncovered gap before `fixed:init`.
+- The volatile pointer-like fields (`directory:1` 207..210, 527..530) turned out to be unrelated to
+  the ids; the ids sit at deterministic positions.
+
+### What was derived
+
+`analyze_target_records` discovers, by search and from `spread` cases only (statement j assigns the
+j-th declared variable, compared with `sequence` where every statement assigns the first variable):
+
+- records form one contiguous stack in file coordinates with stride **112** bytes (searched 8..256, a
+  single stride is consistent with every spread case N = 4..8);
+- each record carries the id twice, at offsets **0 and 14**;
+- the newest statement's record is anchored at `fixed:init` start + 60 (normal) and at the end of
+  `directory:1` + 99 (`MIN-SIZE`); in the normal profile `directory:1` end + 243 is an equivalent
+  anchor, kept as an alternative that must agree;
+- id = declaration number + **1** (for these samples `sampleVal01` is stored as 2, `sampleVal12` as
+  13); one byte observed; the meaning of id 1 is not examined.
+
+Verification over **every** plain literal-assignment case of the derivation (41 cases per profile,
+groups `count-literal`, `count-sequence`, `count-spread`, `field`): 526 record bytes checked, 0
+inconsistent, 0 skipped. `count-increment` (`a = a + 1`) was excluded: its record layout was not
+analyzed.
+
+### Frozen rule and holdout (first and only round)
+
+Rules were frozen from the derivation analysis and hashed before any target holdout was compiled
+(17:54 local):
+
+- normal: `852df461ac8bb166baea325fb11c02e3f56b136f2483e42a380a1cbc02ce2d17`
+- MIN-SIZE: `28ac27584bcddb04a7764b518136f7b73e9ae35d69363c3fc6ef277e0962be34`
+
+Holdout `holdout-target` (7 sources per profile, 14/14 compilations accepted, none equal to any earlier
+source): `(3,1,2)`, `(2,3,4,5)`, a 9-statement permutation, `6,11` alternating 9 times, a 10-statement
+list with repeats, one variable (`sampleVal12`) 11 times, and a 12-statement permutation of all
+variables. The identity order, the only order used in derivation, appears in none.
+
+| Item | normal | MIN-SIZE |
+|---|---|---|
+| every statement's id at both record bytes | 7/7 cases, 116 bytes | 7/7 cases, 116 bytes |
+| every alternative anchor predicts the same position | 7/7 | 7/7 |
+
+Result: `status=pass`, 0 failed of 14 gated items in both profiles, with no extra round.
+
+Negative controls on the real holdout (the validator must fail): id constant +2, stride 111, anchor
+shifted by one byte and the second field at +15 each fail 7 of 14 (anchor shift: 14 of 14 in the
+normal profile); the unmodified rule passes. The reported mismatch names statement and byte.
+
+### Limits
+
+- Covers `ASSIGN sampleValNN = integer literal.` only, OpenEdge 12.2, one compile path, N up to 12,
+  the 12 declared variables. The id is one byte; with more than 254 variables the width is unknown.
+- The meaning of the id (declaration order of an integer variable in this source) is the observed
+  mapping, not a documented format. Other variable types, scopes, parameters, tables, expressions
+  (`a = a + 1`) and other statements are not covered.
+- Together with the literal layout rule this locates **what is assigned and to which variable** for
+  this statement form. It is still not a decoder: there is no instruction boundary or opcode claim,
+  and no `.p` was generated or recompiled.
+
+### Evidence (outside git, `Documents\progress-r-evidence`)
+
+| File | SHA-256 |
+|---|---|
+| `target-analysis-normal-v1.json` | `fe1cba35957d74d57bf173ef383396c6472e99a7b710449c209f581f83bf5aa5` |
+| `target-analysis-min-size-v1.json` | `303178351c818082681ab6e959a7ab1ff6086608a196fade1310fa6c7af372ee` |
+| `target-rule-normal-v1.json` | `852df461ac8bb166baea325fb11c02e3f56b136f2483e42a380a1cbc02ce2d17` |
+| `target-rule-min-size-v1.json` | `28ac27584bcddb04a7764b518136f7b73e9ae35d69363c3fc6ef277e0962be34` |
+| `target-holdout-normal-v1\report.json` | `39b2e8d02b9909dc32b82eb602194e2a40288f099490caf1d4382eae44e5e108` |
+| `target-holdout-min-size-v1\report.json` | `7533aeff5e81a2132ad61390d7900d3e82534c6fb6575e251008c0bc255d1bba` |
+| `target-validation-normal-v1.json` | `b86cd6f7d3a50ab440a2ff804ccdcf91ed7df665e0b1ca00f9cc4e9f288f806e` |
+| `target-validation-min-size-v1.json` | `2b08e0ac74739bd4e87138b57de597a64bdfbcce4e384c4802bda3c0bc2377f2` |
+
+Reproduce with `--run-openedge-opcode-stride --stride-phase holdout-target`,
+`--analyze-opcode-target-records`, `--freeze-opcode-target-rule` and
+`--validate-opcode-target-holdout` (explicit `--output`, no overwrite). Re-running the CLI on the
+stored reports reproduces the stored analyses and validations; the stored rule files were written with
+CRLF line endings, so a CLI-written rule is equal as JSON but has a different file hash.
