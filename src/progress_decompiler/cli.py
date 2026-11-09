@@ -57,6 +57,7 @@ from .opcode_stride import (
     validate_stride_holdout,
     validate_target_holdout,
 )
+from .recon import freeze_plan as freeze_reconstruction_plan, run_reconstruction_holdout
 
 
 def _write_stride_json(path: Path, payload: dict[str, object], corpus: Path) -> None:
@@ -70,10 +71,74 @@ def _write_stride_json(path: Path, payload: dict[str, object], corpus: Path) -> 
     path.write_bytes((json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n").encode("utf-8"))
 
 
+def _run_assign_reconstruction(parser: argparse.ArgumentParser, args: argparse.Namespace, corpus: Path) -> int:
+    """Decode one R-code of the validated ASSIGN-literal family and write the reconstructed .p (CP850)."""
+    from .assign_decoder import decode_assign_literals
+    from .assign_generator import generate_source
+    from .encoding import write_reconstructed_source
+
+    try:
+        data = args.reconstruct_assign_literals.read_bytes()
+        assert_safe_output_directory(args.output.resolve().parent, corpus)
+        if args.output.exists():
+            raise ValueError(f"output already exists: {args.output}")
+        result = decode_assign_literals(data)
+        if result.program is None:
+            print(f"Refused {args.reconstruct_assign_literals}: unknown ({result.reason}); nothing written")
+            return 1
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        write_reconstructed_source(args.output, generate_source(result.program))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    program = result.program
+    print(
+        f"Wrote {args.output}: {program.count} statement(s), profile {program.profile}. Result class: "
+        "family-validated (decoder and generator recompiled byte-identical on a fresh holdout of this "
+        "sample family only; this file was not recompiled). Assumptions: " + "; ".join(program.assumptions)
+    )
+    return 0
+
+
 def _run_stride_operation(parser: argparse.ArgumentParser, args: argparse.Namespace, corpus: Path) -> int:
     import json
 
     try:
+        if args.freeze_reconstruction_plan:
+            if args.reconstruction_derivation_reports is None:
+                parser.error("--reconstruction-derivation-reports NORMAL MIN_SIZE is required with --freeze-reconstruction-plan")
+            normal_report, min_size_report = args.reconstruction_derivation_reports
+            plan = freeze_reconstruction_plan({"normal": normal_report, "min-size": min_size_report})
+            _write_stride_json(args.output, plan, corpus)
+            print(f"Wrote {args.output}: reconstruction plan frozen; SHA-256 {stride_file_sha256(args.output)}")
+            return 0
+        if args.run_openedge_reconstruction is not None:
+            required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
+            if any(value is None for value in required) or args.reconstruction_plan is None or args.stride_compile_directory is None:
+                parser.error(
+                    "--openedge-executable, --openedge-dlc, --openedge-wrkdir, --reconstruction-plan and "
+                    "--stride-compile-directory are required"
+                )
+            report = run_reconstruction_holdout(
+                args.run_openedge_reconstruction,
+                OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+                args.reconstruction_plan,
+                compile_mode=args.opcode_count_compile_mode,
+                compile_directory=args.stride_compile_directory,
+                corpus_directory=corpus,
+                plan_sha256=args.reconstruction_plan_sha256,
+            )
+            _write_stride_json(args.output, report, corpus)
+            print(
+                f"Wrote {args.output}: reconstruction {report['status']} ({args.opcode_count_compile_mode}) "
+                f"{report.get('failed_items', 0)} failed of {report.get('gated_items', 0)} gated items"
+            )
+            return 0 if report["status"] == "pass" else 1
         if args.run_openedge_opcode_stride is not None:
             required = (args.openedge_executable, args.openedge_dlc, args.openedge_wrkdir)
             if any(value is None for value in required):
@@ -259,6 +324,17 @@ def main() -> int:
     parser.add_argument("--analyze-opcode-target-records", type=Path, metavar="DERIVATION_REPORT")
     parser.add_argument("--freeze-opcode-target-rule", type=Path, metavar="TARGET_ANALYSIS")
     parser.add_argument("--validate-opcode-target-holdout", type=Path, metavar="HOLDOUT_REPORT")
+    parser.add_argument("--freeze-reconstruction-plan", action="store_true")
+    parser.add_argument(
+        "--reconstruction-derivation-reports",
+        nargs=2,
+        type=Path,
+        metavar=("NORMAL_REPORT", "MIN_SIZE_REPORT"),
+    )
+    parser.add_argument("--reconstruct-assign-literals", type=Path, metavar="R_CODE")
+    parser.add_argument("--run-openedge-reconstruction", type=Path, metavar="OUTPUT_DIRECTORY")
+    parser.add_argument("--reconstruction-plan", type=Path)
+    parser.add_argument("--reconstruction-plan-sha256")
     args = parser.parse_args()
     settings = load_config(args.config, persist_missing=False).settings
     explicit_output = args.output
@@ -273,7 +349,15 @@ def main() -> int:
         args.analyze_opcode_target_records,
         args.freeze_opcode_target_rule,
         args.validate_opcode_target_holdout,
+        True if args.freeze_reconstruction_plan else None,
+        args.run_openedge_reconstruction,
     )
+    if args.reconstruct_assign_literals is not None:
+        if any(value is not None for value in stride_modes):
+            parser.error("--reconstruct-assign-literals cannot be combined with an opcode stride operation")
+        if explicit_output is None:
+            parser.error("--output is required: the path of the reconstructed .p")
+        return _run_assign_reconstruction(parser, args, research_corpus)
     if any(value is not None for value in stride_modes):
         if sum(value is not None for value in stride_modes) != 1:
             parser.error("choose one opcode stride operation")
