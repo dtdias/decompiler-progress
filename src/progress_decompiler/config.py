@@ -15,6 +15,8 @@ CONFIG_FILE_NAME = "config.json"
 DEFAULT_OUTPUT_DIRECTORY = Path("C:\\")
 DEFAULT_OUTPUT_ENCODING = "cp850"
 DEFAULT_CONFLICT_POLICY = "fail"
+DEFAULT_LINE_ENDING = "crlf"
+LINE_ENDING_CHOICES = frozenset({"crlf", "lf"})
 
 
 @dataclass(frozen=True)
@@ -26,8 +28,11 @@ class AppConfig:
     rcode_profile: str = "unknown"
     conflict_policy: str = DEFAULT_CONFLICT_POLICY
     openedge_executable: Path | None = None
+    openedge_dlc: Path | None = None
+    openedge_wrkdir: Path | None = None
     openedge_version: str = "unknown"
     output_encoding: str = DEFAULT_OUTPUT_ENCODING
+    line_ending: str = DEFAULT_LINE_ENDING
 
     @classmethod
     def defaults(cls, installation_directory: Path | None = None) -> "AppConfig":
@@ -42,6 +47,8 @@ class AppConfig:
         value["openedge_executable"] = (
             str(self.openedge_executable) if self.openedge_executable is not None else None
         )
+        value["openedge_dlc"] = str(self.openedge_dlc) if self.openedge_dlc is not None else None
+        value["openedge_wrkdir"] = str(self.openedge_wrkdir) if self.openedge_wrkdir is not None else None
         return value
 
     @classmethod
@@ -64,18 +71,26 @@ class AppConfig:
         if openedge_value is not None and (not isinstance(openedge_value, str) or not openedge_value.strip()):
             raise ValueError("openedge_executable must be a path or null")
         openedge_executable = Path(openedge_value).expanduser() if openedge_value else None
+        openedge_dlc = _optional_path(value, "openedge_dlc")
+        openedge_wrkdir = _optional_path(value, "openedge_wrkdir")
         openedge_version = _required_string(value, "openedge_version")
         output_encoding = _required_string(value, "output_encoding").casefold()
         if output_encoding != DEFAULT_OUTPUT_ENCODING:
             raise ValueError("output_encoding must be cp850")
+        line_ending = _required_string(value, "line_ending").casefold()
+        if line_ending not in LINE_ENDING_CHOICES:
+            raise ValueError("line_ending must be crlf or lf")
         return cls(
             output_directory=output_directory,
             recursive_scan=recursive_scan,
             rcode_profile=rcode_profile,
             conflict_policy=conflict_policy,
             openedge_executable=openedge_executable,
+            openedge_dlc=openedge_dlc,
+            openedge_wrkdir=openedge_wrkdir,
             openedge_version=openedge_version,
             output_encoding=output_encoding,
+            line_ending=line_ending,
         )
 
 
@@ -130,6 +145,8 @@ def save_config(settings: AppConfig, path: Path | None = None) -> Path:
     """Persist validated settings as UTF-8 JSON using atomic replacement."""
     if settings.output_encoding.casefold() != DEFAULT_OUTPUT_ENCODING:
         raise ValueError("output_encoding must be cp850")
+    if settings.line_ending.casefold() not in LINE_ENDING_CHOICES:
+        raise ValueError("line_ending must be crlf or lf")
     config_path = (path or get_config_path()).expanduser()
     payload = (json.dumps(settings.as_dict(), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     write_bytes_atomically(config_path, payload)
@@ -154,4 +171,13 @@ def _required_path(value: dict[object, object], key: str) -> Path:
     item = value.get(key)
     if not isinstance(item, str) or not item.strip():
         raise ValueError(f"{key} must be a non-empty path")
+    return Path(item).expanduser()
+
+
+def _optional_path(value: dict[object, object], key: str) -> Path | None:
+    item = value.get(key)
+    if item is None:
+        return None
+    if not isinstance(item, str) or not item.strip():
+        raise ValueError(f"{key} must be a path or null")
     return Path(item).expanduser()

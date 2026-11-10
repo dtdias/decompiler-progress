@@ -25,6 +25,8 @@ class InspectionWorker(QObject):
         output_directory: Path,
         recursive: bool,
         conflict_policy: ConflictPolicy,
+        line_ending: str,
+        roots: tuple[Path | None, ...] | None = None,
     ) -> None:
         super().__init__()
         self._paths = paths
@@ -32,6 +34,8 @@ class InspectionWorker(QObject):
         self._output_directory = output_directory
         self._recursive = recursive
         self._conflict_policy = conflict_policy
+        self._line_ending = line_ending
+        self._roots = roots
         self._cancel_event = Event()
         self._service = InspectionService()
 
@@ -44,6 +48,8 @@ class InspectionWorker(QObject):
                 output_directory=self._output_directory,
                 recursive=self._recursive,
                 conflict_policy=self._conflict_policy,
+                line_ending=self._line_ending,
+                roots=self._roots,
                 cancel_event=self._cancel_event,
                 progress_callback=self._emit_progress,
             )

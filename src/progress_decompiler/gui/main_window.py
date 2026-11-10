@@ -183,7 +183,7 @@ class MainWindow(QMainWindow):
 
     def _add_candidates(self, paths: list[Path]) -> None:
         collection = collect_r_code_inputs(paths, recursive=self.recursive_check.isChecked())
-        added = self._model.add_paths(list(collection.files))
+        added = self._model.add_paths(list(collection.files), list(collection.roots))
         if added:
             self._log(f"{added} arquivo(s) adicionado(s).")
         if collection.duplicate_count:
@@ -210,6 +210,7 @@ class MainWindow(QMainWindow):
         if not paths:
             self._log("Nenhum arquivo .r na fila.")
             return
+        roots = self._model.roots()
         self._save_settings()
         output = self._settings.output_directory
         policy = self._settings.conflict_policy
@@ -226,6 +227,8 @@ class MainWindow(QMainWindow):
             output,
             self.recursive_check.isChecked(),
             policy,
+            self._settings.line_ending,
+            roots=roots,
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)

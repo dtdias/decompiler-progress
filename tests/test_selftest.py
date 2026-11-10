@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from progress_decompiler import app
+from progress_decompiler.config import AppConfig, ConfigLoadResult
 from progress_decompiler.selftest import (
     EXIT_FAILED,
     EXIT_PASS,
@@ -116,7 +117,7 @@ class SelfTestTests(unittest.TestCase):
             self.assertFalse((output / "sample.p").exists())
 
     def test_source_without_documentary_marker_fails(self) -> None:
-        def write_plain(path: Path, report: dict[str, object]) -> None:
+        def write_plain(path: Path, report: dict[str, object], *, line_ending: str = "crlf") -> None:
             path.write_bytes("/* plain */\n".encode("cp850"))
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -129,6 +130,26 @@ class SelfTestTests(unittest.TestCase):
             self.assertEqual(EXIT_FAILED, code)
             result = json.loads((output / RESULT_FILENAME).read_text(encoding="ascii"))
             self.assertEqual("source lacks the documentary marker", result["error"])
+
+    def test_pass_writes_source_with_requested_line_ending(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path, output = self._fixture(Path(temporary_directory))
+            code = run_self_test(input_path, output, stderr=StringIO(), line_ending="lf")
+
+            self.assertEqual(EXIT_PASS, code)
+            raw = (output / "sample.p").read_bytes()
+
+        self.assertIn(b"\n", raw)
+        self.assertNotIn(b"\r", raw)
+
+    def test_invalid_line_ending_fails_clearly(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path, output = self._fixture(Path(temporary_directory))
+            code = run_self_test(input_path, output, stderr=StringIO(), line_ending="cr")
+
+            self.assertEqual(EXIT_FAILED, code)
+            result = json.loads((output / RESULT_FILENAME).read_text(encoding="ascii"))
+            self.assertIn("line_ending must be crlf or lf", result["error"])
 
     def test_wrong_argument_count_is_usage_error(self) -> None:
         stderr = StringIO()
@@ -148,6 +169,25 @@ class SelfTestTests(unittest.TestCase):
             self.assertEqual(
                 "pass", json.loads((output / RESULT_FILENAME).read_text(encoding="ascii"))["status"]
             )
+
+    def test_app_main_self_test_uses_the_effective_configured_line_ending(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path, output = self._fixture(Path(temporary_directory))
+            settings = AppConfig(output_directory=Path(temporary_directory), line_ending="lf")
+            config_result = ConfigLoadResult(settings, Path(temporary_directory) / "config.json")
+            blocked = {"PySide6": None, "PySide6.QtWidgets": None}
+            with (
+                mock.patch.dict(sys.modules, blocked),
+                mock.patch("progress_decompiler.app.load_config", return_value=config_result),
+                redirect_stdout(StringIO()),
+            ):
+                code = app.main(["progress-r-inspector", "--self-test", str(input_path), str(output)])
+
+            self.assertEqual(EXIT_PASS, code)
+            raw = (output / "sample.p").read_bytes()
+
+        self.assertIn(b"\n", raw)
+        self.assertNotIn(b"\r", raw)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from typing import TextIO
 from .encoding import write_bytes_atomically
 from .inspection_service import InspectionService
 from .models import InspectionRequest
+from .reconstruction import DEFAULT_LINE_ENDING
 
 SELF_TEST_FLAG = "--self-test"
 RESULT_FILENAME = "self-test.json"
@@ -63,6 +64,7 @@ def run_self_test(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    line_ending: str = DEFAULT_LINE_ENDING,
 ) -> int:
     """Inspect ``input_path`` into ``output_directory`` and verify the artifacts."""
     input_path = Path(input_path).expanduser()
@@ -78,6 +80,7 @@ def run_self_test(
             write_report=True,
             write_source=True,
             conflict_policy="fail",
+            line_ending=line_ending,
         )
     )
     if result.status != "completed":
@@ -119,10 +122,16 @@ def run_self_test(
     return EXIT_PASS
 
 
-def self_test_main(args: list[str], *, stdout: TextIO | None = None, stderr: TextIO | None = None) -> int:
+def self_test_main(
+    args: list[str],
+    *,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+    line_ending: str = DEFAULT_LINE_ENDING,
+) -> int:
     """Entry for ``--self-test INPUT.r OUTPUT_DIR`` (arguments after the flag)."""
     if len(args) != 2:
         if stderr is not None:
             print("usage: --self-test INPUT.r OUTPUT_DIRECTORY", file=stderr)
         return EXIT_USAGE
-    return run_self_test(Path(args[0]), Path(args[1]), stdout=stdout, stderr=stderr)
+    return run_self_test(Path(args[0]), Path(args[1]), stdout=stdout, stderr=stderr, line_ending=line_ending)
