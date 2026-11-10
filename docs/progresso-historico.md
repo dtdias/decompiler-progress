@@ -2,6 +2,13 @@
 
 Arquivado de PROGRESSO.md §10 em 2026-11-10 (conteúdo inalterado). Estado atual: PROGRESSO.md §1.
 
+### 2026-11-10 — stage/9-desktop-compilation
+
+- CLI: `--line-ending` sobrepõe a configuração para relatório e saída `.p`; opções inválidas são recusadas pelo argparse.
+- Desktop: campos DLC e WRKDIR e seleção de fim de linha persistidos; o worker encaminha `OpenEdgeConfig` apenas quando os três caminhos estão preenchidos.
+- Arquivos: `src/progress_decompiler/cli.py`, `gui/main_window.py`, `gui/workers.py`, `tests/test_reconstruction.py`, `tests/test_gui_smoke.py` e `tests/test_workers.py`.
+- Testes: suíte completa `Ran 427 tests in 99.042s`, `OK (skipped=1)`; testes direcionados anteriores `Ran 32 tests in 0.395s`, `OK`. A compilação usa fixture sintética e compilador falso; nenhum OpenEdge real foi executado. GUI verificada apenas offscreen.
+
 ### 2026-11-02 — dev
 
 - Objetivo: criar este registro e executar primeiro item pendente da seção 4.
