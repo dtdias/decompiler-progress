@@ -118,7 +118,8 @@ def _build_family_validated_reconstruction(
         f" * Statement count: {_cp850_metadata(statement_count)}",
         " *",
         " * Decoder and generator recompiled byte-identical on a fresh holdout of this",
-        " * sample family only; this specific file was not recompiled.",
+        " * sample family only. For this file, see reconstruction.compilation in the",
+        " * JSON report when compilation validation was requested.",
         " * Assumptions (template, not read from these bytes):",
     ]
     lines.extend(f" * - {_cp850_metadata(assumption)}" for assumption in assumptions)
@@ -143,8 +144,9 @@ def _build_family_validated_reconstruction(
             "line_ending": normalized_line_ending,
             "claim": (
                 "ASSIGN variable = literal family only: decoder and generator recompiled "
-                "byte-identical on a fresh holdout of this sample family; this specific "
-                "file was not recompiled. Not a general decompiler."
+                "byte-identical on a fresh holdout of this sample family. For this file, "
+                "see reconstruction.compilation in the JSON report when compilation "
+                "validation was requested. Not a general decompiler."
             ),
             "profile": profile,
             "statement_count": statement_count,
