@@ -58,6 +58,49 @@ class InspectionServiceTests(unittest.TestCase):
             self.assertIn("DOCUMENTARY RECONSTRUCTION", source)
         self.assertEqual("unknown", result.report["r_code_detection"]["family"])
 
+    def test_opt_in_real_openedge_compilation_through_inspection_service(self) -> None:
+        """Compile reconstructed source through the service used by the GUI worker."""
+        import os
+
+        dlc = Path(os.environ.get("PROGRESS_R_OPENEDGE_DLC", ""))
+        if not os.environ.get("PROGRESS_R_OPENEDGE_DLC") or not dlc.is_dir():
+            self.skipTest("PROGRESS_R_OPENEDGE_DLC is unset or not an existing directory")
+        executable = dlc / "bin" / "_progres.exe"
+        if not executable.is_file():
+            self.skipTest(f"OpenEdge compiler not found: {executable}")
+        try:
+            from assign_fixture import EVIDENCE
+        except ImportError:  # pragma: no cover
+            from tests.assign_fixture import EVIDENCE
+        candidates = sorted(EVIDENCE.glob("recon-holdout-*-v2/raw-artifacts/gate-n2-zero-one/original-*.r"))
+        if not candidates:
+            self.skipTest(f"no retained gate .r evidence under {EVIDENCE}")
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            wrkdir = root / "wrkdir"
+            wrkdir.mkdir()
+            result = InspectionService().inspect_one(
+                InspectionRequest(
+                    candidates[0],
+                    output_directory=root / "out",
+                    openedge_config=OpenEdgeConfig(
+                        executable=executable, dlc=dlc, wrkdir=wrkdir
+                    ),
+                )
+            )
+
+            self.assertEqual("completed", result.status)
+            reconstruction = result.report["reconstruction"]
+            self.assertEqual("compilation-validated", reconstruction["result_class"])
+            compilation = reconstruction["compilation"]
+            self.assertEqual("compiled", compilation["status"])
+            self.assertEqual(0, compilation["return_code"])
+            self.assertTrue(compilation["compile_identity"]["compiler_sha256"])
+            raw_source = result.source_path.read_bytes()
+            self.assertEqual(raw_source, raw_source.decode("cp850").encode("cp850"))
+            self.assertEqual(sha256(raw_source).hexdigest(), compilation["source_sha256"])
+
     def test_inspection_does_not_require_internal_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             _, input_path, output = self._fixture(Path(temporary_directory))
@@ -173,6 +216,10 @@ class InspectionServiceTests(unittest.TestCase):
                     self.assertNotIn("reason", compilation)
                     written_bytes = result.source_path.read_bytes()
                     self.assertEqual(sha256(written_bytes).hexdigest(), compilation["source_sha256"])
+                    self.assertNotIn("this specific file was not recompiled", written_bytes.decode("cp850"))
+                    self.assertIn("reconstruction.compilation", written_bytes.decode("cp850"))
+                    self.assertNotIn("this specific file was not recompiled", reconstruction["claim"])
+                    self.assertIn("reconstruction.compilation", reconstruction["claim"])
                     report_on_disk = json.loads(result.report_path.read_text(encoding="utf-8"))
                 self.assertEqual(
                     "compilation-validated", report_on_disk["reconstruction"]["result_class"]
