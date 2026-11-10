@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
 from .corpus import inspect_corpus
+from .generated_source_validation import promote_result_class, validate_generated_source
 from .models import (
     ConflictPolicy,
     InputCollection,
@@ -16,8 +18,9 @@ from .models import (
     InspectionResult,
     ProgressCallback,
 )
+from .openedge import OpenEdgeConfig
 from .report import build_inspection_report, write_json_report
-from .reconstruction import write_documentary_reconstruction
+from .reconstruction import DEFAULT_LINE_ENDING, write_documentary_reconstruction
 from .samples import assert_safe_output_directory
 
 
@@ -60,6 +63,7 @@ def plan_output_paths(paths: Iterable[Path], policy: ConflictPolicy) -> tuple[Pa
 def collect_r_code_inputs(paths: Iterable[Path], *, recursive: bool = True) -> InputCollection:
     """Collect unique `.r` files; retain invalid inputs as diagnostics."""
     files: list[Path] = []
+    roots: list[Path | None] = []
     rejected: list[InputRejection] = []
     seen: set[Path] = set()
     duplicate_count = 0
@@ -70,13 +74,14 @@ def collect_r_code_inputs(paths: Iterable[Path], *, recursive: bool = True) -> I
             rejected.append(InputRejection(path, "path does not exist"))
             continue
         if path.is_dir():
+            root = path.resolve()
             candidates = path.rglob("*") if recursive else path.glob("*")
             found = False
             for candidate in sorted(candidates):
                 if not candidate.is_file() or candidate.suffix.casefold() != ".r":
                     continue
                 found = True
-                duplicate_count = _add_input(candidate, files, seen, duplicate_count)
+                duplicate_count = _add_input(candidate, files, roots, seen, duplicate_count, root)
             if not found:
                 rejected.append(InputRejection(path, "directory contains no .r files"))
             continue
@@ -86,17 +91,25 @@ def collect_r_code_inputs(paths: Iterable[Path], *, recursive: bool = True) -> I
         if path.suffix.casefold() != ".r":
             rejected.append(InputRejection(path, "only .r files are supported"))
             continue
-        duplicate_count = _add_input(path, files, seen, duplicate_count)
+        duplicate_count = _add_input(path, files, roots, seen, duplicate_count, None)
 
-    return InputCollection(tuple(files), tuple(rejected), duplicate_count)
+    return InputCollection(tuple(files), tuple(rejected), duplicate_count, tuple(roots))
 
 
-def _add_input(path: Path, files: list[Path], seen: set[Path], duplicate_count: int) -> int:
+def _add_input(
+    path: Path,
+    files: list[Path],
+    roots: list[Path | None],
+    seen: set[Path],
+    duplicate_count: int,
+    root: Path | None,
+) -> int:
     resolved = path.resolve()
     if resolved in seen:
         return duplicate_count + 1
     seen.add(resolved)
     files.append(resolved)
+    roots.append(root)
     return duplicate_count
 
 
@@ -139,26 +152,39 @@ class InspectionService:
                 input_path,
                 corpus_root=corpus_directory,
                 corpus_snapshot=corpus,
+                line_ending=request.line_ending,
             )
             if request.output_directory is not None and (request.write_report or request.write_source):
                 output_directory = request.output_directory.expanduser().resolve()
+                target_directory = output_directory
+                if request.input_root is not None:
+                    input_root = request.input_root.expanduser().resolve()
+                    try:
+                        relative = input_path.relative_to(input_root)
+                    except ValueError:
+                        relative = None
+                    if relative is not None and relative.parent != Path("."):
+                        target_directory = output_directory / relative.parent
                 if corpus_directory is not None:
-                    assert_safe_output_directory(output_directory, corpus_directory)
-                output_directory.mkdir(parents=True, exist_ok=True)
+                    assert_safe_output_directory(target_directory, corpus_directory)
+                target_directory.mkdir(parents=True, exist_ok=True)
                 requested_paths: list[Path] = []
                 if request.write_report:
-                    requested_paths.append(output_directory / f"{input_path.stem}.relatorio.json")
+                    requested_paths.append(target_directory / f"{input_path.stem}.relatorio.json")
                 if request.write_source:
-                    requested_paths.append(output_directory / f"{input_path.stem}.p")
+                    requested_paths.append(target_directory / f"{input_path.stem}.p")
                 planned_paths = plan_output_paths(requested_paths, request.conflict_policy)
                 if request.write_report:
                     report_path = planned_paths[0]
                 if request.write_source:
                     source_path = planned_paths[-1]
+                if source_path is not None:
+                    write_documentary_reconstruction(source_path, report, line_ending=request.line_ending)
+                    if request.openedge_config is not None:
+                        validation = validate_generated_source(source_path, request.openedge_config)
+                        report = promote_result_class(report, validation)
                 if report_path is not None:
                     write_json_report(report_path, report, corpus_directory=corpus_directory)
-                if source_path is not None:
-                    write_documentary_reconstruction(source_path, report)
             return InspectionResult(
                 input_path=input_path,
                 status="completed",
@@ -229,11 +255,38 @@ class InspectionService:
         recursive: bool = True,
         write_report: bool = True,
         conflict_policy: ConflictPolicy = "fail",
+        line_ending: str = DEFAULT_LINE_ENDING,
+        openedge_config: OpenEdgeConfig | None = None,
+        roots: Iterable[Path | None] | None = None,
         cancel_event: Event | None = None,
         progress_callback: ProgressCallback | None = None,
     ) -> tuple[InputCollection, list[InspectionResult]]:
-        """Collect paths, then inspect accepted files without aborting rejected ones."""
+        """Collect paths, then inspect accepted files without aborting rejected ones.
+
+        `roots` lets a caller that already tracked each input's discovery root (for
+        example a GUI queue populated from a prior directory scan) carry it through,
+        since re-scanning individually queued files here would otherwise see them as
+        flat, root-less inputs and lose the mirrored output layout.
+        """
+        paths = list(paths)
+        known_roots: dict[Path, Path | None] = {}
+        if roots is not None:
+            roots = list(roots)
+            if len(roots) != len(paths):
+                raise ValueError("roots must align one-to-one with paths")
+            for path, root in zip(paths, roots):
+                try:
+                    known_roots[Path(path).expanduser().resolve()] = root
+                except OSError:
+                    continue
         collection = collect_r_code_inputs(paths, recursive=recursive)
+        if known_roots:
+            collection = replace(
+                collection,
+                roots=tuple(
+                    known_roots.get(path, root) for path, root in zip(collection.files, collection.roots)
+                ),
+            )
         requests = [
             InspectionRequest(
                 input_path=path,
@@ -241,8 +294,11 @@ class InspectionService:
                 output_directory=output_directory,
                 write_report=write_report,
                 conflict_policy=conflict_policy,
+                line_ending=line_ending,
+                input_root=root,
+                openedge_config=openedge_config,
             )
-            for path in collection.files
+            for path, root in zip(collection.files, collection.roots)
         ]
         return collection, self.inspect_many(
             requests,
