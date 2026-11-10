@@ -118,10 +118,16 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `python -m compileall -q src tests packaging` e `git diff --check` com exit 0.
   Limites: `result_class` do topo permanece
   `metadata`; nenhum OpenEdge real foi executado. Detalhes no histórico.
-- Branch de trabalho: `stage/9-desktop-compilation`. Etapa 9: CLI aceita `--line-ending`; GUI persiste fim de linha, executável, DLC e WRKDIR,
+- Etapa 9 integrada em `dev` (PR #68): CLI aceita `--line-ending`; GUI persiste fim de linha, executável, DLC e WRKDIR,
   e envia configuração OpenEdge ao serviço somente com o trio completo. Testes Qt offscreen
   e compilador simulado; nenhum OpenEdge real executado. Suíte: `Ran 427 tests in 99.042s` /
   `OK (skipped=1)`; detalhes em `docs/progresso-historico.md`.
+- Etapa 10: compilação real promoveu 15 gates controlados; a recusa do gate normal
+  `gate-n1-single` (`unknown`) era esperada pelo plano, que prevê `identical` no
+  perfil `min-size`. Os 12 controles e `referencias/matador.r` foram recusados.
+  Detalhes e hashes no histórico. Validação restrita à família `ASSIGN variável =
+  literal.` em artefatos do experimento controlado com OpenEdge 12.2. O gate do PRD
+  não foi atingido: não há corpus independente nem comportamento validado.
 - Limites/lacunas vivas: opcode, IR, limites de instrução e `.p` funcional geral continuam
   bloqueados; cobertura completa dos segmentos textuais de um perfil
   OpenEdge 12.2 e recuperação de comandos/expressões/fluxo ainda não provadas.
