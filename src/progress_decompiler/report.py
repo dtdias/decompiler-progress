@@ -6,6 +6,8 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
+from .assign_decoder import decode_assign_literals
+from .assign_generator import generate_source
 from .binary_reader import BoundedBinary
 from .corpus import extract_procedures_from_bytes, inspect_corpus
 from .detector import detect_r_code_bytes
@@ -14,7 +16,7 @@ from .procedure_links import (
     procedure_code_links_as_dict,
 )
 from .procedure_records import parse_proc_records, records_as_dict
-from .reconstruction import build_documentary_reconstruction
+from .reconstruction import DEFAULT_LINE_ENDING, build_documentary_reconstruction
 from .r_code import inspect_r_code_bytes
 from .segments import parse_segments_from_bytes, verified_segment_ranges
 from .encoding import write_bytes_atomically
@@ -26,6 +28,7 @@ def build_inspection_report(
     *,
     corpus_root: Path | None = None,
     corpus_snapshot: dict[str, object] | None = None,
+    line_ending: str = DEFAULT_LINE_ENDING,
 ) -> dict[str, object]:
     binary = BoundedBinary.read(r_code)
     data = binary.data
@@ -83,7 +86,46 @@ def build_inspection_report(
         "procedure_code_links": procedure_code_links,
         "segments": segments_data,
     }
-    reconstruction = build_documentary_reconstruction(report)
+    decode_result = decode_assign_literals(data)
+    if decode_result.program is not None:
+        program = decode_result.program
+        report["assign_family_decode"] = {
+            "status": "decoded",
+            "profile": program.profile,
+            "statement_count": program.count,
+            "assumptions": list(program.assumptions),
+            "rule_hashes": dict(program.rule_hashes),
+            "generated_source": generate_source(program),
+            "variable_provenance": asdict(program.variable_provenance),
+            "procedures": [
+                {
+                    "name": procedure.name,
+                    "name_source": procedure.name_source,
+                    "provenance": asdict(procedure.provenance),
+                }
+                for procedure in program.procedures
+            ],
+            "statements": [
+                {
+                    "variable": statement.variable,
+                    "variable_number": statement.variable_number,
+                    "literal": statement.literal,
+                    "literal_provenance": asdict(statement.literal_provenance),
+                    "target_provenance": asdict(statement.target_provenance),
+                }
+                for statement in program.statements
+            ],
+        }
+    else:
+        report["assign_family_decode"] = {
+            "status": "unknown",
+            "reason": decode_result.reason,
+            "checks": {
+                key: sorted(value) if isinstance(value, set) else value
+                for key, value in decode_result.checks.items()
+            },
+        }
+    reconstruction = build_documentary_reconstruction(report, line_ending=line_ending)
     report["reconstructed_abl"] = reconstruction.source
     report["reconstruction"] = reconstruction.metadata
     return report

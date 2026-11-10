@@ -6,11 +6,19 @@ from dataclasses import dataclass
 import re
 from pathlib import Path
 
+from .config import DEFAULT_OUTPUT_ENCODING
 from .encoding import write_reconstructed_source
 
 
 RECONSTRUCTION_SCHEMA = "progress-r-documentary-reconstruction-v1"
 SAFE_PROCEDURE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+LINE_ENDINGS = {"crlf": "\r\n", "lf": "\n"}
+DEFAULT_LINE_ENDING = "crlf"
+
+SOURCE_HINT_UNKNOWN = "unknown"
+SOURCE_HINT_W_REFERENCED = "w-referenced"
+W_FILE_REFERENCE_RULE = "text_evidence_w_extension_token_v1"
+W_FILE_TOKEN = re.compile(r"(?<![\w.])[\w./\\-]*[A-Za-z0-9_-]\.[wW](?![\w])")
 
 
 @dataclass(frozen=True)
@@ -45,8 +53,132 @@ def _cp850_display(value: str, raw_hex: str, warnings: list[str], offset: int) -
         return escaped
 
 
-def build_documentary_reconstruction(report: dict[str, object]) -> DocumentaryReconstruction:
+def _detect_source_hint(
+    text_evidence: list[dict[str, object]],
+) -> tuple[str, list[dict[str, object]]]:
+    """Flag a `.w` filename token found inside the R-code's own text evidence.
+
+    The on-disk `.r` filename never decides this; only bytes from `data` do.
+    """
+    evidence: list[dict[str, object]] = []
+    for item in text_evidence:
+        if not isinstance(item, dict):
+            continue
+        value = item.get("value")
+        offset = item.get("offset")
+        end_offset = item.get("end_offset")
+        if not isinstance(value, str) or not isinstance(offset, int) or not isinstance(end_offset, int):
+            continue
+        if not value:
+            continue
+        bytes_per_character = (end_offset - offset) / len(value)
+        for match in W_FILE_TOKEN.finditer(value):
+            evidence.append(
+                {
+                    "offset": offset + int(match.start() * bytes_per_character),
+                    "value": match.group(),
+                    "rule": W_FILE_REFERENCE_RULE,
+                    "confidence": "inferred",
+                }
+            )
+    hint = SOURCE_HINT_W_REFERENCED if evidence else SOURCE_HINT_UNKNOWN
+    return hint, evidence
+
+
+def _build_family_validated_reconstruction(
+    report: dict[str, object],
+    decode: dict[str, object],
+    *,
+    separator: str,
+    normalized_line_ending: str,
+) -> DocumentaryReconstruction:
+    """Render the decoded ASSIGN-literal family program; no documentary scaffolding."""
+    metadata = report.get("r_code_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    path = report.get("r_code", "unknown")
+    sha256 = metadata.get("sha256", "unknown")
+    size = metadata.get("size", "unknown")
+    profile = decode.get("profile", "unknown")
+    statement_count = decode.get("statement_count", 0)
+    assumptions_raw = decode.get("assumptions")
+    assumptions = [str(item) for item in assumptions_raw] if isinstance(assumptions_raw, list) else []
+    rule_hashes = decode.get("rule_hashes")
+    rule_hashes = rule_hashes if isinstance(rule_hashes, dict) else {}
+    generated_source = str(decode.get("generated_source", ""))
+
+    lines = [
+        "/* =====================================================================",
+        " * PROGRESS R-CODE FAMILY-VALIDATED RECONSTRUCTION",
+        f" * Input: {_cp850_metadata(path)}",
+        f" * SHA-256: {_cp850_metadata(sha256)}",
+        f" * Size: {_cp850_metadata(size)} bytes",
+        " * Output encoding: CP850",
+        " * Result: FAMILY-VALIDATED",
+        f" * Family: ASSIGN variable = non-negative integer literal (profile={_cp850_metadata(profile)})",
+        f" * Statement count: {_cp850_metadata(statement_count)}",
+        " *",
+        " * Decoder and generator recompiled byte-identical on a fresh holdout of this",
+        " * sample family only; this specific file was not recompiled.",
+        " * Assumptions (template, not read from these bytes):",
+    ]
+    lines.extend(f" * - {_cp850_metadata(assumption)}" for assumption in assumptions)
+    lines.extend(
+        [
+            " * ===================================================================== */",
+            "",
+        ]
+    )
+    body_lines = generated_source.replace("\r\n", "\n").split("\n")
+    if body_lines and body_lines[-1] == "":
+        body_lines.pop()
+    lines.extend(body_lines)
+
+    return DocumentaryReconstruction(
+        source=separator.join(lines) + separator,
+        metadata={
+            "schema": RECONSTRUCTION_SCHEMA,
+            "result_class": "family-validated",
+            "source_encoding": "cp850",
+            "output_encoding": DEFAULT_OUTPUT_ENCODING,
+            "line_ending": normalized_line_ending,
+            "claim": (
+                "ASSIGN variable = literal family only: decoder and generator recompiled "
+                "byte-identical on a fresh holdout of this sample family; this specific "
+                "file was not recompiled. Not a general decompiler."
+            ),
+            "profile": profile,
+            "statement_count": statement_count,
+            "assumptions": assumptions,
+            "rule_hashes": rule_hashes,
+            "functional_reconstruction": {"status": "accepted"},
+            "provenance": {
+                "variable_provenance": decode.get("variable_provenance"),
+                "procedures": decode.get("procedures"),
+                "statements": decode.get("statements"),
+            },
+        },
+    )
+
+
+def build_documentary_reconstruction(
+    report: dict[str, object], *, line_ending: str = DEFAULT_LINE_ENDING
+) -> DocumentaryReconstruction:
     """Create a readable `.p` document without inventing executable ABL logic."""
+    normalized_line_ending = line_ending.casefold()
+    separator = LINE_ENDINGS.get(normalized_line_ending)
+    if separator is None:
+        raise ValueError("line_ending must be crlf or lf")
+    assign_decode = report.get("assign_family_decode")
+    assign_decode = assign_decode if isinstance(assign_decode, dict) else None
+    if assign_decode is not None and assign_decode.get("status") == "decoded":
+        return _build_family_validated_reconstruction(
+            report, assign_decode, separator=separator, normalized_line_ending=normalized_line_ending
+        )
+    refusal_reason = (
+        str(assign_decode.get("reason", ""))
+        if assign_decode is not None and assign_decode.get("status") == "unknown"
+        else None
+    )
     metadata = report.get("r_code_metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
     warnings: list[str] = []
@@ -141,28 +273,52 @@ def build_documentary_reconstruction(report: dict[str, object]) -> DocumentaryRe
     if not text_evidence:
         lines.append("/* No displayable text candidate was identified. */")
 
+    source_hint, source_hint_evidence = _detect_source_hint(text_evidence)
+    if source_hint == SOURCE_HINT_W_REFERENCED:
+        warnings.append(
+            "source_hint w-referenced: a .w filename token was observed inside the "
+            "R-code's own text evidence; this is a reference to .w, not proof of "
+            "source origin; visual artifacts and interface metadata are not "
+            "recovered by this document and may require separate reconstruction."
+        )
+
+    if refusal_reason is not None:
+        warnings.append(f"ASSIGN-literal family reconstruction refused: {refusal_reason}")
+
     if warnings:
         lines.extend(["", "/* WARNINGS"])
         lines.extend(f" * {_cp850_metadata(warning)}" for warning in warnings)
         lines.append(" */")
 
+    functional_reconstruction = (
+        {"status": "refused", "reason": refusal_reason}
+        if refusal_reason is not None
+        else {"status": "not-attempted"}
+    )
     result = DocumentaryReconstruction(
-        source="\n".join(lines) + "\n",
+        source=separator.join(lines) + separator,
         metadata={
             "schema": RECONSTRUCTION_SCHEMA,
             "result_class": "partial-non-compilable",
             "source_encoding": "cp850",
+            "output_encoding": DEFAULT_OUTPUT_ENCODING,
+            "line_ending": normalized_line_ending,
             "claim": "Observed text and structural procedure metadata only; executable source logic is unknown.",
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
+            "source_hint": source_hint,
+            "source_hint_evidence": source_hint_evidence,
             "warnings": warnings,
+            "functional_reconstruction": functional_reconstruction,
         },
     )
     return result
 
 
-def write_documentary_reconstruction(path: Path, report: dict[str, object]) -> DocumentaryReconstruction:
+def write_documentary_reconstruction(
+    path: Path, report: dict[str, object], *, line_ending: str = DEFAULT_LINE_ENDING
+) -> DocumentaryReconstruction:
     """Write one documentary reconstruction using strict CP850 encoding."""
-    reconstruction = build_documentary_reconstruction(report)
+    reconstruction = build_documentary_reconstruction(report, line_ending=line_ending)
     write_reconstructed_source(path, reconstruction.source)
     return reconstruction

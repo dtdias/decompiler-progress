@@ -6,6 +6,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Literal
 
+from .config import DEFAULT_LINE_ENDING
+from .openedge import OpenEdgeConfig
+
 
 ConflictPolicy = Literal["fail", "suffix"]
 InspectionStatus = Literal["completed", "failed", "cancelled"]
@@ -30,6 +33,9 @@ class InputCollection:
     files: tuple[Path, ...]
     rejected: tuple[InputRejection, ...] = ()
     duplicate_count: int = 0
+    # Directory each file was discovered under during a directory scan, aligned with `files`;
+    # None for files passed individually.
+    roots: tuple[Path | None, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -49,6 +55,12 @@ class InspectionRequest:
     write_report: bool = True
     conflict_policy: ConflictPolicy = "fail"
     write_source: bool = True
+    line_ending: str = DEFAULT_LINE_ENDING
+    # Directory input_path was discovered under, for mirroring its relative path into
+    # output_directory; None keeps the current flat layout.
+    input_root: Path | None = None
+    # Compiler to validate the written .p against; None skips validation and promotion.
+    openedge_config: OpenEdgeConfig | None = None
 
 
 @dataclass(frozen=True)

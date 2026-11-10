@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .config import load_config
 from .corpus import inspect_corpus
+from .generated_source_validation import promote_result_class, validate_generated_source
 from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .samples import assert_safe_output_directory
@@ -946,17 +947,29 @@ def main() -> int:
 
     if args.r_code is None:
         parser.error("--r-code is required for inspection")
-    report = build_inspection_report(args.r_code, corpus_root=args.corpus)
+    report = build_inspection_report(args.r_code, corpus_root=args.corpus, line_ending=settings.line_ending)
     source_output = args.source_output or args.output.parent / f"{args.r_code.stem}.p"
     conflict_policy = args.conflict_policy or settings.conflict_policy
+    openedge_config = None
+    if args.openedge_executable is not None and args.openedge_dlc is not None and args.openedge_wrkdir is not None:
+        openedge_config = OpenEdgeConfig(
+            executable=args.openedge_executable,
+            dlc=args.openedge_dlc,
+            wrkdir=args.openedge_wrkdir,
+            timeout_seconds=args.openedge_timeout,
+            version=args.openedge_version,
+        )
     try:
         output_path, source_output = plan_output_paths(
             (args.output, source_output),
             conflict_policy,
         )
         assert_safe_output_directory(source_output.parent, research_corpus)
+        write_documentary_reconstruction(source_output, report, line_ending=settings.line_ending)
+        if openedge_config is not None:
+            validation = validate_generated_source(source_output, openedge_config)
+            report = promote_result_class(report, validation)
         write_json_report(output_path, report, corpus_directory=research_corpus)
-        write_documentary_reconstruction(source_output, report)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(
