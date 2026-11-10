@@ -821,3 +821,47 @@ fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
   `python -m compileall -q src tests packaging` e `git diff --check` com exit 0.
 - Limites: GUI ainda não fornece config ao fluxo; `result_class` do topo permanece
   `metadata`; nenhum OpenEdge real foi executado.
+### 2026-11-10 — Etapa 10: compilação real, gate conforme plano
+
+O plano congelado prevê o gate normal `gate-n1-single` como `unknown` e
+`identical` para `min-size`. O caminho normal da CLI compilou os `.p` reconstruídos
+de 15 dos 16 gates dos perfis normal e min-size com OpenEdge 12.2 e os promoveu a
+`compilation-validated`. A recusa esperada de `gate-n1-single` reportou
+`segment sizes and counters do not agree on one statement count`. Os 12 controles
+e `referencias/matador.r` foram recusados e não promovidos. A compilação dos
+respectivos arquivos documentais não comprova reconstrução funcional. A repetição
+do gate normal `gate-n2-zero-one` produziu o mesmo SHA-256 de `.p`:
+`1155992433f630c6e5322c42e7576d2df00c1765c06383d92d5b6c37b4bd27fd`.
+
+Comando: `python -m progress_decompiler.cli --r-code <r> --output <relatorio>
+--source-output <p> --openedge-executable C:\Progress\DLC122\bin\_progres.exe
+--openedge-dlc C:\Progress\DLC122 --openedge-wrkdir <wrk>`. Arquivos, relatórios,
+comandos e hashes SHA-256 por caso estão fora do repositório em
+`%USERPROFILE%\Documents\progress-r-evidence\product-compile-20261110\summary-v2.json`.
+O `ALL PASS` do primeiro script era inválido: ignorava a falha de uma asserção
+baseada na expectativa equivocada. O resumo v2 compara cada caso com o plano:
+30 registros, incluindo repetição e corpus, 30 passam.
+SHA-256 do compilador: `96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277`.
+O driver executa COMPILE da cópia do `.p`, sem RUN do alvo. O teste opt-in do
+serviço de inspeção com `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122` passou
+na execução de 25 testes (`OK`).
+
+Após corrigir o texto neutro no cabeçalho `.p` e no campo `claim`, a CLI foi
+reexecutada nos dois perfis e em um controle. Hashes SHA-256 de `.p` e relatório:
+
+| Perfil/caso | `.p` | relatório | Resultado |
+|---|---|---|---|
+| normal/gate-n2-zero-one | `98965d38a7d6bb82f6dcc455e28caa3ae7f1758a5461690b22773147ad516424` | `221e2a22ce619efea8b7607690dd54bc0f52b5d73bfdc3a1bb58248afbcb82b4` | compilation-validated, compiled, 0 |
+| min-size/gate-n2-zero-one | `a3f7dd0bf84de5d74d316e1edf3465125759fffd404d3fa8fd489bff87a74761` | `cf343060169121845d8ba46a5f3e6acfc092cb69fe592e01db7400b52a40a692` | compilation-validated, compiled, 0 |
+| normal/control-negative-n3 | `1c44ef61725d22ae69326007153a330ec61b03fe876b1950efcfa26959498b5a` | `7a20ae82762a28f52e17cc29db11118fd1ab39f2f37b561a92bb42976e6c00c6` | recusado, partial-non-compilable, compiled, 0 |
+
+Os `.r` de entrada, seus hashes e a execução estão em `recheck-v2.json` e
+`recheck-v2.py`, no diretório externo acima. O `.p` não é reescrito após compilar.
+Suíte final sem opt-in: `Ran 428 tests in 154.410s`, `OK (skipped=2)`;
+teste opt-in isolado com DLC: `Ran 1 test in 0.289s`, `OK`. `compileall` e
+`git diff --check`: exit 0.
+
+Resultado: gate da Etapa 10 passa conforme o plano congelado. Limites: a classe
+validada só se aplica à família `ASSIGN var = literal.` nos artefatos do experimento
+controlado com OpenEdge 12.2. O gate do PRD para descompilação funcional não foi
+atingido: não há corpus independente nem comportamento validado.
