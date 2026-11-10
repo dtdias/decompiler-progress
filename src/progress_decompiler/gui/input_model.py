@@ -17,6 +17,9 @@ class InputRow:
     stage: str = "na fila"
     result: str = "pendente"
     error: str | None = None
+    # Directory this file was discovered under ("Adicionar pasta"); None for files
+    # added individually ("Adicionar .r"), matching InputCollection.roots semantics.
+    root: Path | None = None
 
 
 class InputListModel(QAbstractTableModel):
@@ -71,10 +74,15 @@ class InputListModel(QAbstractTableModel):
             return Qt.ItemFlag.NoItemFlags
         return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
 
-    def add_paths(self, paths: list[Path] | tuple[Path, ...]) -> int:
+    def add_paths(
+        self,
+        paths: list[Path] | tuple[Path, ...],
+        roots: list[Path | None] | tuple[Path | None, ...] | None = None,
+    ) -> int:
         existing = {row.path for row in self._rows}
         additions: list[InputRow] = []
-        for raw_path in paths:
+        aligned_roots = roots if roots is not None else [None] * len(paths)
+        for raw_path, root in zip(paths, aligned_roots):
             path = Path(raw_path).expanduser().resolve()
             if path in existing or not path.is_file() or path.suffix.casefold() != ".r":
                 continue
@@ -83,7 +91,7 @@ class InputListModel(QAbstractTableModel):
                 size: int | None = path.stat().st_size
             except OSError:
                 size = None
-            additions.append(InputRow(path=path, size=size))
+            additions.append(InputRow(path=path, size=size, root=root))
         if not additions:
             return 0
         first = len(self._rows)
@@ -109,6 +117,10 @@ class InputListModel(QAbstractTableModel):
 
     def paths(self) -> tuple[Path, ...]:
         return tuple(row.path for row in self._rows)
+
+    def roots(self) -> tuple[Path | None, ...]:
+        """Discovery root per queued row, aligned with `paths()`."""
+        return tuple(row.root for row in self._rows)
 
     def set_status(self, path: Path, stage: str, error: str | None = None) -> None:
         resolved = Path(path).expanduser().resolve()

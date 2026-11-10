@@ -188,3 +188,6 @@ PRD.md
 !PRD.md
 AGENTS.md
 AGENTS.md
+
+# Loose raw test output at repo root (agent evidence, not versioned)
+/result_full.txt
