@@ -33,6 +33,7 @@ from ..binary_diff import diff_r_code
 from ..config import AppConfig, ConfigLoadResult, load_config, save_config
 from ..inspection_service import collect_r_code_inputs
 from ..models import InputCollection, InspectionProgress, InspectionResult
+from ..openedge import OpenEdgeConfig
 from ..report import write_json_report
 from .input_model import InputListModel
 from .workers import InspectionWorker
@@ -97,7 +98,13 @@ class MainWindow(QMainWindow):
         self.openedge_executable_edit = QLineEdit(
             str(self._settings.openedge_executable) if self._settings.openedge_executable is not None else ""
         )
+        self.openedge_dlc_edit = QLineEdit(str(self._settings.openedge_dlc or ""))
+        self.openedge_wrkdir_edit = QLineEdit(str(self._settings.openedge_wrkdir or ""))
         self.openedge_version_edit = QLineEdit(self._settings.openedge_version)
+        self.line_ending_combo = QComboBox()
+        self.line_ending_combo.addItem("CRLF", "crlf")
+        self.line_ending_combo.addItem("LF", "lf")
+        self.line_ending_combo.setCurrentIndex(self.line_ending_combo.findData(self._settings.line_ending))
         self.conflict_combo = QComboBox()
         self.conflict_combo.addItem("Recusar sobrescrita", "fail")
         self.conflict_combo.addItem("Adicionar sufixo", "suffix")
@@ -108,7 +115,10 @@ class MainWindow(QMainWindow):
         settings.addRow("Recursão", self.recursive_check)
         settings.addRow("Perfil R-code", self.profile_edit)
         settings.addRow("Conflitos", self.conflict_combo)
+        settings.addRow("Fim de linha", self.line_ending_combo)
         settings.addRow("Executável OpenEdge (opcional)", self.openedge_executable_edit)
+        settings.addRow("DLC OpenEdge (opcional)", self.openedge_dlc_edit)
+        settings.addRow("WRKDIR OpenEdge (opcional)", self.openedge_wrkdir_edit)
         settings.addRow("Versão OpenEdge", self.openedge_version_edit)
         layout.addLayout(settings)
 
@@ -211,9 +221,17 @@ class MainWindow(QMainWindow):
             self._log("Nenhum arquivo .r na fila.")
             return
         roots = self._model.roots()
-        self._save_settings()
+        if not self._save_settings():
+            return
         output = self._settings.output_directory
         policy = self._settings.conflict_policy
+        executable = self._settings.openedge_executable
+        dlc = self._settings.openedge_dlc
+        wrkdir = self._settings.openedge_wrkdir
+        openedge_config = (
+            OpenEdgeConfig(executable=executable, dlc=dlc, wrkdir=wrkdir, version=self._settings.openedge_version)
+            if executable is not None and dlc is not None and wrkdir is not None else None
+        )
         self._results.clear()
         self.progress_bar.setRange(0, len(paths))
         self.progress_bar.setValue(0)
@@ -229,6 +247,7 @@ class MainWindow(QMainWindow):
             policy,
             self._settings.line_ending,
             roots=roots,
+            openedge_config=openedge_config,
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -533,11 +552,14 @@ class MainWindow(QMainWindow):
             recursive_scan=self.recursive_check.isChecked(),
             rcode_profile=self.profile_edit.text().strip() or "unknown",
             conflict_policy=str(self.conflict_combo.currentData() or self._settings.conflict_policy),
+            line_ending=str(self.line_ending_combo.currentData() or self._settings.line_ending),
             openedge_executable=(
                 Path(self.openedge_executable_edit.text().strip())
                 if self.openedge_executable_edit.text().strip()
                 else None
             ),
+            openedge_dlc=Path(self.openedge_dlc_edit.text().strip()) if self.openedge_dlc_edit.text().strip() else None,
+            openedge_wrkdir=Path(self.openedge_wrkdir_edit.text().strip()) if self.openedge_wrkdir_edit.text().strip() else None,
             openedge_version=self.openedge_version_edit.text().strip() or "unknown",
         )
 
