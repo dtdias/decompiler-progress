@@ -12,7 +12,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `docs/progresso-historico.md`, entrada "stage/4-min-reconstruction — D: reconstrução
   mínima"): decodificada só do `.r` e recompilada byte a byte nos ranges verificados.
   O produto segue inspetor/reconstrutor parcial.
-- Integração: `dev` (merge mais recente: PR #66, `stage/4-min-reconstruction`).
+- Integração: `dev` (merge mais recente: PR #67, `stage/8-openedge-validation`).
   `main` só é promovido após o gate da Fase 1.
 - Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
   saída documental sem abrir o gate de opcode.
@@ -22,7 +22,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `OK (skipped=1)` em duas execuções independentes; `compileall` e `git diff --check`
   com exit 0. Log bruto retido fora do repo, SHA256
   `94BFDF58AF1BA852F514403AA80F4C95B47E6DC36F4F418964912D0CEA7A783E`.
-- Branch de trabalho: `stage/6-output-fidelity` (a partir de `dev` após o PR #66). Etapa 6
+- Etapa 6
   (T03..T07, T06b) entregou: fim de linha do `.p` configurável (`AppConfig.line_ending`,
   `crlf`/`lf`, default `crlf`), propagado a CLI/serviço/relatório/self-test/GUI; relatório
   JSON declarando `reconstruction.output_encoding`/`line_ending` e
@@ -39,7 +39,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `gui/input_model.py:22,80-94,121-123`, `gui/workers.py:29,38,52`,
   `inspection_service.py:244-283`), provado por `tests/test_workers.py:45-99` em Qt
   offscreen — não exercitado em GUI real.
-- Branch de trabalho atual: `stage/7-assign-product`. Etapa 7, T08: a reconstrução da
+- Etapa 7, T08: a reconstrução da
   família `ASSIGN variável = literal.` passou a sair pelo caminho normal do produto
   (relatório + `.p` de CLI/serviço/GUI), com ponto de decisão único em
   `report.py:89-106` (`assign_family_decode`). Aceito gera `.p` `family-validated` com
@@ -79,7 +79,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `OK (skipped=1)`, `compileall` e `git diff --check` com exit 0.
 - Limite declarado do T10: só 3 dos 19 pontos de recusa do decoder estão cobertos por
   teste; o texto das mensagens de `_unknown` não foi revisado.
-- Branch de trabalho atual: `stage/8-openedge-validation`. Etapa 8, T11:
+- Etapa 8, T11:
   `generated_source_validation.validate_generated_source(p_path, config, *, compiler=None)`
   compila uma CÓPIA do `.p` em `tempfile.TemporaryDirectory` próprio
   (`generated_source_validation.py:29-49`), reusando `openedge._compile_one`,
@@ -109,20 +109,21 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `tests/test_generated_source_validation.py:133-226` (promoção completa, não-mutação de
   entrada, 4 status não-compilados, identidade incompleta, sha256 divergente, recusa).
   Suíte: `Ran 415 tests` / `OK (skipped=1)`, `compileall` e `git diff --check` exit 0.
- - Limites declarados do T12: `promote_result_class` não tem chamador — CLI, GUI e
-  `AppConfig` seguem sem o fio (`config.py:30-31` só com `openedge_executable`/
-  `openedge_version`); o `result_class` do topo do relatório (`report.py:72`, sempre
+ - Limites declarados do T12: o `result_class` do topo do relatório (`report.py:72`, sempre
   `metadata`) não é tocado; nenhum compilador OpenEdge real foi executado, então nenhum
   artefato do projeto é hoje `compilation-validated`. O vínculo por sha256 compara o texto
   em memória, não os bytes do `.p` em disco: se o gravador aplicar fim de linha diferente do
   texto do relatório, a promoção é negada (falha conservadora, nunca falso positivo).
 - T13: correção coberta por 3 testes; suíte `Ran 423 tests` / `OK (skipped=1)`;
   `python -m compileall -q src tests packaging` e `git diff --check` com exit 0.
-  Limites: GUI ainda não fornece config ao fluxo; `result_class` do topo permanece
+  Limites: `result_class` do topo permanece
   `metadata`; nenhum OpenEdge real foi executado. Detalhes no histórico.
+- Branch de trabalho: `stage/9-desktop-compilation`. Etapa 9: CLI aceita `--line-ending`; GUI persiste fim de linha, executável, DLC e WRKDIR,
+  e envia configuração OpenEdge ao serviço somente com o trio completo. Testes Qt offscreen
+  e compilador simulado; nenhum OpenEdge real executado. Suíte: `Ran 427 tests in 99.042s` /
+  `OK (skipped=1)`; detalhes em `docs/progresso-historico.md`.
 - Limites/lacunas vivas: opcode, IR, limites de instrução e `.p` funcional geral continuam
-  bloqueados; sem flag CLI `--line-ending`; sem controle
-  novo de fim de linha na GUI; cobertura completa dos segmentos textuais de um perfil
+  bloqueados; cobertura completa dos segmentos textuais de um perfil
   OpenEdge 12.2 e recuperação de comandos/expressões/fluxo ainda não provadas.
 
 ## 2. Concluído
@@ -389,7 +390,8 @@ Aceite: primeiro .r → .p funcional, sem consultar fonte-oráculo na geração.
 - [ ] Tabelas, buffers, queries e dependências de banco/includes/PROPATH.
 - [ ] Reconstrução de elementos GUI quando viável.
 - [ ] Validação contra pares independentes do corpus.
-- [ ] Integração da reconstrução e compilação opcional no desktop.
+- [ ] Integração da reconstrução e compilação opcional no desktop: parcialmente atendida;
+  GUI verificada apenas offscreen e compilação apenas com simulador.
 - [ ] Visualização avançada e navegação de offsets.
 - [ ] Cancelamento de operações longas dentro de uma etapa.
 - [ ] Regressões por versão e ampliação somente com amostras suficientes.

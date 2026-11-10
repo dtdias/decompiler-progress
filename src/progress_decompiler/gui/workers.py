@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from ..inspection_service import InspectionService
 from ..models import ConflictPolicy, InspectionProgress
+from ..openedge import OpenEdgeConfig
 
 
 class InspectionWorker(QObject):
@@ -27,6 +28,7 @@ class InspectionWorker(QObject):
         conflict_policy: ConflictPolicy,
         line_ending: str,
         roots: tuple[Path | None, ...] | None = None,
+        openedge_config: OpenEdgeConfig | None = None,
     ) -> None:
         super().__init__()
         self._paths = paths
@@ -36,6 +38,7 @@ class InspectionWorker(QObject):
         self._conflict_policy = conflict_policy
         self._line_ending = line_ending
         self._roots = roots
+        self._openedge_config = openedge_config
         self._cancel_event = Event()
         self._service = InspectionService()
 
@@ -50,6 +53,7 @@ class InspectionWorker(QObject):
                 conflict_policy=self._conflict_policy,
                 line_ending=self._line_ending,
                 roots=self._roots,
+                openedge_config=self._openedge_config,
                 cancel_event=self._cancel_event,
                 progress_callback=self._emit_progress,
             )

@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -14,6 +15,11 @@ except ImportError:
 
 if PYSIDE6_AVAILABLE:
     from progress_decompiler.gui.workers import InspectionWorker
+    from progress_decompiler.openedge import OpenEdgeConfig
+    try:
+        from assign_fixture import _fake_ranges, build as build_assign_family
+    except ImportError:
+        from tests.assign_fixture import _fake_ranges, build as build_assign_family
 
 
 @unittest.skipUnless(PYSIDE6_AVAILABLE, "PySide6 extra is not installed")
@@ -21,6 +27,33 @@ class WorkerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QCoreApplication.instance() or QCoreApplication([])
+
+    def test_worker_optional_compilation_and_lf(self) -> None:
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as temporary_directory:
+                root = Path(temporary_directory)
+                source = root / "sample.r"
+                source.write_bytes(build_assign_family("min-size", [(1, 3), (2, 4)]))
+                executable = root / "fake.exe"
+                executable.write_bytes(b"fake compiler")
+                dlc, wrkdir = root / "dlc", root / "work"
+                dlc.mkdir()
+                wrkdir.mkdir()
+                config = OpenEdgeConfig(executable=executable, dlc=dlc, wrkdir=wrkdir) if enabled else None
+                worker = InspectionWorker((source,), None, root / "out", True, "fail", "lf", openedge_config=config)
+                completed = []
+                worker.completed.connect(lambda collection, results: completed.extend(results))
+                fake = lambda *args: {"status": "compiled", "return_code": 0, "stdout": "", "stderr": ""}
+                with patch("progress_decompiler.openedge._compile_one", fake), patch(
+                    "progress_decompiler.assign_decoder.verified_segment_ranges", _fake_ranges
+                ), patch("progress_decompiler.assign_decoder.parse_segments_from_bytes", lambda data: data):
+                    worker.run()
+                self.assertEqual(1, len(completed))
+                reconstruction = completed[0].report["reconstruction"]
+                self.assertEqual(enabled, "compilation" in reconstruction)
+                if enabled:
+                    self.assertEqual("compilation-validated", reconstruction["result_class"])
+                self.assertNotIn(b"\r", completed[0].source_path.read_bytes())
 
     def test_worker_emits_progress_and_independent_completion(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

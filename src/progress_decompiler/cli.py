@@ -246,6 +246,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--source-output", type=Path)
     parser.add_argument("--conflict-policy", choices=("fail", "suffix"))
+    parser.add_argument("--line-ending", choices=("crlf", "lf"))
     parser.add_argument("--write-controlled-samples", type=Path)
     parser.add_argument("--compare-controlled-samples", type=Path)
     parser.add_argument("--compiled-r-code-dir", type=Path)
@@ -947,7 +948,8 @@ def main() -> int:
 
     if args.r_code is None:
         parser.error("--r-code is required for inspection")
-    report = build_inspection_report(args.r_code, corpus_root=args.corpus, line_ending=settings.line_ending)
+    line_ending = args.line_ending or settings.line_ending
+    report = build_inspection_report(args.r_code, corpus_root=args.corpus, line_ending=line_ending)
     source_output = args.source_output or args.output.parent / f"{args.r_code.stem}.p"
     conflict_policy = args.conflict_policy or settings.conflict_policy
     openedge_config = None
@@ -965,7 +967,7 @@ def main() -> int:
             conflict_policy,
         )
         assert_safe_output_directory(source_output.parent, research_corpus)
-        write_documentary_reconstruction(source_output, report, line_ending=settings.line_ending)
+        write_documentary_reconstruction(source_output, report, line_ending=line_ending)
         if openedge_config is not None:
             validation = validate_generated_source(source_output, openedge_config)
             report = promote_result_class(report, validation)
