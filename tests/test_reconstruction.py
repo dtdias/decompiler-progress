@@ -19,6 +19,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class ReconstructionTests(unittest.TestCase):
+    def test_cli_line_ending_override_and_invalid_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "sample.r"
+            source.write_bytes(b"\x00PROC Sample 1,,\x00")
+            report = root / "report.json"
+            output = root / "sample.p"
+            args = ["progress-decompiler", "--r-code", str(source), "--output", str(report),
+                    "--source-output", str(output), "--line-ending", "lf"]
+            with patch.object(sys, "argv", args):
+                self.assertEqual(0, cli.main())
+            self.assertNotIn(b"\r", output.read_bytes())
+            self.assertEqual("lf", json.loads(report.read_text(encoding="utf-8"))["reconstruction"]["line_ending"])
+            with patch.object(sys, "argv", args[:-1] + ["invalid"]), self.assertRaises(SystemExit) as error:
+                cli.main()
+            self.assertEqual(2, error.exception.code)
+
     def test_cli_writes_documentary_source_in_cp850(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)

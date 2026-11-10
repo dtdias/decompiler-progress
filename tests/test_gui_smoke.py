@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -82,6 +83,9 @@ class GuiSmokeTests(unittest.TestCase):
             window.profile_edit.setText("openedge-12.2")
             window.openedge_executable_edit.setText(str(root / "dlc" / "bin" / "_progres.exe"))
             window.openedge_version_edit.setText("12.2")
+            window.openedge_dlc_edit.setText(str(root / "dlc"))
+            window.openedge_wrkdir_edit.setText(str(root / "work"))
+            window.line_ending_combo.setCurrentIndex(window.line_ending_combo.findData("lf"))
 
             self.assertTrue(window._save_settings())
             saved = AppConfig.from_dict(json.loads(config_path.read_text(encoding="utf-8")))
@@ -89,6 +93,59 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertEqual("openedge-12.2", saved.rcode_profile)
             self.assertEqual(root / "dlc" / "bin" / "_progres.exe", saved.openedge_executable)
             self.assertEqual("12.2", saved.openedge_version)
+            self.assertEqual(root / "dlc", saved.openedge_dlc)
+            self.assertEqual(root / "work", saved.openedge_wrkdir)
+            self.assertEqual("lf", saved.line_ending)
+            reopened = MainWindow(ConfigLoadResult(saved, config_path))
+            self.assertEqual(str(root / "dlc"), reopened.openedge_dlc_edit.text())
+            self.assertEqual(str(root / "work"), reopened.openedge_wrkdir_edit.text())
+            self.assertEqual("lf", reopened.line_ending_combo.currentData())
+            reopened.close()
+            window.close()
+
+    def test_worker_receives_complete_config_only(self) -> None:
+        for complete in (False, True):
+            with self.subTest(complete=complete), tempfile.TemporaryDirectory() as temporary_directory:
+                root = Path(temporary_directory)
+                source = root / "sample.r"
+                source.write_bytes(b"r-code")
+                window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+                window.output_edit.setText(str(root / "out"))
+                window.openedge_executable_edit.setText(str(root / "compiler"))
+                window.openedge_dlc_edit.setText(str(root / "dlc"))
+                if complete:
+                    window.openedge_wrkdir_edit.setText(str(root / "work"))
+                window.line_ending_combo.setCurrentIndex(window.line_ending_combo.findData("lf"))
+                window._add_candidates([source])
+                with patch("progress_decompiler.gui.main_window.InspectionWorker") as worker, patch(
+                    "progress_decompiler.gui.main_window.QThread"
+                ):
+                    window._start_analysis()
+                    args, kwargs = worker.call_args
+                    self.assertEqual("lf", args[5])
+                    config = kwargs["openedge_config"]
+                    if complete:
+                        self.assertEqual(root / "compiler", config.executable)
+                        self.assertEqual(root / "dlc", config.dlc)
+                        self.assertEqual(root / "work", config.wrkdir)
+                    else:
+                        self.assertIsNone(config)
+                window._thread = None
+                window._worker = None
+                window.close()
+
+    def test_analysis_stops_if_settings_cannot_be_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "sample.r"
+            source.write_bytes(b"r-code")
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            window._add_candidates([source])
+            with patch.object(window, "_save_settings", return_value=False), patch(
+                "progress_decompiler.gui.main_window.InspectionWorker"
+            ) as worker:
+                window._start_analysis()
+                worker.assert_not_called()
             window.close()
 
     def test_two_files_binary_differential(self) -> None:
