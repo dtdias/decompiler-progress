@@ -1,5 +1,57 @@
 # Progresso — histórico de sessões
 
+## 2026-11-11 — stage/14-function-frames — derivação exploratória
+
+84 compilações sintéticas, 14 casos × 2 perfis × 3 repetições, com mesmo
+caminho de fonte CP850 e driver restrito a `COMPILE`, terminaram `compiled`.
+Nenhum `.r` ou programa compilado foi executado e nenhum oráculo foi usado.
+Os artefatos, identidades e hashes estão fora do repositório em
+`%LOCALAPPDATA%/Temp/opencode/function-frames-14-1df85305f3/`:
+`results.json` SHA-256
+`4d2009441a17836328a158b24e290bd7695441d7ebc5632bcedc8f8b5c9421c5`;
+`research-14.json` SHA-256
+`f8a6931223021b77e7807fe026dc2fca57c4ec94aa294e0bbcbf29fa7692f748`.
+Como estão em diretório temporário, esses artefatos podem ser removidos pelo
+sistema. Os relatórios são derivação, não holdout.
+
+`function_frames_research.research_function_frames` reporta regiões candidatas
+A/B/C/cauda, ocorrências de `TXS\0`, trechos ASCII e candidatos exatos de 32
+bytes, com offsets. Procura o padrão da região C até EOF quando C existe e,
+caso contrário, da cauda até EOF. O padrão admite int32 variável e não prova
+tipo, função proprietária, limite de instrução ou semântica de retorno. A
+ferramenta não altera `segments.py`, relatório do produto ou `.p` documental.
+
+| Caso | A tamanho | B tamanho | Candidatos int32 observados |
+|---|---:|---:|---|
+| `RETURN 1` / `RETURN 7` | 656 | 40 | 1 / 7 |
+| `RETURN p` | 824 | 32 | nenhum |
+| `RETURN p + 1` / `RETURN p * 2` | 824 | 80 | 1 / 2 |
+| `IF p = ? THEN RETURN 1. RETURN 2.` | 888 | 144 | 1, 2 |
+| `RETURN "x"` CHARACTER | 656 | 32 | nenhum |
+| `RETURN 1.5` DECIMAL / `RETURN TRUE` LOGICAL | 656 | 40 | nenhum |
+| duas / três funções INTEGER | 1088 / 1520 | 72 / 104 | 1, 7 / 1, 7, 9 |
+
+Tamanhos e candidatos acima ocorreram nos dois perfis; os offsets variam. Em
+normal com duas funções os candidatos estão em 1895 e 1927, enquanto o ponteiro
+de cauda é 1954: o segundo candidato cruza esse limite. Logo, procurar apenas
+em `[u32@0x50, EOF)` não cobre todos os candidatos no perfil normal. Os bytes
+de B e os offsets completos constam do JSON externo; não foi estabelecida uma
+tabela de entradas por função nem o significado de B.
+
+Comparações byte a byte de A, apenas com tamanhos iguais e removendo variação
+entre as três repetições, encontraram `ret1` vs `ret7`: 34 posições estáveis
+em normal e 32 em MIN-SIZE; em MIN-SIZE todas estão em `A+79..110`. Para
+`param` vs `add`, 34/32 posições, também `A+79..110` em MIN-SIZE; `add` vs
+`mul`, 33/31. Essas posições não foram atribuídas a instruções: blocos de bytes
+com aparência de hash ou metadados podem mudar. Casos A com tamanhos diferentes
+não foram alinhados. Não há bloco por função, vínculo TXS/nome, assinatura,
+índices, operadores ou saltos identificados. A hipótese de exatamente um
+quadro do template por função é contradita por `RETURN p`, CHARACTER e `IF`.
+
+Não foi congelada regra de corpos nem houve holdout: faltou uma hipótese capaz
+de cobrir sequer a derivação. Nenhuma conclusão foi aplicada ao corpus ou
+comparada com fontes-oráculo. O produto continua inspetor/reconstrutor parcial.
+
 ## 2026-11-11 — stage/13-rcode-coverage-map — pesquisa de cabeçalho
 
 `coverage_map.build_coverage_map` classifica cada byte pela cobertura do parser,
