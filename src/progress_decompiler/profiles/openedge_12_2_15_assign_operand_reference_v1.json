@@ -1,0 +1,266 @@
+{
+  "candidate_fields": [
+    {
+      "end_exclusive": 1873,
+      "field_observations": {
+        "assign_operand_d1_a101": [
+          "6500"
+        ],
+        "assign_operand_d2_a257": [
+          "0101"
+        ],
+        "assign_operand_d3_a513": [
+          "0102"
+        ],
+        "assign_operand_d4_a769": [
+          "0103"
+        ],
+        "assign_operand_d5_b101": [
+          "6500"
+        ],
+        "assign_operand_d6_c101": [
+          "6500"
+        ],
+        "assign_operand_d7_d101": [
+          "6500"
+        ],
+        "assign_operand_d8_b257": [
+          "0101"
+        ]
+      },
+      "kind": "literal_operand_reference",
+      "locator": {
+        "after_hex": "000000000000000000000000000000000000200100000000000000000000a0000000800000000000000000000000c00000000000000000000000000000000000",
+        "after_length_bytes": 64,
+        "before_hex": "01020000000000000401250000002000100000000000000000000404000000000103000000000000040125000000200010000000000000000000040400000000",
+        "before_length_bytes": 64,
+        "derivation_observed_span": {
+          "end_exclusive": 1873,
+          "start": 1871
+        },
+        "derivation_offset_is_locator": false,
+        "gap_length_bytes": 2,
+        "kind": "unique_stable_anchor_pair_with_fixed_gap_v1",
+        "match_mode": "paired",
+        "required_match_count": 1
+      },
+      "mapping": {
+        "101": "6500",
+        "257": "0101",
+        "513": "0102",
+        "769": "0103"
+      },
+      "representative_comparison_id": "literal_a101_a257",
+      "start": 1871,
+      "width_bytes": 2
+    },
+    {
+      "end_exclusive": 2852,
+      "field_observations": {
+        "assign_operand_d1_a101": [
+          "02"
+        ],
+        "assign_operand_d2_a257": [
+          "02"
+        ],
+        "assign_operand_d3_a513": [
+          "02"
+        ],
+        "assign_operand_d4_a769": [
+          "02"
+        ],
+        "assign_operand_d5_b101": [
+          "03"
+        ],
+        "assign_operand_d6_c101": [
+          "04"
+        ],
+        "assign_operand_d7_d101": [
+          "05"
+        ],
+        "assign_operand_d8_b257": [
+          "03"
+        ]
+      },
+      "kind": "target_operand_reference",
+      "locator": {
+        "after_hex": "000000000000000000000000000000000000000000000000008000dfb10000000000000000000000009c0000001000000000000000e000000000000000010000",
+        "after_length_bytes": 64,
+        "before_hex": "00000000000000000000000052f7000000000000000000004f000000ffffffff000000000000000000000000f6e5000000000000880000000800000004000000",
+        "before_length_bytes": 64,
+        "derivation_observed_span": {
+          "end_exclusive": 2852,
+          "start": 2851
+        },
+        "derivation_offset_is_locator": false,
+        "field_offset_in_group": 0,
+        "gap_length_bytes": 15,
+        "kind": "unique_stable_anchor_pair_with_fixed_gap_v1",
+        "match_mode": "group",
+        "required_match_count": 1
+      },
+      "mapping": {
+        "sampleA": "02",
+        "sampleB": "03",
+        "sampleC": "04",
+        "sampleD": "05"
+      },
+      "representative_comparison_id": "target_a101_b101",
+      "start": 2851,
+      "width_bytes": 1
+    },
+    {
+      "end_exclusive": 2866,
+      "field_observations": {
+        "assign_operand_d1_a101": [
+          "02"
+        ],
+        "assign_operand_d2_a257": [
+          "02"
+        ],
+        "assign_operand_d3_a513": [
+          "02"
+        ],
+        "assign_operand_d4_a769": [
+          "02"
+        ],
+        "assign_operand_d5_b101": [
+          "03"
+        ],
+        "assign_operand_d6_c101": [
+          "04"
+        ],
+        "assign_operand_d7_d101": [
+          "05"
+        ],
+        "assign_operand_d8_b257": [
+          "03"
+        ]
+      },
+      "kind": "target_operand_reference",
+      "locator": {
+        "after_hex": "000000000000000000000000000000000000000000000000008000dfb10000000000000000000000009c0000001000000000000000e000000000000000010000",
+        "after_length_bytes": 64,
+        "before_hex": "00000000000000000000000052f7000000000000000000004f000000ffffffff000000000000000000000000f6e5000000000000880000000800000004000000",
+        "before_length_bytes": 64,
+        "derivation_observed_span": {
+          "end_exclusive": 2866,
+          "start": 2865
+        },
+        "derivation_offset_is_locator": false,
+        "field_offset_in_group": 14,
+        "gap_length_bytes": 15,
+        "kind": "unique_stable_anchor_pair_with_fixed_gap_v1",
+        "match_mode": "group",
+        "required_match_count": 1
+      },
+      "mapping": {
+        "sampleA": "02",
+        "sampleB": "03",
+        "sampleC": "04",
+        "sampleD": "05"
+      },
+      "representative_comparison_id": "target_a101_b101",
+      "start": 2865,
+      "width_bytes": 1
+    }
+  ],
+  "claim": "Profile-scoped candidate ASSIGN operand-reference fields only; no opcode or source reconstruction.",
+  "derivation": {
+    "batches": 2,
+    "case_ids": [
+      "assign_operand_d1_a101",
+      "assign_operand_d2_a257",
+      "assign_operand_d3_a513",
+      "assign_operand_d4_a769",
+      "assign_operand_d5_b101",
+      "assign_operand_d6_c101",
+      "assign_operand_d7_d101",
+      "assign_operand_d8_b257"
+    ],
+    "evidence_report_sha256": "c93ae7bb0ef5d439d62c6b4aecfa1367a0c90b6b21a2c5b82b9dc21bfdd17218",
+    "holdout_r_code_observation_count_at_freeze": 0,
+    "manifest_sha256": "2ca21e7187d36e43ec1f087b190fed3328b152e3fc23b99481b66ca7b6b0d379",
+    "repeats_per_batch": 5,
+    "required_cross_pair_support": 100,
+    "required_observations_per_case": 10
+  },
+  "format": "progress-r-frozen-assign-operand-hypothesis-v1",
+  "freeze_state": "frozen-pre-holdout",
+  "oracle_policy": {
+    "parser_input": "r-code-only",
+    "sidecars": [
+      "RCODE-INFO",
+      "LISTING",
+      "XREF",
+      "DEBUG-LIST"
+    ],
+    "use": "audit-only"
+  },
+  "preregistered_holdouts": [
+    {
+      "case_id": "assign_operand_h1_c513",
+      "expected_fields": {
+        "literal": "0102",
+        "target": [
+          "04",
+          "04"
+        ]
+      },
+      "literal_value": 513,
+      "required_batches": 2,
+      "required_observations": 10,
+      "required_repeats_per_batch": 5,
+      "source_sha256": "7b967dc4803bed4251c6bd0daaded24534dee31084b91e042b7f936c3c008622",
+      "target": "sampleC"
+    },
+    {
+      "case_id": "assign_operand_h2_d769",
+      "expected_fields": {
+        "literal": "0103",
+        "target": [
+          "05",
+          "05"
+        ]
+      },
+      "literal_value": 769,
+      "required_batches": 2,
+      "required_observations": 10,
+      "required_repeats_per_batch": 5,
+      "source_sha256": "4855ca6010ed779cf2fa691bc54497e911cfd181238058b32e1cd57d38302555",
+      "target": "sampleD"
+    }
+  ],
+  "profile": {
+    "driver_sha256": "ce34ceddd59b54d4120a6fbcfec3230d8d7ebf7fd5c9aa25c456c69e9d1ceb2c",
+    "executable_sha256": "96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277",
+    "flags": [
+      "-b",
+      "-cpinternal",
+      "IBM850",
+      "-cpstream",
+      "IBM850"
+    ],
+    "manifest_sha256": "2ca21e7187d36e43ec1f087b190fed3328b152e3fc23b99481b66ca7b6b0d379",
+    "openedge_version": "12.2.15",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "profile_fingerprint_sha256": "e76db051595d5680ebd983b3d6d259da7af691340a861efc20f2d84f84a0ee2e"
+  },
+  "result_class": "metadata",
+  "rule_id": "oe-12.2.15-assign-operand-reference-candidate-v1",
+  "scope": {
+    "instruction_boundary": "not_identified",
+    "literal_pool_boundary": "not_identified",
+    "literal_values": [
+      101,
+      257,
+      513,
+      769
+    ],
+    "opcode": "not_identified",
+    "procedure_body_recovery": "not_identified",
+    "source_construct": "ASSIGN",
+    "source_literal_type": "INTEGER",
+    "target_variable_family": "sampleA..sampleD"
+  }
+}

@@ -1,0 +1,463 @@
+"""Porte da regra congelada v5 com checagens de limite para OpenEdge 12.2.
+
+Regra original SHA-256: fda7fe7e9865c250733309beed38365288eb13ef5a2ff2875b52f735a17f6c63.
+"""
+import re, struct
+
+RULE_ID = "function-decoder-v5"
+RULE_SHA256 = "fda7fe7e9865c250733309beed38365288eb13ef5a2ff2875b52f735a17f6c63"
+
+TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL"}
+UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING"}
+NARY = {0x16: ("SUBSTRING", 3), 0x18: ("INDEX", 2), 0xa6: ("REPLACE", 3)}
+REVERSED_ARGS = {0xa6}  # REPLACE children are stored in reverse argument order (observed expr-17/expr-17b)
+
+
+def tname(t):
+    if t not in TYPES: raise Refused(f"unsupported data type {t!r}")
+    return TYPES[t]
+BIN = {0x00: "+", 0x01: "-", 0x02: "*", 0x03: "/", 0x0d: ">", 0x0e: "<", 0x0f: "=", 0x10: "<>", 0x11: ">=", 0x12: "<=", 0x14: "AND", 0x15: "OR", 0x27: "MODULO"}
+
+
+RECORD_SIZE = {0x4F: 32, 0x9B: 32, 0x9D: 56, 0x9C: 48}  # v3 flat sizes; v4 parses structurally
+
+
+class Refused(Exception):
+    pass
+
+
+class RCode:
+    def __init__(self, d):
+        self.d = d
+        if len(d) < 0x5C: raise Refused("header out of bounds")
+        t = self.u32(0x38) + 88
+        if t + 32 > len(d): raise Refused("descriptor table out of bounds")
+        self.A, self.B, _, _, self.sA, self.sB, _, _ = (self.u32(t + 4 * i) for i in range(8))
+        self.tail = self.u32(0x50)
+        if not (0 < self.tail <= len(d)): raise Refused("tail out of bounds")
+        self.k = len(d) - self.tail
+        self.pool = self.B + self.k
+        self.stmt_base = self.A + self.k + 4
+        self.txs = d.find(b"TXS\x00")
+
+    def u8(self, o):
+        if not 0 <= o < len(self.d): raise Refused(f"u8 out of bounds {o}")
+        return self.d[o]
+
+    def bytes_at(self, o, size):
+        if not 0 <= o <= len(self.d) or not 0 <= size <= len(self.d) - o:
+            raise Refused(f"bytes out of bounds {o} size {size}")
+        return self.d[o:o + size]
+
+    def u16(self, o):
+        if not 0 <= o <= len(self.d) - 2: raise Refused(f"u16 out of bounds {o}")
+        return struct.unpack_from("<H", self.d, o)[0]
+
+    def u32(self, o):
+        if not 0 <= o <= len(self.d) - 4: raise Refused(f"u32 out of bounds {o}")
+        return struct.unpack_from("<I", self.d, o)[0]
+
+    def i64(self, o):
+        if not 0 <= o <= len(self.d) - 8: raise Refused(f"i64 out of bounds {o}")
+        return struct.unpack_from("<q", self.d, o)[0]
+
+    def signatures(self):
+        out = {}
+        for m in re.finditer(rb"FUNC ([A-Za-z0-9_\-]+) ([^\x00]*)\x00", self.d):
+            name = m.group(1).decode("cp850")
+            parts = m.group(2).decode("cp850").split(",")
+            if len(parts) < 2 or not parts[1].split(): raise Refused(f"signature {m.group(2)!r}")
+            ret = int(parts[1].split()[0])
+            params = []
+            plist = [p for p in parts[2:]] if len(parts) > 2 else []
+            if plist == [""]: plist = []
+            for p in plist:
+                f = p.split()
+                if len(f) != 4: raise Refused(f"param spec {p!r}")
+                params.append({"mode": int(f[0]), "name": f[1], "type": int(f[2]), "extent": int(f[3])})
+            # parts[1] = '<x> <mode?>' first param mode is merged with second field; re-parse robustly
+            out.setdefault(name, []).append({"ret": ret, "raw": m.group(2).decode("cp850"), "params": params})
+        return out
+
+    def expr(self, o, names, depth=0):
+        if depth > 64: raise Refused("expression too deep")
+        if not (self.pool <= o and o + 8 <= min(self.pool + self.sB, len(self.d))): raise Refused(f"node outside pool {o}")
+        size = self.u16(o + 6)
+        if size < 8 or o + size > min(self.pool + self.sB, len(self.d)): raise Refused(f"node outside pool {o}")
+        rtype, arity, op = self.u8(o), self.u8(o + 1), self.u8(o + 2)
+        if op == 0x25:
+            dtype, flags = self.u8(o + 19), self.u16(o + 22)
+            size = self.u16(o + 6)
+            if dtype == 5:
+                if flags == 0x02: return "?"
+                sign, nd, scale = self.u8(o + 24), self.u8(o + 25), self.u8(o + 26)
+                if sign not in (0, 1) or 27 + nd > size or scale > nd and nd: raise Refused(f"decimal constant at {o}")
+                raw_digits = self.bytes_at(o + 27, nd)
+                digits = "".join(str(x) for x in raw_digits)
+                if any(x > 9 for x in raw_digits): raise Refused(f"decimal digit at {o}")
+                if nd == 0: return "0.0"
+                ip, fp = (digits[:nd - scale] or "0"), digits[nd - scale:]
+                txt = ip + ("." + fp if scale else "")
+                return ("-" if sign == 0 else "") + txt
+            if flags & 0x02: return "?"
+            if dtype == 4: return str(self.i64(o + 24))
+            if dtype == 3: return "TRUE" if self.u8(o + 24) else "FALSE"
+            raise Refused(f"constant type {dtype:#x}")
+        if op == 0xED:
+            if arity != 3: raise Refused(f"call arity {arity}")
+            size = self.u16(o + 6)
+            callee, nargs = self.u32(o + 0x10), self.u32(o + 0x18)
+            if callee >= len(self.callees): raise Refused(f"call to unknown function index {callee}")
+            args, a = [], o + 0x40
+            for j in range(nargs):
+                args.append(self.expr(a, names, depth + 1))
+                a += self.u16(a + 6)
+                if j < nargs - 1:
+                    if self.u32(a) != 1: raise Refused(f"call argument mode {self.u32(a)} at {a}")
+                    a += 0x20
+            if (a if nargs else o + 0x20) != o + size: raise Refused(f"call node size mismatch at {o}")
+            return f"{self.callees[callee]}(" + ", ".join(args) + ")"
+        if op == 0x98:
+            s = self.txs + self.u32(o + 16)
+            return '"' + self.bytes_at(s, self.u32(o + 20)).decode("cp850").replace('"', '""') + '"'
+        if op == 0x22:
+            if self.u16(o + 16) != getattr(self, "_frame", None): raise Refused(f"reference outside function frame at {o}")
+            slot = self.u16(o + 18)
+            if slot not in names:
+                if slot < 2 + getattr(self, "_nparams", 0) or not hasattr(self, "_locals"): raise Refused(f"unresolved slot {slot}")
+                tname(self.u16(o + 20))
+                names[slot] = f"lv{slot}"
+                self._locals[slot] = self.u16(o + 20)
+            return names[slot]
+        kids = [o + self.u16(o + 8 + 2 * j) for j in range(arity)]
+        if op in BIN and arity == 2:
+            a, b = (self.expr(x, names, depth + 1) for x in kids)
+            return f"({a} {BIN[op]} {b})"
+        if op == 0x13 and arity == 1: return f"NOT {self.expr(kids[0], names, depth + 1)}"
+        if op in UNARY and arity == 1: return f"{UNARY[op]}({self.expr(kids[0], names, depth + 1)})"
+        if op in NARY and arity == NARY[op][1]:
+            ordered = list(reversed(kids)) if op in REVERSED_ARGS else kids
+            return NARY[op][0] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in ordered) + ")"
+        raise Refused(f"opcode {op:#x}/{arity} at {o}")
+
+    def _is_sys(self, v):
+        r = self.stmt_base + v
+        return 0 < v and r + 8 <= len(self.d) and self.u32(r) == 0x4F and self.u32(r + 4) == 0xFFFFFFFF
+
+    def block(self, name):
+        """Action block with fixed layout: name field align8(len+1)+8 bytes, then user(+4) sys2(+16) sys1(+20) sys3(+32)."""
+        key = name.encode("cp850") + b"\x00"
+        nf = ((len(key) + 7) // 8) * 8 + 8
+        found = []
+        for m in re.finditer(re.escape(key), self.bytes_at(self.A, self.sA)):
+            b = self.A + m.start()
+            if b == 0 or self.u8(b - 1) != 0 or b + nf + 36 > len(self.d): continue
+            user, s2, s1, s3 = (self.u32(b + nf + k) for k in (4, 16, 20, 32))
+            if s1 < s2 < s3 and all(self._is_sys(v) for v in (s1, s2, s3)) and user > s3:
+                found.append((b, user))
+        if len(found) != 1: raise Refused(f"action block for {name}: {len(found)} valid candidates")
+        return found[0]
+
+    def frame_id(self, name):
+        """Function frame header at sys3+0x20: u16 tag 2, u16 frame id, u32 self-pointer at +0x18."""
+        b, _user = self.block(name)
+        nf = ((len(name.encode("cp850")) + 1 + 7) // 8) * 8 + 8
+        s3 = self.u32(b + nf + 32)
+        h = self.stmt_base + s3 + 0x20
+        if self.u16(h) != 2 or self.u32(h + 0x18) != s3 + 0x20:
+            raise Refused(f"frame header for {name} not found")
+        return self.u16(h + 2)
+
+    def prepare_callees(self, sigs):
+        blocks = []
+        for n in sigs:
+            try:
+                blocks.append((self.block(n)[0], n))
+            except Refused:
+                blocks.append((None, n))
+        if any(b is None for b, _ in blocks):
+            self.callees = []  # call index space unknown when any function block is missing -> calls refused
+        else:
+            self.callees = [n for _, n in sorted(blocks)]
+
+    def function(self, name, sig):
+        if getattr(self, "callees", None) is None:
+            self.prepare_callees(self.signatures())
+        blk, user = self.block(name)
+        self._frame = self.frame_id(name)
+        for p in sig["params"]:
+            if p["mode"] != 1 or p["extent"] != 0: raise Refused(f"{name}: unsupported parameter {p}")
+            tname(p["type"])
+        tname(sig["ret"])
+        names = {2 + i: p["name"] for i, p in enumerate(sig["params"])}
+        self._param_types = {2 + i: p["type"] for i, p in enumerate(sig["params"])}
+        self._names, self._locals, self._fname, self._nparams = names, {}, name, len(sig["params"])
+        self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
+        body, trailer = self._seq(self.stmt_base + user, None, 0)
+        def terminates(st):
+            if st[0] == "RETURN": return True
+            if st[0] == "IF": return st[4] is not None and terminates(st[3]) and terminates(st[4])
+            if st[0] == "DO": return bool(st[3]) and terminates(st[3][-1])
+            return False
+        if not body or not terminates(body[-1]): raise Refused(f"{name}: not every path ends with RETURN")
+        inits = self._variable_table(trailer, sig)
+        return {"name": name, "ret": sig["ret"], "params": sig["params"], "locals": self._locals, "inits": inits, "body": body, "block": blk, "labels": set(self._labels)}
+
+    def _vt_value(self, pl, dtype):
+        if self.u8(pl) != 0x04 or self.u8(pl + 1) != dtype or self.u16(pl + 2) != 0: raise Refused(f"variable table entry at {pl}")
+        flags = self.u16(pl + 4)
+        if flags == 0x02: return "?"
+        if flags != 0: raise Refused(f"variable table flags {flags:#x} at {pl}")
+        v = pl + 6
+        if dtype == 4: return str(self.i64(v))
+        if dtype == 3:
+            if self.u8(v) not in (0, 1): raise Refused("logical init")
+            return "TRUE" if self.u8(v) else "FALSE"
+        if dtype == 1:
+            n = self.u16(pl - 2)
+            if n > 12: raise Refused("character init too long for inline entry")
+            return '"' + self.bytes_at(v, n).decode("cp850").replace('"', '""') + '"'
+        if dtype == 5:
+            sign, nd, scale = self.u8(v), self.u8(v + 1), self.u8(v + 2)
+            if sign not in (0, 1) or nd > 9 or (nd and scale > nd) or any(x > 9 for x in self.bytes_at(v + 3, nd)): raise Refused("decimal init")
+            if nd == 0: return "0.0"
+            digits = "".join(str(x) for x in self.bytes_at(v + 3, nd))
+            ip, fp = (digits[:nd - scale] or "0"), digits[nd - scale:]
+            return ("-" if sign == 0 else "") + ip + ("." + fp if scale else "")
+        raise Refused(f"variable type {dtype}")
+
+    def _variable_table(self, trailer, sig):
+        f4 = self.stmt_base + self.u32(trailer + 16)
+        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        for k, p in enumerate(sig["params"]):
+            if self._vt_value(f4 + 6 + 0x18 * k, p["type"]) != "?": raise Refused("parameter entry is not unknown-valued")
+        inits = {}
+        for slot, dtype in self._locals.items():
+            val = self._vt_value(f4 + 6 + 0x18 * (slot - 2), dtype)
+            if val != defaults.get(dtype): inits[slot] = val
+        return inits
+
+    # ---- v4: structured statements -------------------------------------------------------------
+    def _rel(self, pos): return pos - self.stmt_base
+
+    def _is_trailer(self, pos):
+        rel = self._rel(pos)
+        f0, f1, f2, f3, f4 = (self.u32(pos + 4 * j) for j in range(5))
+        return f1 == 0 and f4 == rel + 0x38 and f0 > f3 > f2 > f4
+
+    def _is_block_at(self, pos):
+        b = pos + 0x80
+        return b + 24 <= len(self.d) and self.u32(b) == 0x02 and self.u32(b + 8) == 0 \
+            and self.u32(b + 12) == self._rel(pos) and 0 < self.u32(b + 4) < 1_000_000
+
+    def _seq(self, pos, last, depth, until=None):
+        """Statements from pos: until trailer (last None), until absolute position `until`, exactly one (last 0)."""
+        out = []
+        if until is not None: self._ends.append(until)
+        try:
+            return self._seq_loop(pos, last, depth, until, out)
+        finally:
+            if until is not None: self._ends.pop()
+
+    def _seq_loop(self, pos, last, depth, until, out):
+        while True:
+            if until is not None:
+                if pos == until or (pos + 0x80 == until and self._is_block_at(pos)): return out, pos
+                if pos > until: raise Refused(f"{self._fname}: block end overrun at {pos}")
+            elif last is None and self._is_trailer(pos): return out, pos
+            begin = pos
+            st, pos = self._stmt(pos, depth)
+            out.append(st)
+            if last == 0: return out, pos
+            if last is not None:
+                if begin == last or (st[0] in ("DO", "DOTO", "WHILE") and begin + 0x80 == last): return out, pos
+                if begin > last: raise Refused(f"{self._fname}: block end overrun at {begin}")
+            if len(out) > 512: raise Refused("statement list too long")
+
+    def _target(self, slot, dtype):
+        tname(dtype)
+        expected = self._param_types.get(slot, self._locals.get(slot))
+        if expected is not None and expected != dtype: raise Refused(f"ASSIGN target type mismatch for slot {slot}")
+        if slot not in self._names:
+            self._names[slot] = f"lv{slot}"
+            self._locals[slot] = dtype
+        return self._names[slot]
+
+    def _kid(self, o, j): return o + self.u16(o + 8 + 2 * j)
+
+    def _stmt(self, pos, depth):
+        if hasattr(self, "_statement_offsets"):
+            if self._statement_offsets and pos <= self._statement_offsets[-1]: raise Refused(f"statement offsets not strictly increasing at {pos}")
+            self._statement_offsets.append(pos)
+        if depth > 32: raise Refused("nesting too deep")
+        if self._is_block_at(pos): return self._block(pos, depth)
+        if pos >= self.stmt_base + 0x80 and self.u32(pos) == 0x02 and self._is_block_at(pos - 0x80):
+            return self._block(pos - 0x80, depth)
+        full, line, zero = self.u32(pos), self.u32(pos + 4), self.u32(pos + 8)
+        op, flags = full & 0xFFFF, full >> 16
+        if zero != 0 or line in (0, 0xFFFFFFFF): raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
+        if full == 0x4F:
+            e, w4, kind = self.u32(pos + 12), self.u32(pos + 16), self.u32(pos + 20)
+            if w4 == 0xFFFF and kind == 0xE880: return ("RETURN", line, self.expr(self.pool + e, self._names)), pos + 32
+            if (w4 & 0xFFFF) == 0xFFFF and (w4 >> 16) >= 1 and e == 0 and kind in (0xE880, 0xE881):
+                return self._jump("LEAVE" if kind == 0xE880 else "NEXT", line, w4 >> 16), pos + 32
+            raise Refused(f"{self._fname}: unsupported 0x4f variant {w4:#x}/{kind:#x} at {pos}")
+        if full in (0x9D, 0x0800009D):
+            if self.u16(pos + 24) != self._frame: raise Refused(f"{self._fname}: ASSIGN target outside function frame at {pos}")
+            tgt = self._target(self.u16(pos + 20), self.u8(pos + 28))
+            return ("ASSIGN", line, tgt, self.expr(self.pool + self.u32(pos + 16), self._names)), pos + 56
+        if full == 0x9C:
+            n, ptr = self.u32(pos + 20), self.u32(pos + 12)
+            if not 1 <= n <= 64: raise Refused(f"{self._fname}: ASSIGN pair count {n}")
+            base = self.stmt_base + ptr - 4
+            pairs = []
+            for j in range(n):
+                q = base + 0x30 * j
+                if self.u16(q + 10) != self._frame: raise Refused(f"{self._fname}: ASSIGN target outside function frame at {q}")
+                pairs.append((self.u32(q), self.u16(q + 8), self.u32(q + 12)))
+            items = []
+            for (e, dtype, slot) in pairs:
+                tgt = self._target(slot, dtype)
+                items.append((tgt, self.expr(self.pool + e, self._names)))
+            return ("ASSIGNN", line, items), pos + 48
+        if op == 0x9B:
+            if flags & ~3: raise Refused(f"{self._fname}: IF flags {flags:#x}")
+            cond = self.expr(self.pool + self.u32(pos + 12), self._names)
+            t, e = self.u32(pos + 16), self.u32(pos + 20)
+            if flags & 1:
+                frame = pos + 0x20
+                if self.stmt_base + t != frame + 0x80 or not self._is_block_at(frame): raise Refused(f"{self._fname}: THEN block mismatch at {pos}")
+                else_begin = None
+                if flags & 2: else_begin = self.stmt_base + e - 0x80
+                elif e: else_begin = self.stmt_base + e
+                then_s, after = self._block(frame, depth + 1, until=else_begin)
+            else:
+                if self.stmt_base + t != pos + 32: raise Refused(f"{self._fname}: THEN target is not the next record")
+                then_s, after = self._stmt(pos + 32, depth + 1)
+                if then_s[0] in ("DO", "DOTO", "WHILE"): raise Refused("unexpected block as plain THEN")
+            else_s = None
+            if flags & 2:
+                if self.stmt_base + e != after + 0x80 or not self._is_block_at(after): raise Refused(f"{self._fname}: ELSE block mismatch at {pos}")
+                else_s, after = self._block(after, depth + 1)
+            elif e:
+                if self.stmt_base + e != after: raise Refused(f"{self._fname}: ELSE target mismatch at {pos}")
+                else_s, after = self._stmt(after, depth + 1)
+            return ("IF", line, cond, then_s, else_s), after
+        raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
+
+    def _jump(self, what, line, target):
+        iters = [bid for bid, k in self._stack if k in ("DOTO", "WHILE")]
+        if not iters: raise Refused(f"{self._fname}: {what} outside an iterating block")
+        kinds = dict(self._stack)
+        if target not in kinds: raise Refused(f"{self._fname}: {what} target block {target} not enclosing")
+        if what == "NEXT" and kinds[target] not in ("DOTO", "WHILE"): raise Refused(f"{self._fname}: NEXT to non-iterating block")
+        if target == iters[-1]: return (what, line, None)
+        self._labels.add(target)
+        return (what, line, f"lb{target}")
+
+    def _block(self, frame, depth, until=None):
+        b = frame + 0x80
+        line, blast = self.u32(b + 4), self.u32(b + 20)
+        if self.u32(frame + 0x60) != 0x80017FFF or self.u32(frame + 0x44) != line:
+            raise Refused(f"{self._fname}: block frame signature at {frame}")
+        bid = self.u16(frame + 0x5C)
+        exit_abs = self.stmt_base + self.u32(frame + 0x7C)
+        raw_exit = self.u32(frame + 0x7C)
+        use_last = False
+        if until is not None: end_abs = until
+        elif raw_exit == 0: end_abs, use_last = None, True  # IF ... THEN DO without ELSE: BLK+20 = last statement (0 = one)
+        elif exit_abs > b: end_abs = exit_abs
+        elif self._ends: end_abs = self._ends[-1]  # exit jumps back (loop continuation): block ends with its parent
+        else: raise Refused(f"{self._fname}: block exit points backwards at top level ({frame})")
+        p = b + 24
+        head, last = ("DO",), blast
+        if self.u32(p) == 0x4F and self.u32(p + 4) == 0xFFFFFFFF:
+            raise Refused(f"{self._fname}: transaction block (REPEAT/FOR) at {b}")
+        if self.u32(p) == 0x9D and self.u32(p + 56) == 0x0800009D and self.u32(p + 112) == 0x34:
+            slot = self.u16(p + 20)
+            if self.u16(p + 56 + 20) != slot: raise Refused("loop variable mismatch")
+            if self.u16(p + 24) != self._frame or self.u16(p + 56 + 24) != self._frame: raise Refused("loop variable outside function frame")
+            var = self._target(slot, self.u8(p + 28))
+            self._target(slot, self.u8(p + 56 + 28))
+            init, inc, test = self.pool + self.u32(p + 16), self.pool + self.u32(p + 56 + 16), p + 112
+            if self.u32(test + 4) != 0xFFFFFFFF or self.u32(test + 8) != 0: raise Refused("loop test record")
+            cond = self.pool + self.u32(test + 12)
+            if self.u8(inc + 2) != 0x00 or self.u8(inc + 1) != 2 or self.u8(self._kid(inc, 0) + 2) != 0x22 or self.u16(self._kid(inc, 0) + 18) != slot:
+                raise Refused("loop increment shape")
+            step = self.expr(self._kid(inc, 1), self._names)
+            if self.u8(init + 2) != 0x01 or self.u8(init + 1) != 2 or self.expr(self._kid(init, 1), self._names) != step:
+                raise Refused("loop init shape")
+            start = self.expr(self._kid(init, 0), self._names)
+            want = 0x11 if step.startswith("-") else 0x12
+            if self.u8(cond + 2) != want or self.u8(self._kid(cond, 0) + 2) != 0x22 or self.u16(self._kid(cond, 0) + 18) != slot:
+                raise Refused("loop test shape")
+            end = self.expr(self._kid(cond, 1), self._names)
+            head, last, p = ("DOTO", var, start, end, step), self.u32(test + 20), test + 24
+        elif self.u32(p) == 0x34:
+            if self.u32(p + 4) != 0xFFFFFFFF or self.u32(p + 8) != 0: raise Refused("while test record")
+            head, last, p = ("WHILE", self.expr(self.pool + self.u32(p + 12), self._names)), self.u32(p + 20), p + 24
+        self._stack.append((bid, head[0]))
+        try:
+            if use_last:
+                body, after = self._seq(p, (self.stmt_base + last) if last else 0, depth + 1)
+            else:
+                body, after = self._seq(p, None, depth + 1, until=end_abs)
+            if not body: raise Refused(f"{self._fname}: empty block at {b}")
+        finally:
+            self._stack.pop()
+        return (head[0], line, head, body, bid), after
+
+
+def render(fn):
+    ps = ", ".join(f"INPUT {p['name']} AS {tname(p['type'])}" for p in fn["params"])
+    out = [f"FUNCTION {fn['name']} RETURNS {tname(fn['ret'])} ({ps}):"]
+    for slot, t in sorted(fn["locals"].items()):
+        init = fn.get("inits", {}).get(slot)
+        out.append(f"  DEFINE VARIABLE lv{slot} AS {tname(t)} NO-UNDO" + (f" INITIAL {init}" if init is not None else "") + ".")
+    def emit(s, ind):
+        pad = "  " * ind
+        k = s[0]
+        if k == "RETURN": out.append(f"{pad}RETURN {s[2]}.")
+        elif k in ("LEAVE", "NEXT"): out.append(f"{pad}{k}" + (f" {s[2]}" if s[2] else "") + ".")
+        elif k == "ASSIGN": out.append(f"{pad}{s[2]} = {s[3]}.")
+        elif k == "ASSIGNN": out.append(f"{pad}ASSIGN " + " ".join(f"{t} = {e}" for t, e in s[2]) + ".")
+        elif k in ("DO", "DOTO", "WHILE"):
+            h = s[2]
+            lab = f"lb{s[4]}: " if s[4] in fn.get("labels", set()) else ""
+            if k == "DO": out.append(f"{pad}{lab}DO:")
+            elif k == "WHILE": out.append(f"{pad}{lab}DO WHILE {h[1]}:")
+            else: out.append(f"{pad}{lab}DO {h[1]} = {h[2]} TO {h[3]}" + ("" if h[4] == "1" else f" BY {h[4]}") + ":")
+            for x in s[3]: emit(x, ind + 1)
+            out.append(f"{pad}END.")
+        elif k == "IF":
+            out.append(f"{pad}IF {s[2]} THEN")
+            emit(s[3], ind + 1)
+            if s[4] is not None:
+                out.append(f"{pad}ELSE")
+                emit(s[4], ind + 1)
+        else:
+            raise Refused(f"cannot render {k}")
+    for st in fn["body"]: emit(st, 1)
+    out.append("END FUNCTION.")
+    return "\n".join(out)
+
+
+def decode_functions(data: bytes) -> list[dict]:
+    r = RCode(data)
+    results = []
+    for name, signatures in r.signatures().items():
+        result = {"name": name, "block_offset": None, "statement_offsets": []}
+        if len(signatures) != 1:
+            result.update(status="refused", reason="duplicate signatures")
+        else:
+            try:
+                r._statement_offsets = []
+                fn = r.function(name, signatures[0])
+                abl = render(fn)
+                result.update(status="decoded", abl=abl, block_offset=fn["block"],
+                              statement_offsets=r._statement_offsets)
+            except Refused as e:
+                result.update(status="refused", reason=str(e))
+        results.append(result)
+    results.sort(key=lambda item: (item["block_offset"] is None, item["block_offset"] or 0))
+    return results

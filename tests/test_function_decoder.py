@@ -1,0 +1,261 @@
+"""Opt-in regression tests for the externally frozen function-expression rule."""
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from progress_decompiler.function_decoder import RCode, Refused, decode_functions, tname
+
+
+def _evidence_root() -> Path:
+    return Path(os.environ.get("USERPROFILE", Path.home())) / "Documents" / "progress-r-evidence"
+
+
+def _load_rule():
+    path = _evidence_root() / "expr-18" / "decode-rule-v5.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v5", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load frozen rule: {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FunctionDecoderUnitTests(unittest.TestCase):
+    @staticmethod
+    def _valid_rcode(data=None):
+        data = bytearray(128) if data is None else bytearray(data)
+        data[0x50:0x54] = (1).to_bytes(4, "little")
+        return RCode(bytes(data))
+
+    def test_very_short_inputs_are_refused(self):
+        for data in (b"", b"x", bytes(16), bytes(80)):
+            with self.subTest(length=len(data)):
+                with self.assertRaises(Refused):
+                    RCode(data)
+
+    def test_checked_integer_helpers_reject_invalid_offsets(self):
+        rcode = self._valid_rcode()
+        for helper, width in ((rcode.u8, 1), (rcode.u16, 2), (rcode.u32, 4), (rcode.i64, 8)):
+            for offset in (-1, len(rcode.d) - width + 1):
+                with self.subTest(helper=helper.__name__, offset=offset):
+                    with self.assertRaises(Refused):
+                        helper(offset)
+
+    def test_checked_integer_helpers_read_valid_values(self):
+        data = bytearray(128)
+        data[0:8] = (0x8877665544332211).to_bytes(8, "little", signed=False)
+        rcode = self._valid_rcode(data)
+        self.assertEqual(0x11, rcode.u8(0))
+        self.assertEqual(0x2211, rcode.u16(0))
+        self.assertEqual(0x44332211, rcode.u32(0))
+        self.assertEqual(-0x778899AABBCCDDEF, rcode.i64(0))
+
+    def test_short_invalid_bytes_are_refused(self):
+        with self.assertRaises(Refused):
+            RCode(b"\0" * 80)
+
+    def test_descriptor_table_outside_input_is_refused(self):
+        data = bytearray(128)
+        data[0x38:0x3c] = (0xffffffff).to_bytes(4, "little")
+        with self.assertRaisesRegex(Refused, "descriptor table out of bounds"):
+            RCode(bytes(data))
+
+    def test_invalid_tail_is_refused(self):
+        data = bytearray(128)
+        data[0x50:0x54] = (0).to_bytes(4, "little")
+        with self.assertRaisesRegex(Refused, "tail out of bounds"):
+            RCode(bytes(data))
+
+    def test_decode_functions_without_func_signatures_is_empty(self):
+        data = bytearray(128)
+        data[0x50:0x54] = (1).to_bytes(4, "little")
+        self.assertEqual([], decode_functions(bytes(data)))
+
+    def test_unknown_input_is_refused(self):
+        with self.assertRaises(Refused):
+            decode_functions(b"not an R-code file")
+
+    def test_unknown_type_is_refused(self):
+        with self.assertRaisesRegex(Refused, "unsupported data type"):
+            tname(999)
+
+    def test_decode_functions_orders_decoded_by_block_offset(self):
+        with patch("progress_decompiler.function_decoder.RCode") as constructor, \
+             patch("progress_decompiler.function_decoder.render", side_effect=lambda fn: fn["name"]):
+            rcode = constructor.return_value
+            rcode.signatures.return_value = {"later": [{}], "earlier": [{}], "duplicate": [{}, {}]}
+            rcode.function.side_effect = lambda name, sig: {
+                "name": name, "block": {"later": 200, "earlier": 100}[name], "statements": []
+            }
+            result = decode_functions(b"ignored")
+        self.assertEqual(["earlier", "later", "duplicate"], [item["name"] for item in result])
+
+    def test_v3_decimal_expression_negative_2_75(self):
+        data = bytearray(512)
+        data[0x50:0x54] = (256).to_bytes(4, "little")
+        rcode = RCode(bytes(data))
+        rcode.sB = 256
+        o = rcode.pool
+        data[o + 1] = 0
+        data[o + 2] = 0x25
+        data[o + 6:o + 8] = (30).to_bytes(2, "little")
+        data[o + 19] = 5
+        data[o + 22:o + 24] = (0).to_bytes(2, "little")
+        data[o + 24:o + 27] = bytes((0, 3, 2))
+        data[o + 27:o + 30] = bytes((2, 7, 5))
+        rcode.d = bytes(data)
+        self.assertEqual("-2.75", rcode.expr(o, {}))
+
+    def test_v3_inconsistent_call_node_size_is_refused(self):
+        data = bytearray(512)
+        data[0x50:0x54] = (256).to_bytes(4, "little")
+        rcode = RCode(bytes(data))
+        rcode.sB = 256
+        rcode.callees = ["callee"]
+        o = rcode.pool
+        data[o + 1] = 3
+        data[o + 2] = 0xED
+        data[o + 6:o + 8] = (0x60).to_bytes(2, "little")
+        data[o + 0x10:o + 0x14] = (0).to_bytes(4, "little")
+        data[o + 0x18:o + 0x1c] = (0).to_bytes(4, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "call node size mismatch"):
+            rcode.expr(o, {})
+
+    def test_v5_reference_outside_function_frame_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(64)
+        data[10] = 0x22
+        data[14:16] = (24).to_bytes(2, "little")
+        data[24:26] = (8).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        rcode.pool, rcode.sB, rcode._frame = 0, 64, 7
+        with self.assertRaisesRegex(Refused, "reference outside function frame"):
+            rcode.expr(8, {})
+
+    def test_v5_invalid_variable_table_entry_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = bytes(32)
+        with self.assertRaisesRegex(Refused, "variable table entry"):
+            rcode._vt_value(4, 4)
+
+    def test_v5_leave_outside_iterating_block_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode._stack = []
+        rcode._fname = "F"
+        with self.assertRaisesRegex(Refused, "outside an iterating block"):
+            rcode._jump("LEAVE", 1, 1)
+
+    def test_v5_assign_target_outside_frame_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(256)
+        data[0:4] = (0x9d).to_bytes(4, "little")
+        data[4:8] = (1).to_bytes(4, "little")
+        data[24:26] = (8).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        rcode.stmt_base, rcode._frame, rcode._fname = 0, 7, "F"
+        with self.assertRaisesRegex(Refused, "ASSIGN target outside function frame"):
+            rcode._stmt(0, 0)
+
+    def test_v5_assign_pair_target_outside_frame_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(512)
+        data[0:4] = (0x9c).to_bytes(4, "little")
+        data[4:8] = (1).to_bytes(4, "little")
+        data[12:16] = (260).to_bytes(4, "little")
+        data[20:24] = (1).to_bytes(4, "little")
+        data[266:268] = (8).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        rcode.stmt_base, rcode._frame, rcode._fname = 0, 7, "F"
+        with self.assertRaisesRegex(Refused, "ASSIGN target outside function frame"):
+            rcode._stmt(0, 0)
+
+    def test_v5_block_with_wrong_signature_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = bytes(256)
+        rcode.stmt_base, rcode._fname = 0, "F"
+        with self.assertRaisesRegex(Refused, "block frame signature"):
+            rcode._block(0, 0)
+
+    def test_expression_node_must_fit_pool(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(128)
+        data[46:48] = (20).to_bytes(2, "little")
+        rcode.d, rcode.pool, rcode.sB = bytes(data), 32, 24
+        for offset in (31, 40, 54):
+            with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "node outside pool"):
+                rcode.expr(offset, {})
+
+    def test_assign_target_type_must_match_parameter_and_local(self):
+        rcode = RCode.__new__(RCode)
+        rcode._names, rcode._locals, rcode._param_types = {2: "p", 3: "lv3"}, {3: 4}, {2: 4}
+        for slot in (2, 3):
+            with self.subTest(slot=slot), self.assertRaisesRegex(Refused, "target type mismatch"):
+                rcode._target(slot, 1)
+
+    def test_statement_offsets_reject_duplicates_and_reverse_order(self):
+        rcode = RCode.__new__(RCode)
+        rcode._statement_offsets = [20]
+        for offset in (20, 19):
+            with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "not strictly increasing"):
+                rcode._stmt(offset, 0)
+
+
+@unittest.skipUnless(os.environ.get("PROGRESS_R_EVIDENCE_GATE") == "1", "set PROGRESS_R_EVIDENCE_GATE=1 to read external evidence")
+class FunctionEvidenceGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rule = _load_rule()
+
+    def _compare_file(self, path: Path):
+        data = path.read_bytes()
+        rcode = self.rule.RCode(data)
+        signatures = rcode.signatures()
+        actual = decode_functions(data)
+        actual_by_name = {item["name"]: item for item in actual}
+        self.assertEqual(set(signatures), set(actual_by_name))
+        for name, sigs in signatures.items():
+            item = actual_by_name[name]
+            if len(sigs) != 1:
+                with self.subTest(file=str(path), function=name):
+                    self.assertEqual(("refused", "duplicate signatures"), (item["status"], item["reason"]))
+                continue
+            try:
+                function = rcode.function(name, sigs[0])
+                # v5 render accepts signature/declaration details in the same
+                # returned function object; compare canonical ABL, not internals.
+                result = ("decoded", self.rule.render(function))
+            except self.rule.Refused as exc:
+                result = ("refused", str(exc))
+            with self.subTest(file=str(path), function=name):
+                self.assertEqual(result, (item["status"], item["abl"] if item["status"] == "decoded" else item["reason"]))
+                if item["status"] == "decoded":
+                    self.assertTrue(item["statement_offsets"])
+                    self.assertTrue(all(isinstance(offset, int) and 0 <= offset < len(data) for offset in item["statement_offsets"]))
+
+    def test_expr_runs_holdouts_and_named_reference_corpus(self):
+        root = _evidence_root()
+        evidence_files = []
+        for dataset in ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
+                        "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
+                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b"):
+            normal = root / dataset / "artifacts" / "normal"
+            files = sorted(normal.glob("*/1/program.r"))
+            evidence_files.extend(files)
+        corpus = Path(__file__).resolve().parents[1] / "referencias"
+        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r")
+        corpus_files = [corpus / name for name in names]
+        missing = [str(path) for path in corpus_files if not path.is_file()]
+        self.assertFalse(missing, f"missing reference R-code: {missing}")
+        self.assertTrue(evidence_files, "no run-1 R-code artifacts found")
+        for path in [*evidence_files, *corpus_files]:
+            with self.subTest(file=str(path)):
+                self._compare_file(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
