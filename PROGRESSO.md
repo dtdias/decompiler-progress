@@ -6,6 +6,10 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 13b: ferramentas de pesquisa mapeiam cobertura byte a byte e decodificam
+  uma tabela candidata de cabeçalho sem admitir novos segmentos. Não foram
+  identificados limites de corpos de funções nem executado holdout de regra de
+  corpo; detalhes e limitações em `docs/progresso-historico.md`.
 - Etapa 12: triagem lexical dos 170 pares identificou 1.847 blocos e 237 sem
   indicadores segundo a regra conservadora; todos os 237 têm mapeamento
   `unresolved`. Top 5 são corpos vazios, sem construções identificadas. Não há
@@ -252,6 +256,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 3. O que ainda NÃO está provado
 
+- [ ] Identidade, limites e descritores de corpos de funções; os campos da
+      tabela candidata permanecem hipóteses estruturais, não ranges admitidos.
 - [ ] Limites e formato de uma instrução R-code.
 - [ ] Opcode de ASSIGN e ligação semântica dos operandos.
 - [ ] Candidato segmentar de `REPEAT loop` em `directory:1`; ainda sem
