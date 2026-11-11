@@ -1,5 +1,23 @@
 # Progresso — histórico de sessões
 
+## 2026-11-11 — stage/12-procedure-targets — triagem lexical
+
+- Ferramenta `--screen-procedure-targets OUTPUT_JSON --corpus referencias` examina
+  somente pares identificados; fontes são oráculos de seleção, nunca insumo da
+  reconstrução. Saída no corpus é recusada. Remove comentários aninhados e
+  strings, identifica blocos e agrega indicadores conservadores de dependência.
+- Resultado sobre 170 pares: 1.847 blocos, 237 sem indicadores; mapeamento dos
+  237: zero `candidate`, zero `ambiguous`, 237 `unresolved`. Top 5 são corpos
+  vazios e a união das construções é vazia. Contagem de pontos inclui o terminador
+  de bloco e não constitui análise sintática ABL.
+- Evidência externa `progress-r-evidence/procedure-targets-20261111/screen-v2.json`,
+  SHA-256 `5664a8eae37f5304d93c6e56bab321133819755c91911b82a4184669bd906a90`.
+  O filtro usa allowlist, rejeita nomes desconhecidos, includes e referências
+  ambíguas; pode rejeitar blocos seguros e não prova ausência de dependência.
+  Não resolve preprocessamento, codepage de entrada, identificadores globais
+  complexos ou limites de corpo em R-code. Links são evidência estrutural, não
+  prova de corpo nem de descompilação funcional.
+
 ## 2026-11-11 — stage/11-corpus-profile — perfis e seleção parcial
 
 - Compiladores locais 12.2.15.1509, 11.7.10.2067 e 11.6.4.1442 compilaram
