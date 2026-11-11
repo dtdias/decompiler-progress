@@ -81,7 +81,9 @@ class RCode:
 
     def expr(self, o, names, depth=0):
         if depth > 64: raise Refused("expression too deep")
-        if not (self.pool <= o < self.pool + self.sB + 65536): raise Refused(f"node outside pool {o}")
+        if not (self.pool <= o and o + 8 <= min(self.pool + self.sB, len(self.d))): raise Refused(f"node outside pool {o}")
+        size = self.u16(o + 6)
+        if size < 8 or o + size > min(self.pool + self.sB, len(self.d)): raise Refused(f"node outside pool {o}")
         rtype, arity, op = self.u8(o), self.u8(o + 1), self.u8(o + 2)
         if op == 0x25:
             dtype, flags = self.u8(o + 19), self.u16(o + 22)
@@ -188,6 +190,7 @@ class RCode:
             tname(p["type"])
         tname(sig["ret"])
         names = {2 + i: p["name"] for i, p in enumerate(sig["params"])}
+        self._param_types = {2 + i: p["type"] for i, p in enumerate(sig["params"])}
         self._names, self._locals, self._fname, self._nparams = names, {}, name, len(sig["params"])
         self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
         body, trailer = self._seq(self.stmt_base + user, None, 0)
@@ -273,6 +276,8 @@ class RCode:
 
     def _target(self, slot, dtype):
         tname(dtype)
+        expected = self._param_types.get(slot, self._locals.get(slot))
+        if expected is not None and expected != dtype: raise Refused(f"ASSIGN target type mismatch for slot {slot}")
         if slot not in self._names:
             self._names[slot] = f"lv{slot}"
             self._locals[slot] = dtype
@@ -281,7 +286,9 @@ class RCode:
     def _kid(self, o, j): return o + self.u16(o + 8 + 2 * j)
 
     def _stmt(self, pos, depth):
-        if hasattr(self, "_statement_offsets"): self._statement_offsets.append(pos)
+        if hasattr(self, "_statement_offsets"):
+            if self._statement_offsets and pos <= self._statement_offsets[-1]: raise Refused(f"statement offsets not strictly increasing at {pos}")
+            self._statement_offsets.append(pos)
         if depth > 32: raise Refused("nesting too deep")
         if self._is_block_at(pos): return self._block(pos, depth)
         if pos >= self.stmt_base + 0x80 and self.u32(pos) == 0x02 and self._is_block_at(pos - 0x80):
@@ -371,6 +378,7 @@ class RCode:
             if self.u16(p + 56 + 20) != slot: raise Refused("loop variable mismatch")
             if self.u16(p + 24) != self._frame or self.u16(p + 56 + 24) != self._frame: raise Refused("loop variable outside function frame")
             var = self._target(slot, self.u8(p + 28))
+            self._target(slot, self.u8(p + 56 + 28))
             init, inc, test = self.pool + self.u32(p + 16), self.pool + self.u32(p + 56 + 16), p + 112
             if self.u32(test + 4) != 0xFFFFFFFF or self.u32(test + 8) != 0: raise Refused("loop test record")
             cond = self.pool + self.u32(test + 12)

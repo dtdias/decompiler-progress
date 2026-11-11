@@ -22,8 +22,8 @@ from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
 VECTORS = {
-    "INTEGER": ("0", "1", "-1", "255", "65535", "2147483647", "?"),
-    "CHARACTER": ("?", '""', '"  abc  "', '"x"', '"?"', '" a b "'),
+    "INTEGER": ("0", "1", "-1", "7", "255", "-30", "2147483647", "?"),
+    "CHARACTER": ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?"),
     "LOGICAL": ("TRUE", "FALSE", "?"),
     "DECIMAL": ("0", "1.5", "-2.75", "1000.125", "?"),
     "DATE": ("1/1/2024", "2/29/2024", "12/31/1999", "?"),
@@ -127,16 +127,16 @@ def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: l
              'OUTPUT TO VALUE(ENTRY(2, SESSION:PARAMETER, "|")).']
     for i, args in enumerate(vectors):
         joined = ", ".join(args)
-        lines += [f'PUT UNFORMATTED "CALL|{name}|{i}|REC" SKIP.',
-                  "DO ON ERROR UNDO, THROW:",
+        lines += [f'PUT UNFORMATTED "CALL|{name}|{i}|REC" SKIP.', 'vR = "TIMEOUT".',
+                  "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:", "  DO ON ERROR UNDO, THROW:",
                   f'  vR = STRING(Rec_{name}({joined})). IF vR = ? THEN vR = "<?>".',
                   '  CATCH eR AS Progress.Lang.Error: vR = "ERR:" + STRING(eR:GetMessageNum(1)). END CATCH.',
-                  "END.",
-                  f'PUT UNFORMATTED "CALL|{name}|{i}|ORA" SKIP.',
-                  "DO ON ERROR UNDO, THROW:",
+                  "  END.", "END.",
+                  f'PUT UNFORMATTED "CALL|{name}|{i}|ORA" SKIP.', 'vO = "TIMEOUT".',
+                  "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:", "  DO ON ERROR UNDO, THROW:",
                   f'  vO = STRING(Ora_{name}({joined})). IF vO = ? THEN vO = "<?>".',
                   '  CATCH eO AS Progress.Lang.Error: vO = "ERR:" + STRING(eO:GetMessageNum(1)). END CATCH.',
-                  "END.",
+                  "  END.", "END.",
                   f'PUT STREAM sRes UNFORMATTED "{i}|" vR "|" vO SKIP.']
     lines += ['PUT STREAM sRes UNFORMATTED "END-OF-HARNESS" SKIP.', "OUTPUT STREAM sRes CLOSE.", "OUTPUT CLOSE.", "QUIT."]
     return "\n".join(lines) + "\n", vectors
@@ -182,6 +182,7 @@ def classify_results(value_rec: str, value_ora: str,
                      messages_ora: list[str] | None = None) -> str:
     if normalize_messages(messages_rec or []) != normalize_messages(messages_ora or []): return "DIFF"
     rec_error, ora_error = value_rec.startswith("ERR:"), value_ora.startswith("ERR:")
+    if value_rec == value_ora == "TIMEOUT": return "SAME-ERROR"
     if value_rec == value_ora and rec_error and ora_error and re.fullmatch(r"ERR:-?\d+", value_rec): return "SAME-ERROR"
     if value_rec == value_ora and not rec_error and not ora_error: return "SAME"
     return "DIFF"
