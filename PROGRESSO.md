@@ -6,11 +6,18 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
-- Etapas 13–16: decoder de FUNCTION para OpenEdge 12.2, perfil normal, com
+- Etapas 13–17: decoder de FUNCTION para OpenEdge 12.2, perfil normal, com
   geração `.p` CP850 e comparação comportamental limitada em quatro pares do
   corpus. Gate do PRD para descompilação funcional atingido somente no
   subconjunto testado; produto continua reconstrutor parcial. Evidências,
   holdouts, ressalvas e hashes em `docs/progresso-historico.md`.
+- Etapa 17: decoder v3 acrescenta DATE/DECIMAL/CAPS/UPPER/LC/LENGTH/INDEX/
+  INTEGER/STRING/REPLACE, chamadas entre funções e ASSIGN múltiplo, sob
+  restrições. `expr-17` 90/90, `expr-17b` 42/42; holdout-18 39/39, com 4
+  idênticos, 3 equivalentes (nomes/ordem; CAPS≡UPPER), 6 recusas corretas e
+  zero falsas aceitações. Equivalência da Etapa 16 não foi pré-registrada.
+  Corpus: 8 decodificadas/13 recusadas; gates e hashes no histórico. Limites
+  comportamentais e construções recusadas permanecem explícitos; não generalizar.
 - Etapa 13b: ferramentas de pesquisa mapeiam cobertura byte a byte e decodificam
   uma tabela candidata de cabeçalho sem admitir novos segmentos. Não foram
   identificados limites de corpos de funções nem executado holdout de regra de
@@ -281,8 +288,15 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 - [ ] Recuperação de corpos de procedures.
 - [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.
 - [ ] Recuperação geral de procedures, bloco principal, banco/FOR EACH,
-      DO/CASE/laços, DECIMAL e perfil MIN-SIZE para FUNCTION. As 15 funções
+      DO/laços/LEAVE/CASE/IF…DO/FORWARD/OUTPUT/ENTRY/STRING com formato,
+      SUBSTRING de dois argumentos, MIN-SIZE e demais áreas fora das provas
+      restritas. As 13 funções
       recusadas no corpus permanecem não recuperadas.
+
+Etapa 17 (decoder v3) comprova somente os casos comportamentais cobertos para
+DATE/DECIMAL/CAPS/UPPER/LC/LENGTH/INDEX/INTEGER/STRING/REPLACE, chamadas entre
+funções e ASSIGN múltiplo. Testes de limites e recusas não autorizam generalização;
+ver hashes, resultados e ressalvas em `docs/progresso-historico.md`.
 
 O resultado legado `inconclusive; opcode: not_identified` refere-se à pesquisa
 geral anterior, não invalida o subconjunto FUNCTION acima. Fase 0 encerrada como
