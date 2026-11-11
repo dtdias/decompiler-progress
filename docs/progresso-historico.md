@@ -1105,3 +1105,23 @@ IF…DO/FORWARD/OUTPUT/ENTRY, STRING com formato, SUBSTRING 2, procedures, bloco
 principal, DB e MIN-SIZE permanecem fora da reconstrução funcional comprovada.
 Os resultados não autorizam generalização; produto permanece reconstrutor
 parcial.
+
+## 2026-11-11 — stage/18-control-flow — Etapa 18: decoder v5 (frames, variáveis, fluxo de controle)
+
+A v3 podia traduzir slots de frames distintos incorretamente: `p+gv` virava
+`p+p`; o campo interpretado como flag no par `ASSIGN` era o frame, e `INITIAL`
+era perdido. A v5 corrige esses casos. As derivações
+de expressões foram registradas em `expr-18` a `expr-18g`. A v4, regra
+`A069795C…`, foi reprovada no holdout-19 por falhas em laços aninhados,
+`LEAVE` rotulado e fim de bloco.
+
+A v5 foi congelada antes do holdout-20/20b: SHA-256
+`FDA7FE7E9865C250733309BEED38365288EB13EF5A2FF2875B52F735A17F6C63`. O
+holdout-20/20b registrou 232 SAME, 0 DIFF, sete recusas corretas e zero falsas
+aceitações. O corpus registrou 16/397 SAME, 0 DIFF. Hashes dos gates do produto:
+`29210186066EDC022746A761BD45C9134A938F7A50C93C3E8DE8A2F43760498C` e
+`EE674D7E4C6C9E45CB30B90643DA04ADF13BE6AAE7268A7CCD04CB92DB2DA894`. Commits:
+`d2e7f46` e `d22df67`.
+
+Resultados limitados aos casos medidos; não demonstram descompilação geral. O
+produto permanece reconstrutor parcial.
