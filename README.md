@@ -1,0 +1,217 @@
+<p align="center">
+  <strong>Português</strong> &nbsp;|&nbsp; <a href="./README.en.md">English</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme-hero-pt.svg" alt="Progress R-Code Inspector transforma R-code OpenEdge em fonte .p documental e funções reconstruídas" width="100%" />
+</p>
+
+<p align="center">
+  <strong>Abra o <code>.r</code>. Entenda o que ele contém.</strong><br />
+  Inspetor estrutural de R-code Progress/OpenEdge, com fonte documental em CP850 e reconstrução parcial de funções validada por comportamento.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?logo=python&logoColor=white" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
+  <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
+  <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
+  <img src="https://img.shields.io/badge/release-v0.1.0%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.0" />
+  <img src="https://img.shields.io/badge/testes-506%20OK-047857" alt="506 testes passando" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0">Baixar v0.1.0</a>
+  &nbsp;·&nbsp;
+  <a href="#início-rápido">Início rápido</a>
+  &nbsp;·&nbsp;
+  <a href="#arquitetura">Arquitetura</a>
+  &nbsp;·&nbsp;
+  <a href="#reconstrução-funcional">Reconstrução funcional</a>
+</p>
+
+> Isto é um **inspetor e reconstrutor parcial**, não um descompilador geral. Tudo que é recuperado carrega proveniência (offset, regra, confiança). O que está fora do domínio provado é recusado, nunca adivinhado.
+
+## Por que existe
+
+Sistemas Progress/OpenEdge antigos costumam sobreviver só como R-code compilado: o `.p` original se perdeu, ficou desatualizado ou ninguém sabe qual versão gerou o `.r` em produção. Abrir esse binário e responder "o que este programa faz?" exige ferramenta própria.
+
+O Progress R-Code Inspector lê o `.r` como dado não confiável, sem nunca executá-lo, e entrega três níveis de resposta:
+
+1. **Estrutura**: segmentos, procedures, funções, assinaturas e versão do compilador.
+2. **Fonte documental**: um `.p` em CP850 com textos e metadados recuperados como comentários.
+3. **Reconstrução funcional**: para um subconjunto provado da linguagem, o código ABL equivalente, decodificado só a partir do `.r`.
+
+## O que entrega
+
+| Inspecionar | Documentar | Reconstruir |
+| --- | --- | --- |
+| Segmentos, registros de procedure/função, assinaturas, assinatura de versão OpenEdge 12.2 e relatório JSON com proveniência. | Fonte `.p` em CP850 (CRLF ou LF), com texto recuperado e metadados anotados, sem conversão silenciosa de encoding. | Funções de usuário e a família `ASSIGN var = literal.` decodificadas do binário, com validação opcional por compilação e por comportamento. |
+
+### Fluxo
+
+```mermaid
+flowchart LR
+  A[Arquivo .r] --> B[Validar limites<br/>e segmentos]
+  B --> C[Inspeção estrutural]
+  C --> D[Relatório JSON<br/>com proveniência]
+  C --> E[Fonte .p documental<br/>CP850]
+  C --> F{Função no<br/>domínio provado?}
+  F -- sim --> G[Decoder v5<br/>ABL reconstruído]
+  F -- não --> H[Recusa explícita<br/>com motivo]
+  G --> I[Compilar com OpenEdge<br/>opcional]
+```
+
+### Capacidades incluídas
+
+- Leitura defensiva: offsets, tamanhos, segmentos e referências validados antes do uso; R-code nunca é executado.
+- Inspeção de procedures internas, funções e assinaturas (parâmetros, tipos, retorno).
+- Saída `.p` sempre em CP850; caracteres não representáveis são rejeitados com localização, nunca trocados por `?`.
+- Classes de resultado honestas: `metadata`, `partial/non-compilable`, `compilable/unvalidated`, `compilation-validated`.
+- Compilação opcional dos fontes gerados com OpenEdge configurado pelo usuário (executável, DLC, WRKDIR), em diretório temporário isolado.
+- Aplicação desktop (PySide6) e CLI, com instalador Windows e executável portátil.
+- Autoteste headless do binário empacotado: `progress-r-inspector.exe --self-test ENTRADA.r SAIDA_DIR`.
+
+## Reconstrução funcional
+
+Decoder de funções **v5** (OpenEdge 12.2, perfil normal). Cada regra foi derivada em programas sintéticos próprios, congelada por hash e só então avaliada em conjuntos independentes.
+
+**Suportado:**
+
+- `RETURN`, `IF … THEN … ELSE` (inclusive com blocos `DO`), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`.
+- `LEAVE` e `NEXT`, inclusive com rótulos.
+- `ASSIGN` simples e múltiplo.
+- Expressões aritméticas, de comparação e lógicas, incluindo `MODULO`.
+- Builtins `TRIM`, `SUBSTRING`, `CAPS`/`UPPER`, `LC`, `LENGTH`, `INDEX`, `INTEGER`, `STRING`, `REPLACE`.
+- Chamadas entre funções.
+- Constantes `INTEGER`, `CHARACTER`, `LOGICAL`, `DECIMAL` e `DATE`, e variáveis locais com `INITIAL`.
+- Verificação de frame: referências fora do frame da função (globais) são recusadas.
+
+**Evidência:**
+
+| Conjunto | Resultado |
+| --- | --- |
+| Corpus independente | 16 funções reconstruídas só do `.r`, compiladas com OpenEdge 12.2: **397/397 chamadas idênticas** ao fonte original, 0 diferenças |
+| Holdout sintético (regra congelada antes) | 232/232 chamadas idênticas, 7 recusas corretas, 0 aceitações indevidas |
+
+```mermaid
+flowchart LR
+  R[.r de entrada] --> D[Decoder v5]
+  D --> P[ABL reconstruído]
+  O[.p original<br/>só oráculo] --> H
+  P --> H[Harness gerado<br/>OpenEdge batch]
+  H --> C{Mesma saída<br/>e mesmas mensagens?}
+  C -- sim --> S[SAME]
+  C -- não --> X[DIFF: reprovar regra]
+```
+
+O `.p` original serve apenas como oráculo de validação; nunca é copiado para a saída.
+
+## Arquitetura
+
+```mermaid
+flowchart TD
+  U[CLI / Desktop PySide6] --> S[inspection_service]
+  S --> B[binary_reader + segments<br/>leitura com limites]
+  S --> P[procedure_records + procedure_targets<br/>estrutura]
+  S --> F[function_decoder<br/>decoder v5]
+  S --> A[assign_decoder<br/>ASSIGN literal]
+  S --> E[encoding + reconstruction<br/>.p CP850]
+  S --> R[report<br/>JSON com proveniência]
+  E --> V[openedge + generated_source_validation<br/>compilação opcional]
+  G[function_gate] --> F
+  G --> V
+```
+
+O código vive em [`src/progress_decompiler/`](src/progress_decompiler/). Perfis de detecção e de compilador ficam em [`profiles/`](src/progress_decompiler/profiles/). O empacotamento Windows fica em [`packaging/`](packaging/).
+
+## Stack
+
+| Camada | Escolha |
+| --- | --- |
+| Linguagem | Python 3.12+ |
+| Interface | PySide6 (desktop) e `argparse` (CLI) |
+| Alvo | R-code Progress OpenEdge 12.2 |
+| Encoding de saída | CP850, CRLF ou LF |
+| Validação | OpenEdge 12.2 em modo batch, opcional e configurado pelo usuário |
+| Testes | `unittest` da biblioteca padrão |
+| Distribuição | PyInstaller + Inno Setup |
+
+## Início rápido
+
+### Requisitos
+
+- Windows com Python 3.12+.
+- `PySide6` apenas para a aplicação desktop (`pip install -e .[desktop]`).
+- OpenEdge 12.2 é opcional; sem ele, a ferramenta inspeciona, documenta e reconstrói, mas não promove resultados para `compilation-validated`.
+
+### Usar o binário
+
+Baixe na [release v0.1.0](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0) o instalador `progress-r-inspector-setup.exe` ou o portátil `progress-r-inspector.exe`. Confira os hashes em `SHA256SUMS.txt`.
+
+### Rodar do código
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m progress_decompiler --r-code caminho\programa.r
+python -m progress_decompiler --r-code caminho\programa.r --output saida\programa.relatorio.json --source-output saida\programa.p --line-ending crlf
+python -m progress_decompiler.app
+```
+
+Para compilar o `.p` gerado e promover o resultado a `compilation-validated`, informe os três parâmetros do OpenEdge:
+
+```powershell
+python -m progress_decompiler --r-code caminho\programa.r --output saida\programa.relatorio.json `
+  --openedge-executable C:\Progress\DLC122\bin\_progres.exe --openedge-dlc C:\Progress\DLC122 --openedge-wrkdir C:\temp\oe-work
+```
+
+Na aplicação desktop, executável e versão do OpenEdge ficam nas configurações.
+
+### Gerar o instalador
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.0
+```
+
+Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
+
+## Qualidade
+
+```powershell
+$env:PYTHONPATH = "src"; $env:QT_QPA_PLATFORM = "offscreen"
+python -m unittest discover -s tests -v
+python -m compileall -q src tests packaging
+git diff --check
+```
+
+Suíte atual: 506 testes. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+
+## Privacidade e operação
+
+- Tudo roda localmente; nenhum arquivo é enviado para serviços externos.
+- R-code de entrada é tratado como dado não confiável e **nunca é executado**.
+- A compilação OpenEdge só acontece com configuração explícita do usuário, em diretório temporário isolado.
+- O gate de comportamento executa apenas o harness gerado pela ferramenta, em modo batch e sem banco de dados.
+- Arquivos de referência são somente leitura: nunca são renomeados, sobrescritos ou reescritos.
+
+## Documentação
+
+- [`PRD.md`](PRD.md): escopo, fases e gates do produto.
+- [`PROGRESSO.md`](PROGRESSO.md): estado atual e plano por etapas.
+- [`docs/progresso-historico.md`](docs/progresso-historico.md): histórico com evidências e hashes.
+- [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
+- [`docs/format-observations.md`](docs/format-observations.md): observações sobre o formato R-code.
+- [`AGENTS.md`](AGENTS.md): regras operacionais do repositório.
+
+## Notas de escopo
+
+- Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), `REPEAT`, `CASE`, variáveis globais/shared, `EXTENT`, funções `FORWARD`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados.
+- A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
+- O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.0 é pré-release.
+- O texto do autoteste ainda diz "no functional decompilation" (redação legada; ele valida o pipeline documental).
+
+---
+
+Feito para que R-code legado volte a ser lido por pessoas.
+
+Desenvolvido por **Daniel Trajano Dias** · [`@dtdias`](https://github.com/dtdias)
