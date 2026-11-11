@@ -1059,3 +1059,49 @@ comportamento do programa inteiro. Procedures, bloco principal, DB/FOR EACH,
 DO/CASE/laços, DECIMAL, MIN-SIZE e as 15 funções recusadas permanecem fora do
 escopo comprovado. O produto continua um **reconstrutor parcial**, não um
 descompilador geral.
+
+## 2026-11-11 — stage/17-decoder-v3 — Etapa 17: decoder v3
+
+Decoder v3 e regra congelada cobrem, nos limites testados, DATE/DECIMAL,
+CAPS/UPPER/LC, LENGTH/INDEX/INTEGER/STRING/REPLACE, chamadas entre funções e
+ASSIGN múltiplo. Corrige a ordem invertida dos filhos de `REPLACE` e a
+renderização de tipo desconhecido como `?` na v2, agora recusado. Commits:
+`743aa22`, `dde4830` e o commit desta entrada, identificável por sua mensagem
+`docs(progress): record decoder v3` no histórico Git.
+
+Evidências externas sob `%USERPROFILE%\Documents\progress-r-evidence` (SHA-256):
+
+| Artefato | Resultado | SHA-256 |
+|---|---|---|
+| `expr-17/index.json` | 90/90 | `55861ceca674a8b22b8d9e3d1bff13704cb8fb03b92bce11051dfe241a3d5aef` |
+| `expr-17b/index.json` | 42/42 | `7bb50c8c5d1aa9521cb7bca20744172c830555774a5a1c607764f6ffafb18844` |
+| regra decoder v3 | congelada | `5a30919a8633759e36db090b6321e70a366daa6180ff32f7cd693d7ec2710417` |
+| `holdout-18/index.json` | 39/39 | `235f54976a7eb4a1cbf29905c4cb29189b042c53a18026c37acc006eaea3b35f` |
+| gate anterior do corpus v3 | 8 decodificadas/13 recusadas; 106 SAME | `1300c8aba0c860a38d1431324b0fcd4096b16a74863ce2bef8454096cf9f3017` |
+| `v3c` corpus | 106 SAME; 0 `messages_equal`, 0 SAME-ERROR/DIFF | `37ba82e305ec7aa22d983df47404bd6732526aaff4ef503a005eab67da9623ec` |
+| holdout v3c | 210 SAME, 12 mensagens iguais; 0 SAME-ERROR/DIFF | `ddd70f5da083dd0d33f0c89dd87bda3b9922340dc53b41764eada89454cf6367` |
+
+Os arquivos v3c foram gerados antes do endurecimento posterior que exige número
+em `ERR:` e marca timeout como `run-failed`. Os 316 resultados gravados foram
+reclassificados com o código final, sem divergência; os gates não foram
+reexecutados após esses ajustes.
+
+No holdout-18: quatro resultados idênticos, três equivalentes em nomes/ordem
+(CAPS≡UPPER), seis recusas corretas e zero falsas aceitações. O critério de
+equivalência da Etapa 16 não foi pré-registrado; equivalência posterior não é
+critério anterior. Holdout v3c teve sete compilações e verificou assertivamente
+pelo menos um SAME sem mensagem por função. Mensagens de overflow INTEGER nos
+casos com INTEGER e DATE e de REPLACE com padrão vazio ocorreram igualmente
+no oráculo; esse comportamento
+observado não é garantia geral da linguagem.
+
+A comparação cobre somente vetores limitados e valores convertidos por
+`STRING`; resultados contendo delimitadores ou quebras de linha podem tornar
+o protocolo inconclusivo. Normalizar localização nas mensagens não demonstra
+equivalência de efeitos externos nem comportamento do programa completo.
+
+Cobertura restrita aos casos comportamentais medidos: DO/laços/LEAVE/CASE/
+IF…DO/FORWARD/OUTPUT/ENTRY, STRING com formato, SUBSTRING 2, procedures, bloco
+principal, DB e MIN-SIZE permanecem fora da reconstrução funcional comprovada.
+Os resultados não autorizam generalização; produto permanece reconstrutor
+parcial.
