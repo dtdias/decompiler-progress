@@ -64,7 +64,9 @@ def promote_result_class(report: dict[str, object], validation: dict[str, object
     )
 
     reason: str | None = None
-    if functional_status == "refused":
+    if reconstruction.get("functions_decoded", 0) and reconstruction.get("result_class") == "partial-non-compilable":
+        reason = "remaining program logic is not recovered; compilation cannot promote a partial reconstruction"
+    elif functional_status == "refused":
         reason = "functional reconstruction was refused; compiler evidence cannot promote a refused family"
     elif validation.get("status") != "compiled":
         reason = f"validation status is {validation.get('status')!r}, not 'compiled'"

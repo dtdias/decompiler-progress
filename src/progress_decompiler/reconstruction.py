@@ -29,7 +29,7 @@ class DocumentaryReconstruction:
 
 def _comment_text(value: object) -> str:
     text = str(value)
-    return text.replace("*/", "* /")
+    return text.replace("/*", "/ *").replace("*/", "* /")
 
 
 def _cp850_metadata(value: object) -> str:
@@ -150,6 +150,7 @@ def _build_family_validated_reconstruction(
             ),
             "profile": profile,
             "statement_count": statement_count,
+            "functions_decoded": 0,
             "assumptions": assumptions,
             "rule_hashes": rule_hashes,
             "functional_reconstruction": {"status": "accepted"},
@@ -165,7 +166,7 @@ def _build_family_validated_reconstruction(
 def build_documentary_reconstruction(
     report: dict[str, object], *, line_ending: str = DEFAULT_LINE_ENDING
 ) -> DocumentaryReconstruction:
-    """Create a readable `.p` document without inventing executable ABL logic."""
+    """Create a `.p` document from observed metadata and decoded functions."""
     normalized_line_ending = line_ending.casefold()
     separator = LINE_ENDINGS.get(normalized_line_ending)
     if separator is None:
@@ -191,6 +192,15 @@ def build_documentary_reconstruction(
     procedures = procedures if isinstance(procedures, list) else []
     text_evidence = metadata.get("text_evidence")
     text_evidence = text_evidence if isinstance(text_evidence, list) else []
+    functions = report.get("functions")
+    functions = functions if isinstance(functions, dict) else {}
+    function_items = functions.get("items")
+    function_items = function_items if isinstance(function_items, list) else []
+    decoded_functions = [item for item in function_items if isinstance(item, dict) and item.get("status") == "decoded"]
+    decoded_functions.sort(key=lambda item: item["block_offset"])
+    for item in function_items:
+        if isinstance(item, dict) and item.get("status") == "refused":
+            warnings.append(f"Function {item.get('name', '?')} refused: {item.get('reason', 'unknown')}")
 
     lines = [
         "/* =====================================================================",
@@ -208,6 +218,20 @@ def build_documentary_reconstruction(
         "",
     ]
 
+    if decoded_functions:
+        lines[9] = " * Reconstructed functions below are partial, unvalidated ABL; other content is documentary."
+        lines[10] = " * Unknown instruction bodies are never fabricated."
+        lines.extend([
+            f"/* FUNCTIONS RECONSTRUCTED BY {_cp850_metadata(functions.get('rule_id', '?'))} "
+            f"(rule sha256 {_cp850_metadata(functions.get('rule_sha256', '?'))}). "
+            "Each function below was decoded only from the .r; the rest of this file is documentary. */"
+        ])
+        for item in decoded_functions:
+            abl = item["abl"]
+            abl.encode("cp850", errors="strict")
+            lines.extend(abl.replace("\r\n", "\n").split("\n"))
+        lines.append("")
+
     if procedures:
         lines.extend(
             [
@@ -223,6 +247,13 @@ def build_documentary_reconstruction(
                 continue
             name = procedure.get("name")
             safe_name = str(name) if isinstance(name, str) and SAFE_PROCEDURE_NAME.fullmatch(name) else "UNKNOWN_PROCEDURE"
+            if decoded_functions:
+                lines.append(
+                    f"/* PROCEDURE {safe_name}: offset={_cp850_metadata(procedure.get('offset', '?'))} "
+                    f"rule={_cp850_metadata(procedure.get('rule', '?'))} "
+                    f"confidence={_cp850_metadata(procedure.get('confidence', '?'))}; BODY NOT RECOVERED. */"
+                )
+                continue
             lines.extend(
                 [
                     f"PROCEDURE {safe_name}:",
@@ -270,7 +301,10 @@ def build_documentary_reconstruction(
                 f"raw_hex={raw_hex} */"
             )
         )
-        lines.append(f"// {display}")
+        if decoded_functions:
+            lines.append(f"/* {_comment_text(display)} */")
+        else:
+            lines.append(f"// {display}")
         lines.append("")
     if not text_evidence:
         lines.append("/* No displayable text candidate was identified. */")
@@ -305,7 +339,12 @@ def build_documentary_reconstruction(
             "source_encoding": "cp850",
             "output_encoding": DEFAULT_OUTPUT_ENCODING,
             "line_ending": normalized_line_ending,
-            "claim": "Observed text and structural procedure metadata only; executable source logic is unknown.",
+            "claim": (
+                "Decoded functions only; remaining program logic is not recovered."
+                if decoded_functions else
+                "Observed text and structural procedure metadata only; executable source logic is unknown."
+            ),
+            "functions_decoded": len(decoded_functions),
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
             "source_hint": source_hint,
