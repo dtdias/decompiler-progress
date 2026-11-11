@@ -1,5 +1,55 @@
 # Progresso — histórico de sessões
 
+## 2026-11-11 — stage/13-rcode-coverage-map — pesquisa de cabeçalho
+
+`coverage_map.build_coverage_map` classifica cada byte pela cobertura do parser,
+registra IDs dos ranges e volatilidade entre repetições, e lista intervalos não
+cobertos estáveis com prefixos hexadecimais. As repetições devem ter tamanho e
+ranges verificados idênticos; a classificação de cabeçalho cobre apenas bytes
+0–7 e 12–15 efetivamente lidos como tais por `segments.py`.
+
+`header_research.decode_header_table` é um decodificador geométrico experimental
+da tabela candidata de descritores do cabeçalho e lê a tabela em
+`u32le@0x38 + 88`. Os oito u32 contíguos são descritores candidatos: offsets
+`A`, `B`, `C`; repetição de `A`; tamanhos `A`, `B`, `C`; e contagem ainda sem
+semântica comprovada. Retém também `u32le@0x50`, ponteiro de função desconhecida.
+Impõe limites, ordenação, adjacência A/B, ausência de sobreposição e outros
+checks; a partição resultante é apenas geométrica, não identifica o conteúdo dos
+intervalos. Esses resultados têm confiança `hypothesis` e nunca são admitidos
+por `segments.py`, cuja admissão não foi modificada. Nenhuma semântica de corpo
+foi comprovada e não houve holdout. O módulo pode rejeitar formatos válidos desconhecidos.
+
+Exemplos de sintéticos retidos, `A=456` em todos os exemplos abaixo:
+
+| Perfil/caso | Tabela | B | C | tamanhos A/B/C | ponteiro 0x50 |
+|---|---:|---:|---:|---|---:|
+| normal zero | 240 | 680 | 688 | 224/8/208 | 896 |
+| normal one | 256 | 1112 | 1163 | 656/40/264 | 1427 |
+| normal two | 280 | 1544 | 1634 | 1088/72/328 | 1962 |
+| MIN-SIZE zero | 112 | 680 | 0 | 224/8/0 | 688 |
+| MIN-SIZE one | 112 | 1112 | 0 | 656/40/0 | 1163 |
+| MIN-SIZE two | 112 | 1544 | 0 | 1088/72/0 | 1634 |
+
+São exemplos de `derivation`; diretórios e nomes de fonte distintos afetam a
+tabela e o tamanho C. Em `character`, tamanho B é 32 em vez de 40, mostrando
+que `8 + 32*n` não é regra geral. `same-path-focused` com 0–3 funções e uma
+procedure apresenta incremento de 432 em A e 32 em B nesses casos específicos;
+isso não prova registros de função. `RETURN 1`/`RETURN 2` altera um byte em
+`directory:43` relativo 247 no caso com procedure, mas isso tampouco identifica
+limites de corpo.
+
+Mapa exploratório de 76 células de derivation/same-path/same-path-focused,
+incluindo todas as repetições disponíveis (duas em derivation e três em
+same-path), sem erros das duas ferramentas: arquivo externo
+`%USERPROFILE%/Documents/progress-r-evidence/function-records-20261111/coverage-map-13b.json`,
+SHA-256 `f1b5f24c5af158e09a7afd6b904c467ca820d6b5915ca0b4961f76bea4fbaf77`.
+Essas células são derivação, não holdout independente. Nenhuma regra de corpo
+foi congelada ou testada em holdout; nenhum novo segmento ou decoder foi admitido.
+REA abriu `_progres.exe` SHA-256
+`96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277`,
+mas a busca de strings `r-code` terminou em `provider_timeout` após 330 s, sem
+Evidence retornada. Nenhuma conclusão sobre o loader decorre dessa tentativa.
+
 ## 2026-11-11 — stage/12-procedure-targets — triagem lexical
 
 - Ferramenta `--screen-procedure-targets OUTPUT_JSON --corpus referencias` examina
