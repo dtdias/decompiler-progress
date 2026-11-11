@@ -6,6 +6,12 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 11: assinaturas de cabeçalho dos três compiladores locais passaram em
+  holdout sintético. Os 445 `.r` correspondem à assinatura 12.2; isso não prova
+  autoria e não separa normal de MIN-SIZE. O decoder ASSIGN aceitou zero. A seleção
+  de programa inteiro está bloqueada por indicadores lexicais de banco/include;
+  triagem de dependências é conservadora, não prova dependência real. Detalhes em
+  `docs/progresso-historico.md`, entrada de 2026-11-11.
 - Produto atual: inspetor estrutural de R-code com recuperação textual documental em `.p` CP850.
 - Descompilação funcional **geral** não demonstrada. Existe uma reconstrução funcional
   restrita a uma família controlada (`ASSIGN variável = literal.`, ver
@@ -387,7 +393,9 @@ Aceite: primeiro .r → .p funcional, sem consultar fonte-oráculo na geração.
 
 ## 6. Restante do PRD
 
-- [ ] Perfis comprovados de família/versão e codepage de entrada.
+- [ ] Perfis comprovados de família/versão e codepage de entrada: parcial;
+  versão por assinatura de cabeçalho comprovada em holdout sintético, codepage
+  de entrada e autoria não comprovadas.
 - [ ] Pareamento por metadados R-code verificáveis.
 - [ ] Interpretação comprovada de códigos numéricos de assinaturas.
 - [ ] Declarações, variáveis, tipos, expressões e escopos.

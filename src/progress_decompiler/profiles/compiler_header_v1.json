@@ -1,0 +1,12 @@
+{
+  "field": {
+    "offset": 16,
+    "width": 3
+  },
+  "signatures": {
+    "12.2": "0c020f",
+    "11.7": "0b070a",
+    "11.6": "0b0604"
+  },
+  "note": "Header signature identifies observed compiler build only; normal and MIN-SIZE not distinguished."
+}
