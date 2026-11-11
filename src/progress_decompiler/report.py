@@ -10,6 +10,7 @@ from .assign_decoder import decode_assign_literals
 from .assign_generator import generate_source
 from .binary_reader import BoundedBinary
 from .corpus import extract_procedures_from_bytes, inspect_corpus
+from .compiler_profile import classify_compiler_header
 from .detector import detect_r_code_bytes
 from .procedure_links import (
     link_procedure_records_to_code_ranges,
@@ -81,6 +82,7 @@ def build_inspection_report(
         "r_code": str(r_code.resolve()),
         "r_code_metadata": inspect_r_code_bytes(data, binary.path),
         "r_code_detection": detect_r_code_bytes(data).as_dict(),
+        "compiler_header_profile": classify_compiler_header(data),
         "procedures": procedures,
         "procedure_records": procedure_records,
         "procedure_code_links": procedure_code_links,

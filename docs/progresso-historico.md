@@ -1,5 +1,28 @@
 # Progresso — histórico de sessões
 
+## 2026-11-11 — stage/11-corpus-profile — perfis e seleção parcial
+
+- Compiladores locais 12.2.15.1509, 11.7.10.2067 e 11.6.4.1442 compilaram
+  fonte sintético CP850 controlado; 12.2 também em MIN-SIZE. Duas repetições
+  por perfil. Não foram compilados fontes do corpus nem executados arquivos R-code.
+- Regra congelada antes do holdout: offset 16, três bytes: `0c020f`, `0b070a`,
+  `0b0604`, respectivamente. SHA-256
+  `01426ba1f7b45b42f593080c07282a77fd98e59de1553f0ee2f26e4ade87f982`.
+  Holdout sintético distinto passou nos quatro perfis de compilação; 12.2 normal e
+  MIN-SIZE compartilham assinatura. Trata-se de correspondência de cabeçalho, não
+  prova de autoria, versão exata de compilação ou codepage.
+- Corpus: 445 correspondências a `0c020f`, 170 pares; decoder ASSIGN aceitou zero.
+  Fontes pareados usados somente como oráculo de seleção. Triagem lexical sinalizou
+  `FOR EACH`, `FIND`, `BUFFER` ou `QUERY` em todos os 170 pares; classificação de
+  dependência de banco e includes não foi comprovada pela triagem. Seleção de
+  programa inteiro bloqueada pelos indicadores lexicais de banco/include; nenhum
+  alvo foi aprovado como independente. Ranking é apenas triagem, não lista de
+  candidatos viáveis.
+- Evidências externas: `progress-r-evidence/corpus-profile-20261111/`;
+  `corpus-screen.json` SHA-256
+  `38ea93625bfe40201fb9dc4de7c9081584c7bf737dbf3086f9ebf8ddf5be6752`.
+  A análise lexical não substitui parser ABL nem resolução de dependências.
+
 Arquivado de PROGRESSO.md §10 em 2026-11-10 (conteúdo inalterado). Estado atual: PROGRESSO.md §1.
 
 ### 2026-11-10 — stage/9-desktop-compilation
