@@ -44,7 +44,7 @@ class FunctionReconstructionTests(unittest.TestCase):
 
     def test_functions_are_ordered_and_refusals_documented(self):
         report = {
-            "functions": {"rule_id": "function-decoder-v3", "rule_sha256": "abc", "items": [
+            "functions": {"rule_id": "function-decoder-v5", "rule_sha256": "abc", "items": [
                 {"name": "Second", "status": "decoded", "block_offset": 20, "abl": "FUNCTION Second RETURNS INTEGER (): RETURN 2. END FUNCTION."},
                 {"name": "Bad", "status": "refused", "reason": "unsupported"},
                 {"name": "First", "status": "decoded", "block_offset": 10, "abl": "FUNCTION First RETURNS INTEGER (): RETURN 1. END FUNCTION."},
