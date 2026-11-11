@@ -120,18 +120,90 @@ def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: l
         raise ValueError("function declaration missing")
     rec = "\n\n".join(rename_function_calls(src, rec_names, "Rec_") for src in rec_sources)
     ora = "\n\n".join(rename_function_calls(src, ora_names, "Ora_") for src in ora_sources)
-    lines = ["DEFINE VARIABLE vR AS CHARACTER NO-UNDO.", "DEFINE VARIABLE vO AS CHARACTER NO-UNDO.", rec, ora, "OUTPUT TO VALUE(SESSION:PARAMETER)."]
+    lines = ["DEFINE VARIABLE vR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE VARIABLE vO AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE STREAM sRes.", rec, ora,
+             'OUTPUT STREAM sRes TO VALUE(ENTRY(1, SESSION:PARAMETER, "|")).',
+             'OUTPUT TO VALUE(ENTRY(2, SESSION:PARAMETER, "|")).']
     for i, args in enumerate(vectors):
         joined = ", ".join(args)
-        lines += [f'vR = STRING(Rec_{name}({joined})). IF vR = ? THEN vR = "<?>".',
-                  f'vO = STRING(Ora_{name}({joined})). IF vO = ? THEN vO = "<?>".',
-                  f'PUT UNFORMATTED "{i}|" (IF vR = vO THEN "SAME" ELSE "DIFF") SKIP.']
-    lines += ["OUTPUT CLOSE.", "QUIT."]
+        lines += [f'PUT UNFORMATTED "CALL|{name}|{i}|REC" SKIP.',
+                  "DO ON ERROR UNDO, THROW:",
+                  f'  vR = STRING(Rec_{name}({joined})). IF vR = ? THEN vR = "<?>".',
+                  '  CATCH eR AS Progress.Lang.Error: vR = "ERR:" + STRING(eR:GetMessageNum(1)). END CATCH.',
+                  "END.",
+                  f'PUT UNFORMATTED "CALL|{name}|{i}|ORA" SKIP.',
+                  "DO ON ERROR UNDO, THROW:",
+                  f'  vO = STRING(Ora_{name}({joined})). IF vO = ? THEN vO = "<?>".',
+                  '  CATCH eO AS Progress.Lang.Error: vO = "ERR:" + STRING(eO:GetMessageNum(1)). END CATCH.',
+                  "END.",
+                  f'PUT STREAM sRes UNFORMATTED "{i}|" vR "|" vO SKIP.']
+    lines += ['PUT STREAM sRes UNFORMATTED "END-OF-HARNESS" SKIP.', "OUTPUT STREAM sRes CLOSE.", "OUTPUT CLOSE.", "QUIT."]
     return "\n".join(lines) + "\n", vectors
 
 
 def _hash(data: bytes) -> str:
     return sha256(data).hexdigest()
+
+
+def normalize_messages(lines: list[str]) -> list[str]:
+    normalized = []
+    for line in lines:
+        line = re.sub(r"\b(?:Rec_|Ora_)(?=[A-Za-z])", "", line, flags=re.I)
+        line = re.sub(r"\bLine\s+\d+\b", "Line", line, flags=re.I)
+        line = re.sub(r"(?:[A-Za-z]:[\\/]|/)[^\s]*?harness\.p\b", "<harness>", line, flags=re.I)
+        normalized.append(line)
+    return normalized
+
+
+def parse_messages(lines: list[str], function_name: str, count: int) -> dict[tuple[int, str], list[str]]:
+    expected = [(i, side) for i in range(count) for side in ("REC", "ORA")]
+    result = {}
+    current = None
+    next_index = 0
+    for line in lines:
+        if line.startswith("CALL|"):
+            if next_index >= len(expected): raise ValueError(f"unexpected marker: {line}")
+            index, side = expected[next_index]
+            if line != f"CALL|{function_name}|{index}|{side}": raise ValueError(f"invalid marker: {line}")
+            current = (index, side)
+            result[current] = []
+            next_index += 1
+        elif current is None:
+            raise ValueError(f"message before first marker: {line}")
+        else:
+            result[current].append(line)
+    if next_index != len(expected): raise ValueError("missing message markers")
+    return result
+
+
+def classify_results(value_rec: str, value_ora: str,
+                     messages_rec: list[str] | None = None,
+                     messages_ora: list[str] | None = None) -> str:
+    if normalize_messages(messages_rec or []) != normalize_messages(messages_ora or []): return "DIFF"
+    rec_error, ora_error = value_rec.startswith("ERR:"), value_ora.startswith("ERR:")
+    if value_rec == value_ora and rec_error and ora_error and re.fullmatch(r"ERR:-?\d+", value_rec): return "SAME-ERROR"
+    if value_rec == value_ora and not rec_error and not ora_error: return "SAME"
+    return "DIFF"
+
+
+def parse_harness_rows(rows: list[str], vectors: list[tuple[str, ...]],
+                       messages: dict[tuple[int, str], list[str]]) -> list[dict]:
+    if len(rows) != len(vectors) + 1 or not rows or rows[-1] != "END-OF-HARNESS":
+        raise ValueError("missing terminator, extra output or incomplete calls")
+    calls = []
+    for index, (row, args) in enumerate(zip(rows[:-1], vectors)):
+        prefix = f"{index}|"
+        parts = row.split("|")
+        if not row.startswith(prefix) or len(parts) != 3:
+            raise ValueError(f"invalid harness output: {row}")
+        rec, ora = parts[1:]
+        rec_messages, ora_messages = messages[(index, "REC")], messages[(index, "ORA")]
+        status = classify_results(rec, ora, rec_messages, ora_messages)
+        calls.append({"arguments": list(args), "status": status, "value_rec": rec, "value_ora": ora,
+                      "messages_rec": rec_messages, "messages_ora": ora_messages,
+                      "messages_equal": bool(rec_messages or ora_messages) and status != "DIFF"})
+    return calls
 
 
 def _p_bytes(source: str) -> bytes:
@@ -190,7 +262,13 @@ def _dependency_sources(name: str, decoded: list[dict], oracle_source: str,
     return rec_sources, ora_sources, sorted(missing, key=str.casefold)
 
 
-def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path, config: openedge.OpenEdgeConfig) -> dict:
+def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
+                      config: openedge.OpenEdgeConfig, oracle_filename: str | None = None,
+                      stop_on_failure: bool = False) -> dict:
+    if oracle_filename is not None and (not oracle_filename or oracle_filename in (".", "..") or
+                                        "/" in oracle_filename or "\\" in oracle_filename or
+                                        Path(oracle_filename).name != oracle_filename):
+        raise ValueError("oracle_filename must be a single filename")
     corpus_root = corpus_root.resolve()
     output_dir = output_dir.resolve()
     assert_safe_output_directory(output_dir, corpus_root)
@@ -215,8 +293,10 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
             continue
         try:
             relative = path.relative_to(corpus_root)
-            oracle_path = corpus_root / relative.with_suffix(".p")
+            oracle_path = (path.parent / oracle_filename) if oracle_filename is not None else corpus_root / relative.with_suffix(".p")
         except ValueError:
+            if oracle_filename is not None:
+                raise ValueError("explicit oracle filename requires R-code within the corpus")
             relative = Path(f"external-{_hash(str(path).encode('utf-8'))[:16]}") / path.name
             candidates = sorted(corpus_root.rglob(path.stem + ".p"))
             oracle_path = candidates[0] if len(candidates) == 1 else None
@@ -283,27 +363,42 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                 (out / f"{item['name']}-harness.p").write_bytes(harness_bytes)
                 item["harness_sha256"] = _hash(harness_bytes)
                 result_path = work / "result.txt"
+                messages_path = work / "messages.txt"
                 result_path.unlink(missing_ok=True)
+                messages_path.unlink(missing_ok=True)
                 environment = os.environ.copy()
                 environment.update(DLC=str(config.dlc), WRKDIR=str(config.wrkdir), PATH=str(config.dlc / "bin") + os.pathsep + environment.get("PATH", ""), PROPATH=str(work))
                 try:
-                    process = subprocess.run([str(config.executable), "-b", "-p", str(harness_path), "-param", str(result_path), "-T", str(work / "temp"), "-cpinternal", "IBM850", "-cpstream", "IBM850"], cwd=work, env=environment, capture_output=True, timeout=config.timeout_seconds, check=False, shell=False)
-                except subprocess.TimeoutExpired:
-                    item["behaviour"] = "timeout"
+                    process = subprocess.run([str(config.executable), "-b", "-p", str(harness_path), "-param", str(result_path) + "|" + str(messages_path), "-T", str(work / "temp"), "-cpinternal", "IBM850", "-cpstream", "IBM850"], cwd=work, env=environment, capture_output=True, timeout=config.timeout_seconds, check=False, shell=False)
+                except subprocess.TimeoutExpired as error:
+                    item.update(behaviour="run-failed", reason="harness timeout")
+                    if stop_on_failure:
+                        raise RuntimeError(f"{path}: {item['name']}: run-failed: harness timeout") from error
                     continue
                 item["run_return_code"] = process.returncode
                 item["run_stdout"] = process.stdout.decode("cp850", errors="replace")[-4000:]
                 item["run_stderr"] = process.stderr.decode("cp850", errors="replace")[-4000:]
                 rows = result_path.read_text(encoding="cp850").splitlines() if result_path.is_file() else []
-                expected = [f"{i}|" for i in range(len(vectors))]
-                if process.returncode or len(rows) != len(vectors) or any(not (row == prefix + "SAME" or row == prefix + "DIFF") for row, prefix in zip(rows, expected)):
-                    item.update(behaviour="run-failed", rows=rows)
+                message_rows = messages_path.read_text(encoding="cp850").splitlines() if messages_path.is_file() else []
+                try:
+                    if process.returncode:
+                        raise ValueError(f"harness exit code {process.returncode}")
+                    messages = parse_messages(message_rows, item["name"], len(vectors))
+                    item["calls"] = parse_harness_rows(rows, vectors, messages)
+                except (ValueError, KeyError) as error:
+                    item.update(behaviour="run-failed", rows=rows, message_rows=message_rows)
+                    if stop_on_failure:
+                        raise RuntimeError(f"{path}: {item['name']}: run-failed: {error}; raw rows: {rows!r}; raw messages: {message_rows!r}") from error
                     continue
-                item["calls"] = [{"arguments": list(args), "status": row.split("|")[1]} for args, row in zip(vectors, rows)]
-                item["behaviour"] = "diff" if any(call["status"] == "DIFF" for call in item["calls"]) else "same"
+                item["counts"] = {status: sum(call["status"] == status for call in item["calls"]) for status in ("SAME", "SAME-ERROR", "DIFF")}
+                item["counts"]["messages_equal"] = sum(call["messages_equal"] for call in item["calls"])
+                item["counts"]["same_without_messages"] = sum(call["status"] == "SAME" and not call["messages_rec"] and not call["messages_ora"] for call in item["calls"])
+                item["behaviour"] = "diff" if item["counts"]["DIFF"] else "same" if item["counts"]["same_without_messages"] else "no-same"
+                if stop_on_failure and item["counts"]["DIFF"]:
+                    raise RuntimeError(f"{path}: {item['name']}: DIFF: " + repr([call for call in item['calls'] if call['status'] == 'DIFF']))
     statuses = Counter(item["status"] for entry in summary["files"] for item in entry["functions"])
     behaviours = Counter(item.get("behaviour") for entry in summary["files"] for item in entry["functions"] if item["status"] == "decoded")
     calls = Counter(call["status"] for entry in summary["files"] for item in entry["functions"] for call in item.get("calls", []))
-    summary["totals"] = {"files_with_decoded": sum(any(item["status"] == "decoded" for item in entry["functions"]) for entry in summary["files"]), "functions": dict(statuses), "refused_reasons": dict(Counter(item.get("reason", "unknown") for entry in summary["files"] for item in entry["functions"] if item["status"] == "refused")), "behaviours": dict(behaviours), "calls": dict(calls), "compilations": dict(Counter(entry["compilation"]["status"] for entry in summary["files"] if "compilation" in entry))}
+    summary["totals"] = {"files_with_decoded": sum(any(item["status"] == "decoded" for item in entry["functions"]) for entry in summary["files"]), "functions": dict(statuses), "refused_reasons": dict(Counter(item.get("reason", "unknown") for entry in summary["files"] for item in entry["functions"] if item["status"] == "refused")), "behaviours": dict(behaviours), "calls": {status: calls[status] for status in ("SAME", "SAME-ERROR", "DIFF")}, "messages_equal": sum(call["messages_equal"] for entry in summary["files"] for item in entry["functions"] for call in item.get("calls", [])), "compilations": dict(Counter(entry["compilation"]["status"] for entry in summary["files"] if "compilation" in entry))}
     write_bytes_atomically(output_dir / "gate-summary.json", (json.dumps(summary, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     return summary
