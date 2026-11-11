@@ -8,14 +8,16 @@ cobertos estáveis com prefixos hexadecimais. As repetições devem ter tamanho 
 ranges verificados idênticos; a classificação de cabeçalho cobre apenas bytes
 0–7 e 12–15 efetivamente lidos como tais por `segments.py`.
 
-`header_research.decode_header_table` lê a tabela candidata em
+`header_research.decode_header_table` é um decodificador geométrico experimental
+da tabela candidata de descritores do cabeçalho e lê a tabela em
 `u32le@0x38 + 88`. Os oito u32 contíguos são descritores candidatos: offsets
 `A`, `B`, `C`; repetição de `A`; tamanhos `A`, `B`, `C`; e contagem ainda sem
 semântica comprovada. Retém também `u32le@0x50`, ponteiro de função desconhecida.
 Impõe limites, ordenação, adjacência A/B, ausência de sobreposição e outros
 checks; a partição resultante é apenas geométrica, não identifica o conteúdo dos
 intervalos. Esses resultados têm confiança `hypothesis` e nunca são admitidos
-por `segments.py`. O módulo pode rejeitar formatos válidos desconhecidos.
+por `segments.py`, cuja admissão não foi modificada. Nenhuma semântica de corpo
+foi comprovada e não houve holdout. O módulo pode rejeitar formatos válidos desconhecidos.
 
 Exemplos de sintéticos retidos, `A=456` em todos os exemplos abaixo:
 
