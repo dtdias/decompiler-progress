@@ -6,6 +6,11 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 12: triagem lexical dos 170 pares identificou 1.847 blocos e 237 sem
+  indicadores segundo a regra conservadora; todos os 237 têm mapeamento
+  `unresolved`. Top 5 são corpos vazios, sem construções identificadas. Não há
+  limites de corpo comprovados nem alvo funcional aprovado. Fonte-oráculo usado
+  exclusivamente para seleção; detalhes em `docs/progresso-historico.md`.
 - Etapa 11: assinaturas de cabeçalho dos três compiladores locais passaram em
   holdout sintético. Os 445 `.r` correspondem à assinatura 12.2; isso não prova
   autoria e não separa normal de MIN-SIZE. O decoder ASSIGN aceitou zero. A seleção
