@@ -242,6 +242,7 @@ def main() -> int:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--inspect-corpus", action="store_true")
+    parser.add_argument("--screen-procedure-targets", type=Path, metavar="OUTPUT_JSON")
     parser.add_argument("--r-code", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--source-output", type=Path)
@@ -342,6 +343,21 @@ def main() -> int:
     explicit_output = args.output
     args.output = args.output or settings.output_directory / "relatorio.json"
     research_corpus = args.corpus or Path("referencias")
+
+    if args.screen_procedure_targets is not None:
+        from .procedure_targets import screen_corpus
+        try:
+            destination = args.screen_procedure_targets
+            assert_safe_output_directory(destination.resolve().parent, research_corpus)
+            if destination.exists():
+                raise ValueError(f"output already exists: {destination}")
+            report = screen_corpus(research_corpus)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            write_json_report(destination, report, corpus_directory=research_corpus)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f"Wrote {destination}: {report['totals']['blocks']} blocks")
+        return 0
 
     stride_modes = (
         args.run_openedge_opcode_stride,
