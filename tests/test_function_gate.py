@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from progress_decompiler.function_gate import (
     build_harness,
+    classify_results,
     extract_oracle_function,
+    parse_harness_rows,
     parameter_vectors,
     rename_function_calls,
 )
@@ -17,6 +21,98 @@ from progress_decompiler.openedge import OpenEdgeConfig
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class BehaviourClassificationTests(unittest.TestCase):
+    def test_equal_values_are_same(self):
+        self.assertEqual("SAME", classify_results("42", "42"))
+
+    def test_equal_errors_are_same_error(self):
+        self.assertEqual("SAME-ERROR", classify_results("ERR:78", "ERR:78"))
+        self.assertEqual("DIFF", classify_results("ERR:78", "ERR:79"))
+        self.assertEqual("DIFF", classify_results("ERR:not-a-number", "ERR:not-a-number"))
+
+    def test_different_values_and_error_value_are_diff(self):
+        self.assertEqual("DIFF", classify_results("42", "43"))
+        self.assertEqual("DIFF", classify_results("ERR:78", "42"))
+
+    def test_normalized_messages_match_across_harness_prefixes(self):
+        from progress_decompiler.function_gate import normalize_messages
+
+        self.assertEqual(
+            ["F returned 42 from <harness>"],
+            normalize_messages(["Rec_F returned 42 from C:\\work\\harness.p"]),
+        )
+        self.assertEqual(
+            ["F returned 42 from <harness>"],
+            normalize_messages(["Ora_F returned 42 from C:\\work\\harness.p"]),
+        )
+
+    def test_normalize_messages_removes_line_label_and_only_harness_path(self):
+        from progress_decompiler.function_gate import normalize_messages
+
+        self.assertEqual(
+            ["Line: failure at Line; unrelated text <harness>"],
+            normalize_messages([
+                "Line 9: failure at Line 9; unrelated text C:\\temp\\function-gate\\harness.p",
+            ]),
+        )
+
+    def test_parse_messages_pairs_rec_and_ora_by_call_marker(self):
+        from progress_decompiler.function_gate import parse_messages
+
+        lines = [
+            "CALL|F|0|REC", "Rec_F returned 42",
+            "CALL|F|0|ORA", "Ora_F returned 42",
+            "CALL|F|1|REC", "Rec_F returned 99",
+            "CALL|F|1|ORA", "Ora_F returned 99",
+        ]
+        self.assertEqual(
+            {(0, "REC"): ["Rec_F returned 42"], (0, "ORA"): ["Ora_F returned 42"],
+             (1, "REC"): ["Rec_F returned 99"], (1, "ORA"): ["Ora_F returned 99"]},
+            parse_messages(lines, "F", 2),
+        )
+
+    def test_parse_messages_rejects_missing_duplicate_or_out_of_order_markers(self):
+        from progress_decompiler.function_gate import parse_messages
+
+        for lines in (
+            ["CALL|F|0|REC", "one"],
+            ["CALL|F|0|REC", "one", "CALL|F|0|REC", "duplicate", "CALL|F|0|ORA"],
+            ["CALL|F|0|ORA", "one", "CALL|F|0|REC", "two"],
+        ):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                parse_messages(lines, "F", 1)
+
+    def test_message_classification_detects_equal_and_different_diagnostics(self):
+        self.assertEqual(
+            "SAME", classify_results("42", "42", ["F returned 42"], ["F returned 42"])
+        )
+        self.assertEqual(
+            "DIFF", classify_results("42", "42", ["REC error"], ["ORA error"])
+        )
+
+    def test_harness_rows_pair_each_vector_and_require_terminator(self):
+        vectors = [("0",), ("1",)]
+        rows = ["0|0|0", "1|ERR:78|ERR:78", "END-OF-HARNESS"]
+        messages = {(i, side): [] for i in range(2) for side in ("REC", "ORA")}
+        self.assertEqual(
+            [
+                {"arguments": ["0"], "status": "SAME", "value_rec": "0", "value_ora": "0", "messages_rec": [], "messages_ora": [], "messages_equal": False},
+                {"arguments": ["1"], "status": "SAME-ERROR", "value_rec": "ERR:78", "value_ora": "ERR:78", "messages_rec": [], "messages_ora": [], "messages_equal": False},
+            ],
+            parse_harness_rows(rows, vectors, messages),
+        )
+
+    def test_harness_rows_reject_missing_terminator_and_invalid_extra_rows(self):
+        vectors = [("0",)]
+        messages = {(0, "REC"): [], (0, "ORA"): []}
+        with self.assertRaises(ValueError):
+            parse_harness_rows(["0|0|0"], vectors, messages)
+        with self.assertRaises(ValueError):
+            parse_harness_rows(["0|0|0", "END-OF-HARNESS", "unexpected"], vectors, messages)
+        with self.assertRaises(ValueError):
+            parse_harness_rows(["unhandled error", "0|0|0", "END-OF-HARNESS"], vectors, messages)
 
 
 class ParameterVectorTests(unittest.TestCase):
@@ -68,6 +164,9 @@ class HarnessTests(unittest.TestCase):
         )
         self.assertIn("Rec_ColorBGR", harness)
         self.assertIn("Ora_ColorBGR", harness)
+        self.assertEqual(len(vectors), harness.count("CATCH eR AS Progress.Lang.Error"))
+        self.assertEqual(len(vectors), harness.count("CATCH eO AS Progress.Lang.Error"))
+        self.assertIn("END-OF-HARNESS", harness)
         self.assertNotEqual([], vectors)
         self.assertLessEqual(len(vectors), 64)
 
@@ -138,6 +237,169 @@ class HarnessTests(unittest.TestCase):
                 result = run_function_gate([source], corpus_root=corpus, output_dir=root / "out", config=config)
             self.assertEqual("no-oracle", result["files"][0]["functions"][0]["behaviour"])
             run.assert_not_called()
+
+    def test_explicit_oracle_filename_is_used_and_hashed(self):
+        from hashlib import sha256
+        from progress_decompiler.function_gate import run_function_gate
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            source = corpus / "compiled.r"
+            source.write_bytes(b"input")
+            default_oracle = corpus / "compiled.p"
+            default_oracle.write_text(
+                "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION.\n"
+                "FUNCTION Helper RETURNS INTEGER (): RETURN 11. END FUNCTION.", encoding="cp850")
+            selected_oracle = corpus / "source.p"
+            selected_bytes = (b"FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION.\n"
+                              b"FUNCTION Helper RETURNS INTEGER (): RETURN 22. END FUNCTION.")
+            selected_oracle.write_bytes(selected_bytes)
+            config = OpenEdgeConfig(root / "compiler", root, root)
+            decoded = [
+                {"name": "F", "status": "decoded", "block_offset": 0,
+                 "abl": "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION."},
+                {"name": "Helper", "status": "decoded", "block_offset": 1,
+                 "abl": "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION."},
+            ]
+
+            def successful_run(args, **kwargs):
+                result_name, message_name = args[args.index("-param") + 1].split("|")
+                harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
+                name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
+                Path(result_name).write_bytes(b"0|1|1\nEND-OF-HARNESS\n")
+                Path(message_name).write_text(f"CALL|{name}|0|REC\nCALL|{name}|0|ORA\n", encoding="cp850")
+                return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+
+            with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=decoded), \
+                 patch("progress_decompiler.function_gate.openedge._compile_one", return_value={"status": "compiled"}), \
+                 patch("progress_decompiler.function_gate.subprocess.run", side_effect=successful_run) as run:
+                result = run_function_gate(
+                    [source], corpus_root=corpus, output_dir=root / "explicit-out", config=config,
+                    oracle_filename="source.p")
+            function = result["files"][0]["functions"][0]
+            self.assertEqual(sha256(selected_bytes).hexdigest(), result["files"][0]["oracle_sha256"])
+            self.assertEqual("same", function["behaviour"])
+            harness = (root / "explicit-out" / "compiled" / "F-harness.p").read_bytes().decode("cp850")
+            self.assertIn("RETURN Ora_Helper()", harness)
+            self.assertEqual(2, run.call_count)
+
+            with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=decoded), \
+                 patch("progress_decompiler.function_gate.openedge._compile_one", return_value={"status": "compiled"}), \
+                 patch("progress_decompiler.function_gate.subprocess.run", side_effect=successful_run) as run:
+                default_result = run_function_gate(
+                    [source], corpus_root=corpus, output_dir=root / "default-out", config=config)
+            self.assertEqual(sha256(default_oracle.read_bytes()).hexdigest(),
+                             default_result["files"][0]["oracle_sha256"])
+            self.assertEqual("same", default_result["files"][0]["functions"][0]["behaviour"])
+            self.assertEqual(2, run.call_count)
+
+    def test_explicit_oracle_filename_rejects_path_traversal(self):
+        from progress_decompiler.function_gate import run_function_gate
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            source = corpus / "input.r"
+            source.write_bytes(b"input")
+            with self.assertRaisesRegex(ValueError, "single filename"):
+                run_function_gate([source], corpus_root=corpus, output_dir=root / "out",
+                                  config=OpenEdgeConfig(root / "compiler", root, root),
+                                  oracle_filename="../source.p")
+
+
+class FunctionGateDecisionTests(unittest.TestCase):
+    """Exercise parsing and approval decisions with a mocked OpenEdge process."""
+
+    def _run_gate(self, root, rows_factory, messages_factory):
+        from progress_decompiler.function_gate import run_function_gate
+
+        corpus = root / "corpus"
+        corpus.mkdir()
+        source = corpus / "plain.r"
+        source.write_bytes(b"input")
+        (corpus / "plain.p").write_text(
+            "FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION.", encoding="cp850")
+        config = OpenEdgeConfig(root / "compiler", root, root)
+        decoded = [{"name": "F", "status": "decoded", "block_offset": 0,
+                    "abl": "FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION."}]
+
+        def mocked_run(args, **kwargs):
+            result_name, message_name = args[args.index("-param") + 1].split("|")
+            harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
+            name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
+            vectors = len(re.findall(r"CALL\|" + re.escape(name) + r"\|\d+\|REC", harness_text))
+            Path(result_name).write_text("\n".join(rows_factory(vectors)) + "\n", encoding="cp850")
+            Path(message_name).write_text("\n".join(messages_factory(name, vectors)) + "\n", encoding="cp850")
+            return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+
+        with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+             patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=decoded), \
+             patch("progress_decompiler.function_gate.openedge._compile_one", return_value={"status": "compiled"}), \
+             patch("progress_decompiler.function_gate.subprocess.run", side_effect=mocked_run):
+            return run_function_gate([source], corpus_root=corpus, output_dir=root / "out", config=config)
+
+    @staticmethod
+    def _messages(name, count, rec, ora):
+        return [line for index in range(count) for side, message in (("REC", rec), ("ORA", ora))
+                for line in ([f"CALL|{name}|{index}|{side}"] + ([message] if message else []))]
+
+    def test_equal_nonempty_messages_are_counted_but_do_not_approve(self):
+        for value in ("1", "ERR:78"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temporary:
+                result = self._run_gate(
+                    Path(temporary), lambda count: [*(f"{i}|{value}|{value}" for i in range(count)), "END-OF-HARNESS"],
+                    lambda name, count: self._messages(name, count, "same diagnostic", "same diagnostic"))
+                function = result["files"][0]["functions"][0]
+                self.assertEqual("no-same", function["behaviour"])
+                self.assertGreater(function["counts"]["messages_equal"], 0)
+                self.assertEqual("SAME-ERROR" if value.startswith("ERR:") else "SAME", function["calls"][0]["status"])
+
+    def test_different_messages_produce_diff(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._run_gate(
+                Path(temporary), lambda count: [*(f"{i}|1|1" for i in range(count)), "END-OF-HARNESS"],
+                lambda name, count: self._messages(name, count, "REC diagnostic", "ORA diagnostic"))
+            function = result["files"][0]["functions"][0]
+            self.assertEqual("DIFF", function["calls"][0]["status"])
+            self.assertEqual("diff", function["behaviour"])
+
+    def test_missing_terminator_and_messages_before_marker_are_run_failed(self):
+        cases = (
+            (lambda count: [*(f"{i}|1|1" for i in range(count))],
+             lambda name, count: self._messages(name, count, "", "")),
+            (lambda count: [*(f"{i}|1|1" for i in range(count)), "END-OF-HARNESS"],
+             lambda name, count: ["orphan message", *self._messages(name, count, "", "")]),
+        )
+        for rows, messages in cases:
+            with self.subTest(case=cases.index((rows, messages))), tempfile.TemporaryDirectory() as temporary:
+                result = self._run_gate(Path(temporary), rows, messages)
+                self.assertEqual("run-failed", result["files"][0]["functions"][0]["behaviour"])
+
+    def test_timeout_is_run_failed_and_stops_when_requested(self):
+        from progress_decompiler.function_gate import run_function_gate
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            source = corpus / "sample.r"
+            source.write_bytes(b"input")
+            (corpus / "sample.p").write_text("FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION.", encoding="cp850")
+            decoded = [{"name": "F", "status": "decoded", "block_offset": 0,
+                        "abl": "FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION."}]
+            config = OpenEdgeConfig(root / "compiler", root, root)
+            with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=decoded), \
+                 patch("progress_decompiler.function_gate.openedge._compile_one", return_value={"status": "compiled"}), \
+                 patch("progress_decompiler.function_gate.subprocess.run", side_effect=subprocess.TimeoutExpired("harness", 1)):
+                result = run_function_gate([source], corpus_root=corpus, output_dir=root / "out1", config=config)
+                self.assertEqual("run-failed", result["files"][0]["functions"][0]["behaviour"])
+                with self.assertRaisesRegex(RuntimeError, "run-failed: harness timeout"):
+                    run_function_gate([source], corpus_root=corpus, output_dir=root / "out2", config=config, stop_on_failure=True)
 
 
 @unittest.skipUnless(
