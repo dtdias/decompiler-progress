@@ -11,6 +11,7 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+installer-output/
 downloads/
 eggs/
 .eggs/
@@ -31,6 +32,7 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/progress_r_inspector.spec
 
 # Installer logs
 pip-log.txt
@@ -179,3 +181,13 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+/.opencode
+/graphify-out
+/referencias
+PRD.md
+!PRD.md
+AGENTS.md
+AGENTS.md
+
+# Loose raw test output at repo root (agent evidence, not versioned)
+/result_full.txt

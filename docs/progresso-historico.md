@@ -1,0 +1,1127 @@
+# Progresso — histórico de sessões
+
+## 2026-11-11 — stage/14-function-frames — derivação exploratória
+
+84 compilações sintéticas, 14 casos × 2 perfis × 3 repetições, com mesmo
+caminho de fonte CP850 e driver restrito a `COMPILE`, terminaram `compiled`.
+Nenhum `.r` ou programa compilado foi executado e nenhum oráculo foi usado.
+Os artefatos, identidades e hashes estão fora do repositório em
+`%LOCALAPPDATA%/Temp/opencode/function-frames-14-1df85305f3/`:
+`results.json` SHA-256
+`4d2009441a17836328a158b24e290bd7695441d7ebc5632bcedc8f8b5c9421c5`;
+`research-14.json` SHA-256
+`f8a6931223021b77e7807fe026dc2fca57c4ec94aa294e0bbcbf29fa7692f748`.
+Como estão em diretório temporário, esses artefatos podem ser removidos pelo
+sistema. Os relatórios são derivação, não holdout.
+
+`function_frames_research.research_function_frames` reporta regiões candidatas
+A/B/C/cauda, ocorrências de `TXS\0`, trechos ASCII e candidatos exatos de 32
+bytes, com offsets. Procura o padrão da região C até EOF quando C existe e,
+caso contrário, da cauda até EOF. O padrão admite int32 variável e não prova
+tipo, função proprietária, limite de instrução ou semântica de retorno. A
+ferramenta não altera `segments.py`, relatório do produto ou `.p` documental.
+
+| Caso | A tamanho | B tamanho | Candidatos int32 observados |
+|---|---:|---:|---|
+| `RETURN 1` / `RETURN 7` | 656 | 40 | 1 / 7 |
+| `RETURN p` | 824 | 32 | nenhum |
+| `RETURN p + 1` / `RETURN p * 2` | 824 | 80 | 1 / 2 |
+| `IF p = ? THEN RETURN 1. RETURN 2.` | 888 | 144 | 1, 2 |
+| `RETURN "x"` CHARACTER | 656 | 32 | nenhum |
+| `RETURN 1.5` DECIMAL / `RETURN TRUE` LOGICAL | 656 | 40 | nenhum |
+| duas / três funções INTEGER | 1088 / 1520 | 72 / 104 | 1, 7 / 1, 7, 9 |
+
+Tamanhos e candidatos acima ocorreram nos dois perfis; os offsets variam. Em
+normal com duas funções os candidatos estão em 1895 e 1927, enquanto o ponteiro
+de cauda é 1954: o segundo candidato cruza esse limite. Logo, procurar apenas
+em `[u32@0x50, EOF)` não cobre todos os candidatos no perfil normal. Os bytes
+de B e os offsets completos constam do JSON externo; não foi estabelecida uma
+tabela de entradas por função nem o significado de B.
+
+Comparações byte a byte de A, apenas com tamanhos iguais e removendo variação
+entre as três repetições, encontraram `ret1` vs `ret7`: 34 posições estáveis
+em normal e 32 em MIN-SIZE; em MIN-SIZE todas estão em `A+79..110`. Para
+`param` vs `add`, 34/32 posições, também `A+79..110` em MIN-SIZE; `add` vs
+`mul`, 33/31. Essas posições não foram atribuídas a instruções: blocos de bytes
+com aparência de hash ou metadados podem mudar. Casos A com tamanhos diferentes
+não foram alinhados. Não há bloco por função, vínculo TXS/nome, assinatura,
+índices, operadores ou saltos identificados. A hipótese de exatamente um
+quadro do template por função é contradita por `RETURN p`, CHARACTER e `IF`.
+
+Não foi congelada regra de corpos nem houve holdout: faltou uma hipótese capaz
+de cobrir sequer a derivação. Nenhuma conclusão foi aplicada ao corpus ou
+comparada com fontes-oráculo. O produto continua inspetor/reconstrutor parcial.
+
+## 2026-11-11 — stage/13-rcode-coverage-map — pesquisa de cabeçalho
+
+`coverage_map.build_coverage_map` classifica cada byte pela cobertura do parser,
+registra IDs dos ranges e volatilidade entre repetições, e lista intervalos não
+cobertos estáveis com prefixos hexadecimais. As repetições devem ter tamanho e
+ranges verificados idênticos; a classificação de cabeçalho cobre apenas bytes
+0–7 e 12–15 efetivamente lidos como tais por `segments.py`.
+
+`header_research.decode_header_table` é um decodificador geométrico experimental
+da tabela candidata de descritores do cabeçalho e lê a tabela em
+`u32le@0x38 + 88`. Os oito u32 contíguos são descritores candidatos: offsets
+`A`, `B`, `C`; repetição de `A`; tamanhos `A`, `B`, `C`; e contagem ainda sem
+semântica comprovada. Retém também `u32le@0x50`, ponteiro de função desconhecida.
+Impõe limites, ordenação, adjacência A/B, ausência de sobreposição e outros
+checks; a partição resultante é apenas geométrica, não identifica o conteúdo dos
+intervalos. Esses resultados têm confiança `hypothesis` e nunca são admitidos
+por `segments.py`, cuja admissão não foi modificada. Nenhuma semântica de corpo
+foi comprovada e não houve holdout. O módulo pode rejeitar formatos válidos desconhecidos.
+
+Exemplos de sintéticos retidos, `A=456` em todos os exemplos abaixo:
+
+| Perfil/caso | Tabela | B | C | tamanhos A/B/C | ponteiro 0x50 |
+|---|---:|---:|---:|---|---:|
+| normal zero | 240 | 680 | 688 | 224/8/208 | 896 |
+| normal one | 256 | 1112 | 1163 | 656/40/264 | 1427 |
+| normal two | 280 | 1544 | 1634 | 1088/72/328 | 1962 |
+| MIN-SIZE zero | 112 | 680 | 0 | 224/8/0 | 688 |
+| MIN-SIZE one | 112 | 1112 | 0 | 656/40/0 | 1163 |
+| MIN-SIZE two | 112 | 1544 | 0 | 1088/72/0 | 1634 |
+
+São exemplos de `derivation`; diretórios e nomes de fonte distintos afetam a
+tabela e o tamanho C. Em `character`, tamanho B é 32 em vez de 40, mostrando
+que `8 + 32*n` não é regra geral. `same-path-focused` com 0–3 funções e uma
+procedure apresenta incremento de 432 em A e 32 em B nesses casos específicos;
+isso não prova registros de função. `RETURN 1`/`RETURN 2` altera um byte em
+`directory:43` relativo 247 no caso com procedure, mas isso tampouco identifica
+limites de corpo.
+
+Mapa exploratório de 76 células de derivation/same-path/same-path-focused,
+incluindo todas as repetições disponíveis (duas em derivation e três em
+same-path), sem erros das duas ferramentas: arquivo externo
+`%USERPROFILE%/Documents/progress-r-evidence/function-records-20261111/coverage-map-13b.json`,
+SHA-256 `f1b5f24c5af158e09a7afd6b904c467ca820d6b5915ca0b4961f76bea4fbaf77`.
+Essas células são derivação, não holdout independente. Nenhuma regra de corpo
+foi congelada ou testada em holdout; nenhum novo segmento ou decoder foi admitido.
+REA abriu `_progres.exe` SHA-256
+`96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277`,
+mas a busca de strings `r-code` terminou em `provider_timeout` após 330 s, sem
+Evidence retornada. Nenhuma conclusão sobre o loader decorre dessa tentativa.
+
+## 2026-11-11 — stage/12-procedure-targets — triagem lexical
+
+- Ferramenta `--screen-procedure-targets OUTPUT_JSON --corpus referencias` examina
+  somente pares identificados; fontes são oráculos de seleção, nunca insumo da
+  reconstrução. Saída no corpus é recusada. Remove comentários aninhados e
+  strings, identifica blocos e agrega indicadores conservadores de dependência.
+- Resultado sobre 170 pares: 1.847 blocos, 237 sem indicadores; mapeamento dos
+  237: zero `candidate`, zero `ambiguous`, 237 `unresolved`. Top 5 são corpos
+  vazios e a união das construções é vazia. Contagem de pontos inclui o terminador
+  de bloco e não constitui análise sintática ABL.
+- Evidência externa `progress-r-evidence/procedure-targets-20261111/screen-v2.json`,
+  SHA-256 `5664a8eae37f5304d93c6e56bab321133819755c91911b82a4184669bd906a90`.
+  O filtro usa allowlist, rejeita nomes desconhecidos, includes e referências
+  ambíguas; pode rejeitar blocos seguros e não prova ausência de dependência.
+  Não resolve preprocessamento, codepage de entrada, identificadores globais
+  complexos ou limites de corpo em R-code. Links são evidência estrutural, não
+  prova de corpo nem de descompilação funcional.
+
+## 2026-11-11 — stage/11-corpus-profile — perfis e seleção parcial
+
+- Compiladores locais 12.2.15.1509, 11.7.10.2067 e 11.6.4.1442 compilaram
+  fonte sintético CP850 controlado; 12.2 também em MIN-SIZE. Duas repetições
+  por perfil. Não foram compilados fontes do corpus nem executados arquivos R-code.
+- Regra congelada antes do holdout: offset 16, três bytes: `0c020f`, `0b070a`,
+  `0b0604`, respectivamente. SHA-256
+  `01426ba1f7b45b42f593080c07282a77fd98e59de1553f0ee2f26e4ade87f982`.
+  Holdout sintético distinto passou nos quatro perfis de compilação; 12.2 normal e
+  MIN-SIZE compartilham assinatura. Trata-se de correspondência de cabeçalho, não
+  prova de autoria, versão exata de compilação ou codepage.
+- Corpus: 445 correspondências a `0c020f`, 170 pares; decoder ASSIGN aceitou zero.
+  Fontes pareados usados somente como oráculo de seleção. Triagem lexical sinalizou
+  `FOR EACH`, `FIND`, `BUFFER` ou `QUERY` em todos os 170 pares; classificação de
+  dependência de banco e includes não foi comprovada pela triagem. Seleção de
+  programa inteiro bloqueada pelos indicadores lexicais de banco/include; nenhum
+  alvo foi aprovado como independente. Ranking é apenas triagem, não lista de
+  candidatos viáveis.
+- Evidências externas: `progress-r-evidence/corpus-profile-20261111/`;
+  `corpus-screen.json` SHA-256
+  `38ea93625bfe40201fb9dc4de7c9081584c7bf737dbf3086f9ebf8ddf5be6752`.
+  A análise lexical não substitui parser ABL nem resolução de dependências.
+
+Arquivado de PROGRESSO.md §10 em 2026-11-10 (conteúdo inalterado). Estado atual: PROGRESSO.md §1.
+
+### 2026-11-10 — stage/9-desktop-compilation
+
+- CLI: `--line-ending` sobrepõe a configuração para relatório e saída `.p`; opções inválidas são recusadas pelo argparse.
+- Desktop: campos DLC e WRKDIR e seleção de fim de linha persistidos; o worker encaminha `OpenEdgeConfig` apenas quando os três caminhos estão preenchidos.
+- Arquivos: `src/progress_decompiler/cli.py`, `gui/main_window.py`, `gui/workers.py`, `tests/test_reconstruction.py`, `tests/test_gui_smoke.py` e `tests/test_workers.py`.
+- Testes: suíte completa `Ran 427 tests in 99.042s`, `OK (skipped=1)`; testes direcionados anteriores `Ran 32 tests in 0.395s`, `OK`. A compilação usa fixture sintética e compilador falso; nenhum OpenEdge real foi executado. GUI verificada apenas offscreen.
+
+### 2026-11-02 — dev
+
+- Objetivo: criar este registro e executar primeiro item pendente da seção 4.
+- Arquivos alterados: `PROGRESSO.md`, `src/progress_decompiler/segments.py`,
+  `tests/test_segments.py`.
+- Implementação: diretório compacto usa exatamente a contagem validada;
+  scanner não-consumido pós-diretório não adiciona registros.
+- Testes: `python -m unittest discover -s tests -p "test_*.py" -v` — 127/127;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Evidência corpus: 12 arquivos `.r`, 12 tabelas
+  `fixed_segment_header_v1`, 132 registros estruturais.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: parser normal fixed ainda usa scanner legado; opcode permanece
+  `not_identified`; reconstrução, IR e `.p` funcional permanecem bloqueados.
+- Próxima ação: validar campos/proveniência das tabelas e ranges, ou seguir
+  para reanálise dos artefatos ASSIGN sem recompilar matriz desnecessariamente.
+
+### 2026-11-02 — dev — segunda entrega
+
+- Objetivo: executar etapa de fixtures e cobrir caminhos compactos direto/scanner.
+- Auditoria: payloads existentes tinham tamanhos exatos; nenhum slice encolhia
+  `bytearray`. Guard `_write_exact` adicionado para impedir regressão.
+- Arquivos alterados: `PROGRESSO.md`, `tests/test_segments.py`.
+- Cobertura: caminho direto e varredura compacta provam consumo exato de
+  `directory_count`; entrada válida extra após diretório não entra em `segments`.
+- Testes: `tests.test_segments` — 18/18;
+  suíte completa — 128/128;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: scanner legado de tabelas fixed normais continua pendente;
+  proveniência de campos ainda não implementada; opcode continua
+  `not_identified`.
+- Próxima ação: testar contagens-limite/truncamento e registrar proveniência
+  dos campos binários antes de reanalisar ASSIGN.
+
+### 2026-11-02 — dev — terceira entrega
+
+- Objetivo: corrigir fixtures compactas com falha isolada.
+- Arquivos alterados: `PROGRESSO.md`, `tests/test_segments.py`.
+- Correção: diretório de duas entradas agora termina antes de texto/debug;
+  payloads inválidos não falham por sobreposição acidental da tabela.
+- Asserts agora exigem diagnóstico exato
+  `compact_min_size_segment_header_v1 rejected: directory incomplete or overlapping`.
+- Testes: `tests.test_segments` — 18/18;
+  suíte completa — 128/128;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: contagens-limite, truncamento e proveniência de campos ainda
+  pendentes; opcode continua `not_identified`.
+
+### 2026-11-02 — dev — quarta entrega
+
+- Objetivo: cobrir limites físicos e lógicos do diretório compacto.
+- Arquivos alterados: `PROGRESSO.md`, `tests/test_segments.py`.
+- Cobertura: contagens `0`, `64` e `65`; diretório truncado; payload terminando
+  exatamente no EOF; payload além do EOF; diretório além da janela legada.
+- Testes: `tests.test_segments` — 25/25;
+  suíte completa — 135/135;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: scanner legado de tabelas fixed normais continua pendente;
+  proveniência de campos ainda não implementada; opcode continua
+  `not_identified`.
+- Próxima ação: registrar offsets dos campos binários e endurecer o scanner
+  fixed legado antes de reanalisar ASSIGN.
+
+### 2026-11-02 — dev — quinta entrega
+
+- Objetivo: registrar proveniência de campos e endurecer o scanner fixed legado.
+- Arquivos alterados: `PROGRESSO.md`, `src/progress_decompiler/segments.py`,
+  `tests/test_segments.py`.
+- Implementação: `SegmentRecord` e `VerifiedSegmentRange` agora carregam
+  `source_field_offsets`; `FixedSegmentTable` carrega `table_offset`.
+  O scanner rejeita IDs duplicados, ranges sobrepostos e ranges que atingem
+  texto/debug/init ou a própria tabela.
+- Testes: `tests.test_segments` — 27/27;
+  suíte completa — 137/137;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: ambiguidade entre candidato direto e candidatos de varredura
+  ainda pendente; campos desconhecidos do cabeçalho normal permanecem sem
+  interpretação; opcode continua `not_identified`.
+- Próxima ação: testar conflito entre candidatos e documentar explicitamente
+  campos normais ainda desconhecidos.
+
+### 2026-11-02 — dev — sexta entrega
+
+- Objetivo: validar política de candidatos e reanalisar o relatório retido sem
+  recompilar a matriz ASSIGN.
+- Arquivos alterados: `PROGRESSO.md`, `docs/format-observations.md`,
+  `src/progress_decompiler/segments.py`, `tests/test_segments.py`.
+- Política: tabela compacta apontada explicitamente pelo cabeçalho vence
+  candidatos de fallback; múltiplos candidatos de fallback deixam o resultado
+  ambíguo e sem ranges admitidos.
+- Reanálise: SHA-256 do relatório confere
+  `ffc58a8e6fa5f989f1cd46660271c43ee65f1a6821ae595e3b905a5041271a31`;
+  evidência recomputada coincide com a armazenada; 280/280 observações;
+  14 casos por modo; 12 comparações por modo; 12 comparações segmentares por
+  modo; apenas `procedure` e `operand` sobrevivem entre perfis; resultado
+  permanece `inconclusive`, opcode `not_identified`.
+- Testes: `tests.test_segments` — 29/29;
+  suíte completa — 139/139;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: diferenças permanecem candidatas não semânticas; nenhum opcode,
+  limite de instrução ou corpo de procedure foi identificado.
+- Próxima ação: escolher experimento discriminante mínimo para separar frame,
+  opcode e operandos sem recompilar matriz já retida.
+
+### 2026-11-02 — dev — sétima entrega
+
+- Objetivo: executar auditoria de ranges e revalidar artefatos retidos.
+- Arquivos alterados: `PROGRESSO.md`, `tests/test_segments.py`.
+- Auditoria: causas legacy separadas para ID duplicado, payload sobreposto e
+  payload sobre texto/debug/init/tabela.
+- Revalidação: relatório e hashes confirmados; 280/280 R-code válidos;
+  1.120/1.120 sidecars válidos; 140 tabelas fixed e 140 compactas;
+  zero divergência estrutural após remover somente campos novos de proveniência.
+- Testes: `tests.test_segments` — 30/30;
+  suíte completa — 140/140;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: opcode, limite de instrução e corpo de procedure continuam
+  `not_identified`; reconstrução permanece bloqueada.
+- Próxima ação: executar experimento discriminante mínimo ou análise REA
+  focalizada no leitor/dispatch R-code.
+
+### 2026-11-02 — stage/0-segment-evidence — oitava entrega
+
+- Objetivo: fechar a auditoria de ranges e validar o parser endurecido contra a
+  evidência durável sem recompilar a matriz.
+- Parser: diretórios normais aceitam IDs repetidos quando os payloads são
+  distintos; `verified_segment_ranges()` qualifica ocorrências repetidas como
+  `directory:<id>:<occurrence>`; overlaps plausíveis geram diagnóstico; zeros
+  e terminadores inválidos não geram falso positivo.
+- Corpus: 12 arquivos `.r`, 132 registros; IDs repetidos somente em
+  `dvcd24a.r`, `dvft14a.r`, `dvmk02a.r` e `dvwm05a.r`, todos com ID `43`;
+  `verified_segment_ranges()` passou para todos; zero diagnóstico.
+- Revalidação durável: relatório SHA-256 confere
+  `ffc58a8e6fa5f989f1cd46660271c43ee65f1a6821ae595e3b905a5041271a31`;
+  280/280 R-code, 1.120/1.120 sidecars e evidências segmentares conferem;
+  140 normal + 140 MIN-SIZE; zero divergência após remover somente campos
+  novos de proveniência.
+- Testes: `tests.test_segments` — 30/30; suíte completa — 140/140;
+  `python -m compileall -q src tests packaging` — passou;
+  `git diff --check` — passou.
+- Commit/PR: nenhum; proibido nesta sessão pelo usuário.
+- Limitações: opcode, limite de instrução e corpo de procedure continuam
+  `not_identified`; reconstrução permanece bloqueada.
+- Próxima ação: experimento discriminante mínimo ou análise REA focalizada no
+  leitor/dispatch R-code.
+
+### 2026-11-02 — stage/0-segment-evidence — nona entrega
+
+- Objetivo: executar battery de construções com retenção durável e obter
+  segmento `action_code` por controle fixo de procedure.
+- Arquivos alterados: `src/progress_decompiler/openedge.py`,
+  `src/progress_decompiler/samples.py`,
+  `src/progress_decompiler/retained_evidence.py`,
+  `src/progress_decompiler/opcode_battery.py`, `src/progress_decompiler/cli.py`,
+  testes e documentação.
+- Battery v4: 11 construções, 44/44 compilações, 44/44 retenções, análise
+  `complete: true`; 45 classificações sem candidato, 11 observadas.
+- Resultado: um candidato em `directory:1` para `REPEAT loop`,
+  `removed_hex=02`, `added_hex=03`, com âncora única em todos os pares.
+  Isso ainda é diferencial segmentar, não opcode ou semântica.
+- Admission: hash/tamanho, evidência ausente/divergente, repetição inesperada,
+  inventário incompatível e caminho duplicado não entram na derivação.
+- Testes: suíte completa — 151/151; compileall — passou; diff check — passou.
+- Commit/PR: nenhum; proibido nesta sessão.
+- Limitações: sem holdout independente para o candidato; decoder, IR e
+  reconstrução continuam bloqueados.
+- Próxima ação: congelar somente hipótese de localização, criar holdout
+  independente e testar se o byte diferencial acompanha construções distintas.
+
+### 2026-11-02 — stage/0-segment-evidence — décima entrega
+
+- Objetivo: congelar candidato V4 e validar holdout independente com controles.
+- Implementação: regras de freeze/holdout em
+  `src/progress_decompiler/opcode_battery.py`; battery customizável em
+  `src/progress_decompiler/samples.py` e `src/progress_decompiler/openedge.py`;
+  CLI para freeze, compilação e validação.
+- Holdout: 3 experimentos, 12/12 compilações, 12/12 retenções; alvo
+  `repeat_loop_holdout` reproduziu `directory:1`, spans `21..22`/`53..54` e
+  `02 -> 03`; controles de comentário/nome produziram zero candidatos de
+  `action_code`.
+- Decisão: subgate de shape aberto; decoder gate permanece bloqueado.
+- Testes: suíte completa — 154/154; compileall — passou; diff check — passou.
+- Commit/PR: nenhum; proibido nesta sessão.
+- Próxima ação: provar limite de instrução/operandos antes de qualquer decoder.
+
+### 2026-11-02 — stage/0-segment-evidence — décima primeira entrega
+
+- Objetivo: testar multiplicidade, corpo e opção de cabeçalho de `REPEAT` sem
+  promover diferenças a opcode.
+- Implementação: matriz `OPCODE_BOUNDARY_HOLDOUT_EXPERIMENTS`, runner retido e
+  flag `--run-openedge-opcode-boundary-holdout`.
+- Resultado: 5 experimentos, 20/20 compilações, 20/20 retenções. A variante de
+  dois `REPEAT` gerou um candidato `03 -> 04` em `directory:1`; a troca de
+  `LEAVE`/`NEXT` e a opção `ON ERROR` não geraram candidato em `directory:1`.
+  Controle de nome com comprimentos diferentes gerou candidato próprio, logo
+  não serve como controle semântico limpo.
+- Repetição v2: 6 experimentos, 24/24 compilações, 24/24 retenções. O passo de
+  dois para três `REPEAT` gerou `04 -> 05` em `directory:1`, span `77..78`.
+  A progressão é compatível com uma contagem observada, mas não identifica
+  largura, instrução ou operando.
+- Decisão: evidência exploratória; nenhum novo candidato congelado e nenhum
+  avanço do decoder gate.
+- Testes: `tests.test_samples` + `tests.test_openedge` — 25/25; compileall —
+  passou; suíte completa — 156/156.
+
+### 2026-11-02 — stage/0-segment-evidence — décima segunda entrega
+
+- Objetivo: endurecer a validação do freeze/holdout sem promover shape a opcode.
+- Implementação: freeze v2 registra tamanho/hash da análise; validação v2
+  reabre e recalcula derivação e holdout a partir dos artefatos retidos, confere
+  manifesto/fontes por SHA-256, raízes disjuntas, hash externo da regra, âncora
+  completa do candidato e hash do compilador.
+- Reutilização da análise/artefatos de derivação como holdout é rejeitada e tem
+  regressão automatizada.
+- Evidência v2 estrita: `status=inconclusive`, `candidate_gate=closed`,
+  `decoder_gate=blocked`; holdout diverge em `anchor.after_hex` (`14` versus
+  `11`).
+- Testes: `test_opcode_battery` — 13/13; suíte completa — 162/162;
+  compileall — passou; diff check — passou.
+  compileall — passou; diff check — passou.
+- Commit/PR: nenhum; proibido nesta sessão.
+- Limitação: continua provado somente um shape de bytes no perfil OpenEdge
+  estudado; limites de instrução, operandos, opcode e reconstrução permanecem
+  desconhecidos.
+- Commit/PR: nenhum; proibido nesta sessão.
+- Próxima ação: manter `02 -> 03` como shape de perfil; provar limite de
+  instrução e operandos antes de decoder.
+
+### 2026-11-02 — stage/0-segment-evidence — décima terceira entrega
+
+- Objetivo: corrigir holdout estrito sem relaxar comparação de âncora.
+- Causa: nome de arquivo do holdout adicionava 8 bytes ao layout compilado;
+  comentário e nome de procedure também podiam alterar metadados.
+- Correção: `ControlledExperiment.source_stem` mantém `repeat_loop.p` em ambos
+  os perfis; holdout mantém prefixo/nome e varia keyword case após corpo-alvo.
+- Resultado: 3 experimentos, 12/12 compilações, 12/12 retenções; spans,
+  bytes, âncora completa e controles coincidiram.
+- Validação: `status=pass`, `candidate_gate=open`, `decoder_gate=blocked`.
+- Testes: suíte completa — 162/162; compileall — passou; diff check — passou.
+- Commit/PR: nenhum; proibido nesta sessão.
+
+### 2026-11-03 — stage/0-segment-evidence — décima quarta entrega
+
+- Objetivo: separar contagem de layout com holdout alinhado, sem recompilar
+  matriz ampla.
+- Implementação: novas matrizes/runners `opcode-count-aligned`, mantendo
+  procedure name, source stem e comentário idênticos entre fases; fontes dos
+  quatro casos permanecem distintas por SHA-256.
+- Resultado: derivação `REPEAT 1 -> 2` e holdout disjunto `REPEAT 3 -> 4`;
+  8/8 compilações e retenções; zero erros de admissão.
+- Derivação: `directory:1`, `77..78`, `03 -> 04`.
+- Holdout: `directory:1`, `69..70`, `05 -> 06`.
+- Ranges começam em `1400`; tamanho `action_code` cresce
+  `600 -> 912 -> 1224 -> 1536`; campos da tabela também mudam.
+- Decisão corrigida: nome/stem/comentário controlados, mas source path e
+  `PROPATH` diferiram; shape local não prova causalidade da contagem. Opcode,
+  largura, operandos e decoder continuam desconhecidos.
+- Testes focados: 34/34; suíte completa: 170/170; compileall e diff check
+  passaram.
+- Commit/PR: alteração local não commitada.
+- Próxima ação: mapear identidade por campos/ranges estruturais; não usar span
+  local como opcode candidate.
+
+### 2026-11-03 — stage/0-segment-evidence — décima quinta entrega
+
+- Objetivo: revalidar ASSIGN retido e escolher menor holdout admissível.
+- Revalidação sem compilação: 280/280 R-code, 1.120/1.120 sidecars, 280 mapas
+  observados, zero erro; comparações normal/MIN-SIZE coincidiram.
+- Hipótese de frame: `inconclusive`; eixos `procedure` e `operand` suportados;
+  zero candidato em `directory:1` action code.
+- Holdout operand congelado: 20/20 previsões coincidentes, perfil/hash de fonte
+  válidos; resultado limitado a referências candidatas.
+- Decisão: não recompilar matriz ASSIGN ampla; opcode, limites e corpo ainda
+  desconhecidos.
+- Testes: suíte completa 170/170; compileall e diff check passaram.
+- Commit/PR: alterações locais não commitadas.
+- Próxima ação: mapear candidato por campos/ranges ou fechar Fase 0 como
+  inspector/partial reconstructor; decoder não autorizado.
+
+### 2026-11-03 — stage/0-segment-evidence — décima sexta entrega
+
+- Objetivo: separar count de source path antes de promover qualquer shape.
+- Implementação: `compile_identity` agora retém source/driver/compiler hashes,
+  modo, flags, `PROPATH`, DLC, WRKDIR e o cwd efetivo `attempt-*` por compilação.
+- Matriz: `2 counts × 2 roots × 2 repeats = 8` compilações normais; 8/8
+  aceitas e retidas. Mesmo count em roots distintos; counts distintas no mesmo
+  caminho por root.
+- Derivação: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-report.json`;
+  SHA-256 `bead71c392e83edba1eec463d38eae3b5eeafb33f5d79c9e6d4f3a6bcf853dab`.
+- Holdout disjunto: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-report.json`;
+  SHA-256 `ee49890eb7277a3851ce7e0fb1f6c9a16c487c94df27c5edb9d3b51d47ee9814`.
+- Validações de identidade: derivação `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-normal-v1-validation.json`,
+  SHA-256 `1e8e117f144cf46f014375fde161fab681a80cd43f5eb4d264779d8ce5b9f18d`;
+  holdout `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-holdout-normal-v1-validation.json`,
+  SHA-256 `903fabc761139105e199085a87c413820a134276332fb000913aa72a277d2b9d`;
+  ambos `status=pass`.
+- Repetições têm volatilidade exata, não hashes idênticos; análise mascarou
+  somente spans observados. As quatro comparações estáveis tiveram suporte
+  `4/4`: count e path alteraram bytes candidatos.
+- Decisão: confound de path permanece demonstrado, não resolvido; nenhum byte
+  promovido a opcode. Gates de shape permanecem profile-scoped; decoder/IR
+  continuam bloqueados.
+- Commit/PR: alterações locais não commitadas.
+- Holdout 3→4 repetiu o desenho em roots novos; controle count/path passou a
+  validação, mas isso continua sendo diferencial estrutural, não previsão de
+  opcode.
+- Validator CLI adicionado: `--validate-opcode-count-path-matrix`; verifica
+  identidade de compilação, hashes, roots, `PROPATH`, slots e artifacts sem
+  interpretar opcode.
+- Validator endurecido contra schema, células/slots extras, paths escapados,
+  source snapshots e artifacts adulterados.
+- Validator também exige repeats distintos `{1,2}`, labels consistentes por célula
+  e cwd de processo distinto entre repeats.
+- Matriz `MIN-SIZE` executada com compile mode explícito: 8/8 aceitas, 4/4
+  comparações count/path suportadas. Report:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-report.json`,
+  SHA-256 `10d04ce855d989cf37b33ea23701449d897f9529f15f2faef112da28d63da715`.
+- Validação `MIN-SIZE`: `C:\Users\DANIEL~1\Documents\progress-r-evidence\opcode-count-path-matrix-min-size-v1-validation-v2.json`,
+  SHA-256 `280814f83ee0baea436748a540dad10fef3424d5e7dc183d8283168c4e81b464`,
+  `status=pass`. Candidatos diferem do perfil normal; sem regra cross-profile.
+- Auditoria segment-local: candidatos normal/MIN-SIZE/holdout caíram somente em
+  `fixed:text` ou bytes sem cobertura; zero em `directory:43`, segmento de
+  procedure verificado. Matriz count/path não localizou corpo de instrução.
+- Auditoria temporal: candidato normal em `[4,5)` coincide com o primeiro byte
+  de `RCodeHeader.timestamp`, campo little-endian `[4,8)`. Valores variaram
+  `59/5a/5b/5c/5d` em normal/holdout e `e2/e3/e4` em `MIN-SIZE`; classificado
+  como metadata temporal, não path nem opcode. Demais candidatos continuam
+  diferenciais de layout sem semântica.
+- Revalidação ASSIGN v3 consulta todas as inventories de range por caso; divergência
+  vira `ambiguous`, sem usar apenas o primeiro repeat. Resultado: 2 candidatos em
+  `directory:43`, 2 em `fixed:text`, 3 uncovered, zero em `directory:1`.
+- Testes: suíte completa 176/176; compileall e diff check passaram.
+- Próxima ação: congelar regra de limite/operandos, não byte local; depois prova
+  independente de limites/operandos. Não abrir decoder por correlação.
+
+### 2026-11-03 — stage/0-assign-provenance — auditoria fail-closed
+
+- Objetivo: sincronizar estado e impedir que contrato/artefato inválido alimente
+  análise de candidato.
+- Arquivos: `PROGRESSO.md`, `docs/opcode-proof-investigation.md`,
+  `src/progress_decompiler/retained_evidence.py`,
+  `tests/test_retained_evidence.py`, além das alterações bilaterais já locais
+  em `assign_instruction_hypothesis.py` e seu teste.
+- Implementação: contrato inválido agora admite zero observações; cobertos
+  `slot_id`, coordenadas inesperadas, caso ausente, sidecar ausente/adulterado,
+  evidência segmentar ausente, hash R-code e duplicata de slot.
+- Evidência: revalidação v9 em
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-revalidation-v9.json`;
+  SHA-256 `42ef13fe94feb90982445625636f9ab7404283110f32fdcba7b1270a81e0ac78`;
+  `complete=true`, `280/280` admitidos, `1.120/1.120` sidecars, zero erros.
+- Testes: `190/190`; `python -m compileall -q src tests packaging`;
+  `git diff --check`.
+- Commit/PR: nenhum; não solicitado.
+- Limitações: opcode, limites, operand binding, decoder, IR e `.p` funcional
+  continuam bloqueados; bytes `70↔00` em `directory:43` não provam semântica.
+- Próxima ação: corroborar leitor/intérprete ou fechar Fase 0 como
+  `inspector/partial reconstructor`; não abrir decoder por correlação local.
+
+### 2026-11-03 — stage/0-procedure-code-links — auditoria estrutural
+
+- Implementação: `ProcedureRecord` preserva `record_start`, `record_end` e
+  `raw_hex`; `binary_diff` usa spans parser-provided, sem reconstruir `PROC `.
+- API: `procedure_code_link_v1` admite apenas ranges verificados; anchors exigem
+  nome exato delimitado. Prefixos, bytes adulterados, overlap e provenance
+  inválida falham fechados.
+- Relatório: `procedure_code_links` incluído na inspeção metadata-only.
+- Auditoria: `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-segmented-20261102-v4-procedure-links-v1.json`;
+  SHA-256 `2d97b38337c4f0b5fbb90464edad2d3ebf25acb7d2f7a31d3de7fa892f48e2de`.
+- Resultado: `280/280` slots admitidos; `280` links candidate em
+  `directory:43`; zero opcode/body claim.
+- Testes desta etapa: `204/204`; sem commit/PR.
+
+### 2026-11-03 — stage/0-procedure-link-admission — contrato de slots
+
+- Auditoria agora reutiliza `_declared_observation_contract` para validar
+  coordenadas, `slot_id`, slots inesperados, duplicatas e slots ausentes.
+- Runs rejeitados por hash/tamanho, path ou tabela ausente permanecem no
+  relatório com diagnóstico, mas não entram em contadores de coverage.
+- Fixtures cobrem matriz vazia, slot ausente, duplicata, hash, tamanho, path e
+  tabela fixa ausente.
+- Auditoria real: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\procedure-link-audit-admission-20261103.json`;
+  SHA-256 `41c8511616db026ba211ac651056ca9d1c0a700fc0679c997a784a36c7d22856`.
+- Resultado: contrato `declared`, `280/280` esperados/verificados/admitidos,
+  `0` rejeitados; coverage somente de runs admitidos.
+- Testes: `208/208`, incluindo execução offscreen equivalente ao F5; gate
+  permanece metadata-only.
+
+### 2026-11-03 — stage/0-link-contract-invalid — fail-closed
+
+- Contrato declarado inválido agora força `run_valid=False`; runs podem ser
+  diagnosticados, mas nunca admitidos nem contabilizados em coverage.
+- Teste regressivo cobre contrato com `modes` duplicado, erro global e erro
+  por-slot, `0` admission e coverage vazia.
+- Auditoria válida permanece idêntica: contrato `declared`, `280/280` admitidos,
+  `0` rejeitados; SHA `41c8511616db026ba211ac651056ca9d1c0a700fc0679c997a784a36c7d22856`.
+- Testes: `209/209`; execução offscreen, `compileall` e `git diff --check` OK.
+
+### 2026-11-03 — probe nativo limitado e smoke de pacote
+
+- REA reabriu `_progres.exe` com Ghidra `12.1.4` sem executar o alvo; overview,
+  instrução `0x00a1333b` e função `0x00a130f0` expiraram com `MCP error -32001`.
+  Sessão fechada; nenhuma evidência nativa nova ou claim semântico foi criado.
+- `packaging/verify_release.py` aprovou o manifest allowlist.
+- PyInstaller `6.13.0` gerou `dist/progress-r-inspector.exe`; o processo abriu por
+  5 segundos no Windows atual e foi encerrado pelo harness.
+- Inno Setup não está instalado neste host; instalador não foi regenerado nesta
+  etapa. Homologação em Windows limpo continua pendente.
+- Gate oficial permanece `metadata-only`; decoder, IR, opcode e `.p` continuam
+   bloqueados.
+
+### 2026-11-04 — stage/0-assign-path — controle de source path
+
+- Objetivo: retirar o caminho absoluto da fonte como variável entre os lados de
+  cada diferencial ASSIGN, sem promover bytes a opcode.
+- Implementação: `write_assign_instruction_path_matrix`, runners derivation e
+  holdout em `openedge.py`, validação fail-closed e flags CLI dedicadas.
+- Cada par usa o mesmo caminho absoluto `program.p` e o mesmo `PROPATH`; as
+  fontes têm hashes distintos. CWD e `-T` permanecem isolados por lado e por
+  retry, com identidade completa registrada.
+- Derivação: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-report.json`;
+  SHA-256 `212fd221c24550c88b2f078b94ece4d6001d518c6533a68a9d1f452760b24596`.
+- Validação derivation:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-derivation-validation-current.json`;
+  SHA-256 `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`;
+  `status=pass`, `errors=[]`.
+- Holdout disjunto: `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-report.json`;
+  SHA-256 `29a869e905fac9f21db99e8a6b1a3bc3bffc6d3852c2699fd0ac2901203ced96`.
+- Validação holdout:
+  `C:\Users\DANIEL~1\AppData\Local\Temp\opencode\assign-instruction-path-20261104-holdout-validation-current.json`;
+  SHA-256 `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`;
+  `status=pass`, `errors=[]`.
+- Cada fase tem quatro comparações (`procedure`, `order`, `operand`, `target`),
+  dois perfis, cinco repeats em dois batches, R-code/sidecars/ranges retidos e
+  `160/160` observações aceitas.
+- Validator também revalida os quatro sidecars por path, tamanho e SHA-256;
+  fixture de adulteração falha fechado como `inconclusive`.
+- Um experimento mais forte tentou compartilhar CWD entre os lados, mas o
+  OpenEdge retornou erro `354` por reutilização de estado temporário. A variante
+  não foi admitida; o desenho canônico mantém CWD distinto e explícito.
+- Decisão: o experimento remove source path e `PROPATH` como variáveis do par,
+  mas continua evidência estrutural/layout. Não identifica limite de instrução,
+  opcode, operandos ou corpo de procedure; decoder/IR permanecem bloqueados.
+- Testes: suíte completa `220/220`; `python -m compileall -q src` e
+  `git diff --check` passaram.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-path-admission — validator fail-closed
+
+- Objetivo: impedir admissão da matriz sem bytes retidos, slots canônicos,
+  identidade de toolchain e ranges segmentares recalculados.
+- Validator agora exige `artifact_root` para `status=pass`; JSON inválido ou
+  raiz JSON incorreta retorna `inconclusive` com diagnóstico estável.
+- Schema validado: fase, manifest, perfis, fingerprint, hashes de toolchain,
+  `repeats=5`, `batches=2`, conjunto exato de `slot_id` e contagem de runs.
+- Cada par agora compara driver, compiler, DLC, WRKDIR, flags e modo; CWD deve
+  continuar distinto. Source path e `PROPATH` permanecem iguais por par.
+- Payloads JSON semanticamente malformados, incluindo fase não textual, não
+  causam traceback. Identidade de driver/compiler/toolchain/flags deve permanecer
+  constante entre todos os runs do mesmo perfil.
+- R-code, quatro sidecars, source snapshots e paths são rechecados após
+  `resolve()`. Symlink/path escape falha fechado. `segment_evidence` é
+  recalculado dos bytes retidos e comparado ao relatório e ao registro dentro de
+  `artifacts`.
+- Adulterações cobertas: slot, segmento, segmento duplicado, identidade, drift
+  cross-run, path, sidecar, root ausente e JSON malformado.
+- Revalidação real derivation: `status=pass`, `errors=[]`, SHA
+  `7fe0512d944bc46eec627294815b9c432e84a52a3967aaaa713fd904763fffb9`.
+- Revalidação real holdout: `status=pass`, `errors=[]`, SHA
+  `323575c8c02cdaff3959b75aab53df0b58acc49e2efcc83794d3605cf2eb9d69`.
+- Suíte completa: `221/221`; `python -m compileall -q src` passou.
+- Graphify code-only: `1002` nodes, `2540` edges, `41` communities; quatro
+  arquivos JSON/manifest/launch continuam sem nodes e serão reprocessados.
+- Decisão: integridade de evidência endurecida; opcode, limites, operandos e
+  corpo de procedure continuam desconhecidos. Decoder/IR permanecem bloqueados.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-path-analysis — reanálise offline
+
+- Implementado `analyze_retained_assign_instruction_path_matrix`: reabre o
+  relatório e os bytes retidos, revalida o contrato, recalcula evidência de
+  segmentos, volatilidade, diffs, deltas estáveis e comparação entre modos, sem
+  recompilar ou executar R-code.
+- CLI: `--analyze-assign-instruction-path-matrix` com
+  `--retained-artifacts-root`; JSON inválido, slots adulterados ou artefatos
+  inválidos retornam `status=inconclusive`, sem resultado analítico parcial.
+- Evidência preservada em `C:\Users\DANIEL~1\Documents\progress-r-evidence`;
+  relatórios, source snapshots, sidecars e `raw-artifacts` copiados sem alterar
+  os originais.
+- Derivation analysis v2:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v2.json`;
+  SHA-256 `67DA5492FE0A68503E2963AE7D205862BB3F6578E44FA9F31918544D18C34010`.
+- Holdout analysis v2:
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v2.json`;
+  SHA-256 `CEC71DD96723D966977E14696425EA37F6159687AEAC924EB3B6237B50D2FC1C`.
+- Validações duráveis: derivation
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v2.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\DANIEL~1\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v2.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Ambos os relatórios: `status=complete`, `complete=true`, validação `pass`,
+  `errors=[]`, `160/160` observações carregadas e `finding_status=inconclusive`.
+- As comparações `procedure_alpha_beta`, `order_ab_ba`, `operand_ab_swap` e
+  `target_ab_target_swap` ficaram `candidate_status=partial` e
+  `range_status=partial` entre `normal` e `min-size`; nenhum candidato sobreviveu
+  integralmente aos dois modos.
+- O relatório agora expõe contagens `common`, `normal_only` e `min_size_only`
+  para candidatos e ranges; `partial` significa interseção não vazia, não
+  equivalência completa.
+- O hardening final compara o conjunto exato de `comparison_id` por modo,
+  rejeita duplicatas e verifica `left_case`, `right_case`, `axis`, `role`,
+  `status`, controles, segmentos, diff, delta e hashes armazenados; qualquer
+  erro impede `finding_status` positivo.
+- Cada assinatura agora preserva `signature_occurrences` com perfil, comparação,
+  lado, slot, SHA-256 do R-code, caminho, offset, segmento e âncora. Análises v3:
+  derivation `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v3.json`,
+  SHA-256 `F03C1DAD2752A67AC393904940D7E19FA6A4820B166F7C22977C978E73CA6A93`;
+  holdout `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v3.json`,
+  SHA-256 `65A04F56C719A50C3C55F6AFF362A86BEC3ABD93AE20AD2CAA7D4A0BCA34FB9C`.
+- Validações v3: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v3.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v3.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Determinismo confirmado: análises completas derivation e holdout produziram
+  SHA idêntico sob `PYTHONHASHSEED=1` e `PYTHONHASHSEED=2`.
+- Análises v4, com ordenação determinística e contenção integral de intervalo em
+  segmento: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v4.json`,
+  SHA-256 `EC256DAF7070093DE9CD1F9E0B34E37E57B4AD1D531D4B01DF51FC2DF9A3B354`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v4.json`,
+  SHA-256 `74309F61B616570CF785AF6F340EDC320602EA540226EFF1E70CE2EC6C6C124D`.
+- Validações v4: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v4.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v4.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Derivation teve candidatos comuns `5/2/2/2` nas comparações procedure/order/
+  operand/target, um candidato apenas em `normal` por comparação e zero apenas
+  em `min-size`. Holdout repetiu os counts de candidatos; ranges permaneceram
+  parciais.
+- Testes diretos cobrem `slot_id`, shape de modo, delta, identidade de comparação,
+  comparação extra/duplicada/ausente, bounds, ambiguidade, ocorrência retida e
+  determinismo entre hash seeds; adulterações retornam `status=inconclusive` e
+  `complete=false`; suíte final `224/224`.
+- Decisão: reanálise reproduzível está fechada, mas o finding continua
+  inconclusivo. Opcode, limites, operandos, corpo de procedure e decoder/IR
+  permanecem bloqueados.
+- Commit/PR: nenhum; alterações locais permanecem não commitadas.
+
+### 2026-11-04 — stage/0-assign-occurrence-proof — prova direta de ocorrências
+
+- O analyzer agora rejeita cada `comparison_id` ausente, vazio, nulo ou não-string
+  em `mode_reports`, preservando `status=inconclusive` e
+  `stored-mode-comparison-id-invalid` sem traceback.
+- Cada `signature_occurrence` agora contém `verification` com estados separados
+  para SHA-256 do artefato retido, bytes do span alterado, contenção do intervalo
+  no segmento e bytes das âncoras antes/depois. `segment.status=observed` só entra
+  como verificado após a checagem direta do restante da ocorrência.
+- A checagem usa os bytes retidos, não apenas `removed_hex`/`added_hex` ou
+  previews. Span com tamanho incompatível retorna `preview-only`; mismatch de
+  bytes ou SHA retorna `mismatch`; âncora ausente permanece `partial`.
+- Derivation analysis v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-analysis-v5.json`;
+  SHA-256 `5C2D5409B33A0F7B881BA44D2FFC4C084667B92ACA224A75238F508345B4FF82`.
+- Holdout analysis v5:
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-analysis-v5.json`;
+  SHA-256 `BC88C8B751F001DDBA86AC59230CCD2CA70CF247A323B94E8E077D6331064191`.
+- Validações v5 retornaram `status=pass`, `errors=[]`: derivation
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-derivation-validation-v5.json`,
+  SHA-256 `2B852713B12E6E047FABBE4A7F5E0313976460DFAAC4692717B1564193B227CF`;
+  holdout
+  `C:\Users\daniel_trajano\Documents\progress-r-evidence\assign-instruction-path-20261104-holdout-validation-v5.json`,
+  SHA-256 `1AEA5391A7A8C045E39A5EF4508A0AD11B7ACA3F8AA58A1965E5C727FCBAA371`.
+- Ambas as análises permanecem `status=complete`, `complete=true`, `160/160`
+  observações carregadas e `finding_status=inconclusive`; a prova de ocorrência
+  não promove bytes a opcode, limite de instrução, operando ou corpo de procedure.
+- Análises v5 produziram SHA idêntico sob `PYTHONHASHSEED=1` e `2`.
+- Suíte completa: `224/224`; `python -m compileall -q src tests` e
+  `git diff --check` passaram.
+
+### 2026-11-04 — stage/1-text-recovery
+
+- [x] Extrair candidatos ASCII, CP850, UTF-8, UTF-16LE e UTF-16BE com offsets,
+      intervalos, confiança e `raw_hex`.
+- [x] Não limitar strings por padrão na inspeção de um arquivo admitido.
+- [x] Gerar `.p` CP850 documental com marcadores de procedure e textos observados.
+- [x] Marcar saída como `partial-non-compilable`; corpos e lógica permanecem
+      desconhecidos.
+- [x] Integrar saída no serviço, CLI, relatório JSON, aba Código `.p` e logs GUI.
+- [x] Planejar JSON e `.p` como par; política CLI `fail`/`suffix` não sobrescreve
+      artefatos existentes.
+- [ ] Provar cobertura de todos os segmentos textuais de um perfil OpenEdge 12.2.
+- [ ] Recuperar comandos/expressões/fluxo com decoder de opcode validado.
+
+### 2026-11-09 — dev — plano decidido
+
+Ordem: 0 higiene → 1 fechar Fase 1 → 2 stride de opcode; 3 estática em paralelo.
+
+- Etapa 0: sincronizar o documento de progresso; branch `stage/0-assign-path-admission`
+  não existe mais, local nem remota (confirmado por `git ls-remote`).
+- Etapa 1 (`stage/1-mvp-desktop-closeout`): instalador regenerado, Windows Sandbox
+  aprovado, mapa RF. Gate para promover `dev` a `main`.
+- Etapa 2 (`stage/2-opcode-stride`): N cópias (1..8) de statement idêntico em
+  procedure fixa, perfis normal e MIN-SIZE, path/`PROPATH` controlados; medir
+  largura `k` por regressão de `directory:43`, diff N vs N+1, séries de campo
+  (alvo e literal); congelar `k`, layout e hash; holdout N=11 e variável nova.
+  Time-box: 2 rodadas. Sem `k` estável e holdout `pass`, registrar bloqueio e
+  manter o produto como inspetor (foco Fase 4).
+- Etapa 3: Ghidra headless local só sobre `0x00a130f0`, estático, sem executar
+  o alvo, timeout maior. Depuração dinâmica não autorizada.
+- Etapa 4 (reconstrução mínima) só se a etapa 2 passar.
+- `tests.test_segments`: 37 testes aprovados, incluindo limites, truncamento,
+  EOF, proveniência, rejeições do scanner legado e ambiguidade de candidatos.
+- compileall e git diff --check aprovados.
+- F5 equivalente com QT_QPA_PLATFORM=offscreen aprovado.
+- Testes reexecutados nesta sessão após a alteração do parser, incluindo a
+  desambiguação de IDs normais repetidos e diagnósticos de overlap.
+- `graphify-out/GRAPH_REPORT.md` é navegação auxiliar; `referencias/` continua
+  fora do grafo por regra de ignore.
+
+### 2026-11-09 — stage/1-mvp-desktop-closeout — Fase 1
+
+- [x] `--self-test INPUT.r OUTPUT_DIR` headless no `.exe`: inspeciona, valida JSON
+      e `.p` CP850, nunca sobrescreve, grava `self-test.json` (exit 0/2/64).
+- [x] Release regenerado: instalador 47.428.547 bytes, SHA-256
+      `8b3e7dc62b18d0b7517a71930b628069899a49f77c52577fdbad36e386dd0b11`.
+- [x] Homologação em Windows Sandbox limpo (Windows 11 Enterprise 26100, sem
+      Python, rede desligada): instalar, `--self-test`, abrir GUI, desinstalar,
+      diretório removido; validador exit 0. Evidência durável em
+      `Documents\progress-r-evidence\phase1-homologation-20261109\`;
+      `homologation.json` SHA-256
+      `7401f57b611c203d6981b635f79dc2cf407b046eea8c1ae12e6d45b3c5232ff9`.
+- [x] Matriz RF-01..08 e RF-16 com testes nomeados em
+      `docs/phase-1-verification.md`; 8 testes de aceite novos.
+- Lacunas registradas: `.p` com LF (CRLF configurável do PRD não implementado);
+  uma imagem de Windows (sem Windows 10, sem CI); executável não assinado;
+  cancelamento dentro de uma etapa; teste que lança `powershell` deixava a suíte
+  intermitente (8/13 com, 0/22 sem; mecanismo não identificado) e virou opt-in.
+- Decoder, IR, opcode e `.p` funcional continuam bloqueados; produto segue
+  `inspector/partial reconstructor`.
+
+### 2026-11-09 — stage/2-opcode-stride — experimento de stride
+
+Pergunta: como os bytes do R-code crescem com N statements `ASSIGN` idênticos e onde
+fica o literal de cada um. Perfil estudado: OpenEdge 12.2, normal e `MIN-SIZE`.
+
+- [x] Matriz: 56 casos na derivação (N até 14), 12 no holdout (N = 16, 17 e
+      literais inéditos); um só caminho de compilação e `PROPATH`; 112/112 e
+      24/24 compilações aceitas por perfil. Nenhum R-code executado.
+- [x] Derivação (ambos os perfis): os literais formam uma pilha **contígua de
+      frames de 32 bytes** em coordenadas de arquivo, literal como int32 little-
+      endian em `A - 32*t` (`A`: `directory:1`+79 normal, `directory:43`+255
+      `MIN-SIZE`); bytes invariantes `04 04` nos offsets 9–10 da janela; modelos
+      exatos de crescimento por segmento; contadores `N+18`.
+- [x] Regra congelada antes do holdout: normal
+      `03dec0d17e12edcca87e19d4491ea7b32d9055f13f1e7e8229d6f9eb398b8932`,
+      `MIN-SIZE` `35225d4c9cd74d8af72caff89f63340b4869c1705f9e8f54817219319dc5bd12`.
+- Holdout rodada 1: tamanhos 36/36 e 30/30, pilha de literais 4/4, template 4/4,
+  contadores 8/8 e 2/2; **gate de campo 0/2 nos dois perfis** (comparava o arquivo
+  inteiro com baseline de outra sessão; cabeçalho tem timestamp, par checksum-like
+  e 32 bytes de alta entropia). Resultado oficial: `fail`.
+- Holdout rodada 2 (única mudança declarada: campo só em ranges verificados, com
+  âncora da mesma sessão e literais novos; regra intacta): `MIN-SIZE` pass 3/3,
+  normal 2/3 (`2000000011` muda `directory:1` 210 e 530, 4º byte de campos
+  voláteis que as duas repetições não marcaram por acaso).
+- Diagnóstico pós-hoc (não é gate): com máscara de voláteis unida da derivação,
+  a rodada 2 passaria 3/3 nos dois perfis.
+- Holdout rodada 3 (extensão do time-box, com o aval do usuário; regra intacta;
+  contagens 18/19 e literais `777777777`, `1000`, `65535` inéditos; gate de campo
+  com a máscara de voláteis da derivação, recusada se cobrir um slot de literal):
+  **pass nos dois perfis** (55/55 normal, 43/43 `MIN-SIZE`). A máscara não foi
+  necessária: os 3 itens de campo também passam com o gate da rodada 2. O validador
+  foi ajustado após ver a rodada 2 falhar, então não é um pass pré-registrado.
+- Evidência em `Documents\progress-r-evidence\stride-*` (hashes em
+  `docs/opcode-proof-investigation.md`).
+
+### 2026-11-09 — stage/2-target-ids — B: alvo (variável) de cada statement
+
+- [x] Reanálise sem compilar: o "N-1 e N-2 sumidos" era artefato. O statement 1 não
+      difere entre `spread` e `sequence`, e os demais registros ficam **fora dos
+      ranges verificados** (a pilha atravessa o fim de `directory:1` e a lacuna
+      antes de `fixed:init`). Os campos de ponteiro voláteis não têm relação com os ids.
+- [x] Descoberto por busca (só casos `spread`): registros contíguos com passo 112 em
+      coordenadas de arquivo, id em `+0` e `+14`, âncora do mais novo em `fixed:init`+60
+      (normal) e fim de `directory:1`+99 (`MIN-SIZE`), id = nº de declaração + 1.
+      526 bytes verificados por perfil nos 41 casos de derivação, 0 inconsistentes.
+- [x] Regra congelada antes do holdout: normal
+      `852df461ac8bb166baea325fb11c02e3f56b136f2483e42a380a1cbc02ce2d17`,
+      `MIN-SIZE` `28ac27584bcddb04a7764b518136f7b73e9ae35d69363c3fc6ef277e0962be34`.
+- [x] Holdout `holdout-target` (permutações, repetições, só `sampleVal12`, N até 12;
+      nenhuma ordem identidade): **pass na 1ª rodada** nos dois perfis, 14/14 itens,
+      116 bytes cada, 0 divergências. Controles negativos reais reprovam (constante,
+      passo, âncora e offset alterados).
+- Limites: só `ASSIGN sampleValNN = literal.`, OpenEdge 12.2, id de 1 byte. Não
+  cobre `a = a + 1`, outros tipos/statements, tabelas, escopos nem fluxo. Ainda não é
+  decoder: não há fronteira de instrução/opcode nem `.p` gerado.
+- Não provado: `a = a + 1`, outros comandos, fluxo, outras versões. O decoder desta
+  família foi construído em `stage/4-min-reconstruction` (entrada seguinte).
+
+### 2026-11-09 — stage/4-min-reconstruction — D: reconstrução mínima
+
+- [x] `assign_decoder.py` (só bytes; recusa com motivo; proveniência por statement),
+      `assign_generator.py` (só a IR; teste AST proíbe acesso a arquivos),
+      `assign_rules.py` (regras congeladas embutidas, conferidas contra a evidência),
+      `recon.py` (harness: recompila e compara) e CLI `--freeze-reconstruction-plan`,
+      `--run-openedge-reconstruction`, `--reconstruct-assign-literals`.
+- [x] Do `.r` sai: N (tamanhos de 4 ranges e contadores concordam), literais, variável de
+      cada statement, 12 nomes de variável, 2 procedures com a caixa original. Domínio:
+      N 2..19 (normal) e 1..19 (`MIN-SIZE`), literais 0..2147483647.
+- [x] Smoke antes do congelamento achou duas diferenças reais: os "contadores" são números
+      de linha (o original tem 1 linha de comentário) e `MIN-SIZE` guarda a caixa dos
+      nomes de procedure em tokens NUL-delimitados.
+- [x] Rodada 1 (plano `dbac0727…`): `MIN-SIZE` pass 16/16; **normal fail 1/16**: arquivo
+      truncado em 1 byte de padding ainda decodificava. Falha registrada.
+- [x] Rodada 2 (mudança declarada: checagem da cauda do arquivo; fontes todas novas;
+      plano `db35223a…`): **pass 16/16 nos dois perfis**. 8 casos de gate idênticos nos
+      ranges verificados (1268..4727 bytes comparados cada), 6 controles recusados
+      (`a = a + 1`, literal negativo, N=20 e 24, cópia de variável, `IF`), 445 `.r` do
+      corpus recusados, truncamentos recusados e 400 flips sem exceção. Exploratório:
+      nomes fora de ordem alfabética também recompilam idênticos (id = ordem de declaração).
+      Como o ajuste seguiu uma falha, o pass é mais fraco que um pass de 1ª rodada.
+- Ponta a ponta: `--reconstruct-assign-literals` num `.r` do holdout gera um `.p` igual à
+  fonte original, exceto o comentário da linha 1 (conteúdo não recuperável).
+- Limites: só a família (12 `INTEGER NO-UNDO`, 1ª procedure só `RETURN.`, última com todos
+  os `ASSIGN`), OpenEdge 12.2, um comprimento de caminho de compilação. Sem fluxo,
+  expressões, outros tipos, tabelas, parâmetros. Classe do resultado: `family-validated`.
+- Evidência em `Documents\progress-r-evidence\recon-*` (hashes em
+  `docs/opcode-proof-investigation.md`).
+
+### 2026-11-09 — stage/6-output-fidelity — Etapa 6: fidelidade de saída (T03–T07, T06b)
+
+- T03: fim de linha do `.p` configurável (`AppConfig.line_ending`, domínio
+  `crlf`/`lf`, default `crlf` conforme PRD §"Regras de exportação"); `reconstruction.py`
+  não fixa mais LF. Evidência: teste lê os bytes gravados e exige `\r\n` sem `\n`
+  solitário (`tests/test_reconstruction.py`); suíte `Ran 369 tests` / `OK (skipped=1)`.
+  Config gravada sem a chave cai no diagnóstico `invalid configuration; defaults used`,
+  não em crash.
+- T04: `line_ending` da `AppConfig` chega a todas as saídas `.p` do produto —
+  CLI (`cli.py:949,959`), serviço (`inspection_service.py:142,162,246`), relatório
+  (`report.py:87`), self-test (`selftest.py:83` via `app.py:17`) e GUI
+  (`gui/main_window.py:229` → `gui/workers.py:49`). Evidência: testes que leem os BYTES
+  do `.p` por caminho (`tests/test_inspection_service.py:50-85`,
+  `tests/test_selftest.py:134-176`, `tests/test_reconstruction.py:104-159`); suíte
+  `Ran 377 tests` / `OK (skipped=1)`, `compileall` e `git diff --check` com exit 0.
+  Limites: sem flag CLI `--line-ending` (valor vem só de settings, como `conflict_policy`);
+  sem controle novo na GUI; saída segue CP850, sem reconversão.
+- T05: o relatório JSON declara como o `.p` irmão foi gravado —
+  `reconstruction.output_encoding = "cp850"` (de `config.DEFAULT_OUTPUT_ENCODING`) e
+  `reconstruction.line_ending` com o valor normalizado em minúsculas
+  (`reconstruction.py:163-165`); `source_encoding` foi mantido, não renomeado. Evidência:
+  testes que gravam `.p` + relatório e comparam os bytes nos dois casos
+  (`tests/test_reconstruction.py:188-262`, `tests/test_inspection_service.py:63-78`);
+  suíte `Ran 382 tests` / `OK (skipped=1)`, `compileall` e `git diff --check` com exit 0.
+  Limites: não prova compilação OpenEdge; `result_class` inalterada; modo recursivo
+  ainda achata a subárvore de entrada (T06).
+- T06: no modo recursivo a saída espelha a subárvore de entrada. A varredura
+  guarda a raiz de cada `.r` (`models.py:37` `InputCollection.roots`,
+  `models.py:60` `InspectionRequest.input_root`) e o serviço grava em
+  `output_directory/<relativo>` (`inspection_service.py:154-167`, propagação em `:257-269`).
+  `.r` fora da raiz ou passado avulso mantém a saída achatada (`ValueError` →
+  caminho plano, `:159-164`); `assert_safe_output_directory` roda no diretório efetivo
+  (`:165-166`), então saída dentro de `referencias/` continua falhando. Evidência:
+  `tests/test_inspection_service.py:189-258` (espelho de 2 níveis com basenames repetidos,
+  layout plano para arquivo avulso, `conflict_policy` `fail`/`suffix` dentro da subpasta,
+  bloqueio do corpus); suíte `Ran 386 tests` / `OK (skipped=1)`, `compileall` e
+  `git diff --check` com exit 0. Limites: o fluxo "Adicionar pasta" da GUI
+  (`gui/main_window.py` `_add_candidates`) achata para arquivos antes de enfileirar, então
+  o espelhamento não foi provado end-to-end pela tela; nenhuma flag nova de CLI/config.
+- T07: o relatório JSON declara `reconstruction.source_hint` com domínio fechado
+  (`unknown` default, `w-referenced`) e `source_hint_evidence` com offset, valor, regra
+  (`text_evidence_w_extension_token_v1`) e confiança `inferred`
+  (`reconstruction.py:56-83,190-197`). O acerto vem só de `TextEvidence` extraída do próprio
+  `.r`; o nome do arquivo em disco nunca decide. Em `w-referenced` o `.p` ganha aviso no bloco
+  WARNINGS dizendo que é referência a `.w`, não prova de origem, e que artefatos visuais não
+  são recuperados. Evidência: `tests/test_reconstruction.py:230-275` (acerto com offset real,
+  ausência, e `algo.w.r` continuando `unknown`); suíte `Ran 389 tests` / `OK (skipped=1)`,
+  `compileall` e `git diff --check` com exit 0. Limites: `result_class` inalterada; detecção
+  por regex sobre texto já extraído, sem varredura independente dos bytes; offset de spans
+  utf-16 usa bytes-por-char uniforme do span; nenhuma estrutura de UI é detectada.
+- T06b: o espelhamento da subárvore passou a valer também pela GUI. A raiz
+  escolhida em "Adicionar pasta" é retida por item da fila (`gui/input_model.py:22,80-94,121-123`
+  `InputRow.root`/`InputRowModel.roots`), repassada pelo worker (`gui/workers.py:29,38,52`) e
+  aceita por `InspectionService.inspect_paths(roots=...)` (`inspection_service.py:244-283`,
+  kwarg opcional; assinaturas e CLI inalteradas). Evidência: `tests/test_workers.py:45-99`
+  (2 níveis com basename `x.r` repetido saindo em `out/a/x.p` e `out/b/sub/x.p`; arquivo
+  avulso com `roots=(None,)` seguindo plano); suíte `Ran 394 tests` / `OK (skipped=1)`,
+  `compileall` e `git diff --check` com exit 0. Limites: não exercitado em GUI real
+  (apenas Qt offscreen); fecha o limite declarado na T06.
+
+### 2026-11-10 — stage/8-openedge-validation — T13
+
+- Correção coberta por 3 testes; suíte `Ran 423 tests` / `OK (skipped=1)`;
+  `python -m compileall -q src tests packaging` e `git diff --check` com exit 0.
+- Limites: GUI ainda não fornece config ao fluxo; `result_class` do topo permanece
+  `metadata`; nenhum OpenEdge real foi executado.
+### 2026-11-10 — Etapa 10: compilação real, gate conforme plano
+
+O plano congelado prevê o gate normal `gate-n1-single` como `unknown` e
+`identical` para `min-size`. O caminho normal da CLI compilou os `.p` reconstruídos
+de 15 dos 16 gates dos perfis normal e min-size com OpenEdge 12.2 e os promoveu a
+`compilation-validated`. A recusa esperada de `gate-n1-single` reportou
+`segment sizes and counters do not agree on one statement count`. Os 12 controles
+e `referencias/matador.r` foram recusados e não promovidos. A compilação dos
+respectivos arquivos documentais não comprova reconstrução funcional. A repetição
+do gate normal `gate-n2-zero-one` produziu o mesmo SHA-256 de `.p`:
+`1155992433f630c6e5322c42e7576d2df00c1765c06383d92d5b6c37b4bd27fd`.
+
+Comando: `python -m progress_decompiler.cli --r-code <r> --output <relatorio>
+--source-output <p> --openedge-executable C:\Progress\DLC122\bin\_progres.exe
+--openedge-dlc C:\Progress\DLC122 --openedge-wrkdir <wrk>`. Arquivos, relatórios,
+comandos e hashes SHA-256 por caso estão fora do repositório em
+`%USERPROFILE%\Documents\progress-r-evidence\product-compile-20261110\summary-v2.json`.
+O `ALL PASS` do primeiro script era inválido: ignorava a falha de uma asserção
+baseada na expectativa equivocada. O resumo v2 compara cada caso com o plano:
+30 registros, incluindo repetição e corpus, 30 passam.
+SHA-256 do compilador: `96c98a49120c7b9c943f754f88f5e60353f088c5a9d977147d58bd5c324e7277`.
+O driver executa COMPILE da cópia do `.p`, sem RUN do alvo. O teste opt-in do
+serviço de inspeção com `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122` passou
+na execução de 25 testes (`OK`).
+
+Após corrigir o texto neutro no cabeçalho `.p` e no campo `claim`, a CLI foi
+reexecutada nos dois perfis e em um controle. Hashes SHA-256 de `.p` e relatório:
+
+| Perfil/caso | `.p` | relatório | Resultado |
+|---|---|---|---|
+| normal/gate-n2-zero-one | `98965d38a7d6bb82f6dcc455e28caa3ae7f1758a5461690b22773147ad516424` | `221e2a22ce619efea8b7607690dd54bc0f52b5d73bfdc3a1bb58248afbcb82b4` | compilation-validated, compiled, 0 |
+| min-size/gate-n2-zero-one | `a3f7dd0bf84de5d74d316e1edf3465125759fffd404d3fa8fd489bff87a74761` | `cf343060169121845d8ba46a5f3e6acfc092cb69fe592e01db7400b52a40a692` | compilation-validated, compiled, 0 |
+| normal/control-negative-n3 | `1c44ef61725d22ae69326007153a330ec61b03fe876b1950efcfa26959498b5a` | `7a20ae82762a28f52e17cc29db11118fd1ab39f2f37b561a92bb42976e6c00c6` | recusado, partial-non-compilable, compiled, 0 |
+
+Os `.r` de entrada, seus hashes e a execução estão em `recheck-v2.json` e
+`recheck-v2.py`, no diretório externo acima. O `.p` não é reescrito após compilar.
+Suíte final sem opt-in: `Ran 428 tests in 154.410s`, `OK (skipped=2)`;
+teste opt-in isolado com DLC: `Ran 1 test in 0.289s`, `OK`. `compileall` e
+`git diff --check`: exit 0.
+
+Resultado: gate da Etapa 10 passa conforme o plano congelado. Limites: a classe
+validada só se aplica à família `ASSIGN var = literal.` nos artefatos do experimento
+controlado com OpenEdge 12.2. O gate do PRD para descompilação funcional não foi
+atingido: não há corpus independente nem comportamento validado.
+
+## 2026-11-11 — stage/16-function-decoder — Etapas 13–16: decoder de FUNCTION e gate do PRD no subconjunto
+
+O decoder `function-decoder-v2` porta a regra de pesquisa para o produto, com
+checagens de limites, e o relatório registra resultados, recusas e offsets.
+A reconstrução emite funções decodificadas a partir apenas do `.r`, em `.p`
+CP850, mantendo o restante documental. As fontes pareadas servem exclusivamente
+como oráculos de validação. Commits: `69f97e5`, `8ded8db` e `a44a235`.
+
+Evidências externas, sob `%USERPROFILE%\Documents\progress-r-evidence` (SHA-256):
+
+| Artefato | SHA-256 |
+|---|---|
+| `expr-15/spec-v1.json` | `775af4a17719227965a4e4f4832390e92f870e63b1d6a851584fb136f4d7b6ec` |
+| `expr-15/index.json` | `ea5473008018b637113e67604cbdb18e34d2cfaf31352eb2d7bddc5fbbe7a2b6` |
+| `expr-15/decode-rule-v1.py` | `7d4602e2742e9fa5e4f63e4a06da5b42ba87c97273f9b16bb2b10e1baf1aaf9b` |
+| `holdout-16/index.json` | `eee93bcba4dc89a55332813778b7b031a73ae78e4836bed6ee2e731e14412ca5` |
+| `expr-15/decode-rule-v2.py` | `43abf5db801de30da7553a8bb42ea10f0f7d49b73af28d2cce968081572027f9` |
+| `holdout-17/index.json` | `7ea849a442eb6583d985a01f9c9c565a7b94c084040169fe7f6b2b4c6fb3d452` |
+| `gate-20261111/gate-summary.json` | `8c4b90cbea8fa500cce94849c0a937b5c705773d5c0a2aa2e19139ea0b996679` |
+| `gate-product-20261111/gate-summary.json` | `eaa83c23ca0e8354c7c986d4be7deee8da80f64d000bb7961983bdd73dff7d24` |
+
+A v1 foi **reprovada** no holdout-16 por falsas aceitações de `IF … THEN DO:`
+e `MESSAGE`; o índice também inclui compilações sem `.r`, não resultados de
+sucesso uniformes. A v2 foi congelada antes do holdout-17. Na avaliação dos 11
+casos: quatro saídas idênticas, duas consideradas equivalentes apesar de nomes
+de locais sintetizados/ordem, cinco recusas corretas e zero falsas aceitações.
+**O critério de equivalência não foi escrito antes do holdout**; as duas
+equivalências são avaliação posterior, não um critério pré-registrado.
+
+O gate de pesquisa registrou quatro compilações e 40/40 chamadas SAME. O gate
+do produto registrou quatro arquivos com funções decodificadas, seis funções
+decodificadas, 15 recusadas, quatro compilações bem-sucedidas, 94 SAME e zero
+DIFF. Os quatro pares de corpus independente foram `dvbb01`, `dvcs05b`,
+`dvcs05c` e `dvpd01t`. Os vetores são limitados a 64 chamadas por função e o
+harness compara resultados convertidos a texto: isso não prova equivalência
+geral. Executaram-se apenas drivers de compilação e harnesses gerados em batch,
+sem executar os `.r` de entrada; o harness contém corpos dos oráculos e não é
+uma sandbox de segurança. Os oráculos usados foram inspecionados para a execução.
+
+O gate do PRD para **descompilação funcional** foi atingido somente para o
+subconjunto testado de FUNCTION em OpenEdge 12.2 normal: RETURN, IF [ELSE],
+ASSIGN e expressões com `+ - * /`, comparações, AND/OR/NOT, TRIM, SUBSTRING e
+constantes INTEGER/CHARACTER/LOGICAL/`?`, conforme as restrições do decoder.
+Limites de instrução, decoder, representação intermediária mínima e geração `.p`
+são evidenciados nesse escopo, não em todas as combinações possíveis. A
+compilação dos `.p` parciais e as comparações dos vetores não comprovam o
+comportamento do programa inteiro. Procedures, bloco principal, DB/FOR EACH,
+DO/CASE/laços, DECIMAL, MIN-SIZE e as 15 funções recusadas permanecem fora do
+escopo comprovado. O produto continua um **reconstrutor parcial**, não um
+descompilador geral.
+
+## 2026-11-11 — stage/17-decoder-v3 — Etapa 17: decoder v3
+
+Decoder v3 e regra congelada cobrem, nos limites testados, DATE/DECIMAL,
+CAPS/UPPER/LC, LENGTH/INDEX/INTEGER/STRING/REPLACE, chamadas entre funções e
+ASSIGN múltiplo. Corrige a ordem invertida dos filhos de `REPLACE` e a
+renderização de tipo desconhecido como `?` na v2, agora recusado. Commits:
+`743aa22`, `dde4830` e o commit desta entrada, identificável por sua mensagem
+`docs(progress): record decoder v3` no histórico Git.
+
+Evidências externas sob `%USERPROFILE%\Documents\progress-r-evidence` (SHA-256):
+
+| Artefato | Resultado | SHA-256 |
+|---|---|---|
+| `expr-17/index.json` | 90/90 | `55861ceca674a8b22b8d9e3d1bff13704cb8fb03b92bce11051dfe241a3d5aef` |
+| `expr-17b/index.json` | 42/42 | `7bb50c8c5d1aa9521cb7bca20744172c830555774a5a1c607764f6ffafb18844` |
+| regra decoder v3 | congelada | `5a30919a8633759e36db090b6321e70a366daa6180ff32f7cd693d7ec2710417` |
+| `holdout-18/index.json` | 39/39 | `235f54976a7eb4a1cbf29905c4cb29189b042c53a18026c37acc006eaea3b35f` |
+| gate anterior do corpus v3 | 8 decodificadas/13 recusadas; 106 SAME | `1300c8aba0c860a38d1431324b0fcd4096b16a74863ce2bef8454096cf9f3017` |
+| `v3c` corpus | 106 SAME; 0 `messages_equal`, 0 SAME-ERROR/DIFF | `37ba82e305ec7aa22d983df47404bd6732526aaff4ef503a005eab67da9623ec` |
+| holdout v3c | 210 SAME, 12 mensagens iguais; 0 SAME-ERROR/DIFF | `ddd70f5da083dd0d33f0c89dd87bda3b9922340dc53b41764eada89454cf6367` |
+
+Os arquivos v3c foram gerados antes do endurecimento posterior que exige número
+em `ERR:` e marca timeout como `run-failed`. Os 316 resultados gravados foram
+reclassificados com o código final, sem divergência; os gates não foram
+reexecutados após esses ajustes.
+
+No holdout-18: quatro resultados idênticos, três equivalentes em nomes/ordem
+(CAPS≡UPPER), seis recusas corretas e zero falsas aceitações. O critério de
+equivalência da Etapa 16 não foi pré-registrado; equivalência posterior não é
+critério anterior. Holdout v3c teve sete compilações e verificou assertivamente
+pelo menos um SAME sem mensagem por função. Mensagens de overflow INTEGER nos
+casos com INTEGER e DATE e de REPLACE com padrão vazio ocorreram igualmente
+no oráculo; esse comportamento
+observado não é garantia geral da linguagem.
+
+A comparação cobre somente vetores limitados e valores convertidos por
+`STRING`; resultados contendo delimitadores ou quebras de linha podem tornar
+o protocolo inconclusivo. Normalizar localização nas mensagens não demonstra
+equivalência de efeitos externos nem comportamento do programa completo.
+
+Cobertura restrita aos casos comportamentais medidos: DO/laços/LEAVE/CASE/
+IF…DO/FORWARD/OUTPUT/ENTRY, STRING com formato, SUBSTRING 2, procedures, bloco
+principal, DB e MIN-SIZE permanecem fora da reconstrução funcional comprovada.
+Os resultados não autorizam generalização; produto permanece reconstrutor
+parcial.
+
+## 2026-11-11 — stage/18-control-flow — Etapa 18: decoder v5 (frames, variáveis, fluxo de controle)
+
+A v3 podia traduzir slots de frames distintos incorretamente: `p+gv` virava
+`p+p`; o campo interpretado como flag no par `ASSIGN` era o frame, e `INITIAL`
+era perdido. A v5 corrige esses casos. As derivações
+de expressões foram registradas em `expr-18` a `expr-18g`. A v4, regra
+`A069795C…`, foi reprovada no holdout-19 por falhas em laços aninhados,
+`LEAVE` rotulado e fim de bloco.
+
+A v5 foi congelada antes do holdout-20/20b: SHA-256
+`FDA7FE7E9865C250733309BEED38365288EB13EF5A2FF2875B52F735A17F6C63`. O
+holdout-20/20b registrou 232 SAME, 0 DIFF, sete recusas corretas e zero falsas
+aceitações. O corpus registrou 16/397 SAME, 0 DIFF. Hashes dos gates do produto:
+`29210186066EDC022746A761BD45C9134A938F7A50C93C3E8DE8A2F43760498C` e
+`EE674D7E4C6C9E45CB30B90643DA04ADF13BE6AAE7268A7CCD04CB92DB2DA894`. Commits:
+`d2e7f46` e `d22df67`.
+
+Resultados limitados aos casos medidos; não demonstram descompilação geral. O
+produto permanece reconstrutor parcial.
