@@ -25,6 +25,8 @@ VECTORS = {
     "INTEGER": ("0", "1", "-1", "255", "65535", "2147483647", "?"),
     "CHARACTER": ("?", '""', '"  abc  "', '"x"', '"?"', '" a b "'),
     "LOGICAL": ("TRUE", "FALSE", "?"),
+    "DECIMAL": ("0", "1.5", "-2.75", "1000.125", "?"),
+    "DATE": ("1/1/2024", "2/29/2024", "12/31/1999", "?"),
 }
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 
@@ -40,15 +42,84 @@ def extract_oracle_function(source: str, name: str) -> str | None:
     return matches[0].group(0) if len(matches) == 1 else None
 
 
-def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: list[str]) -> tuple[str, list[tuple[str, ...]]]:
+def _code_mask(source: str) -> str:
+    """Keep offsets while hiding ABL strings and comments from name matching."""
+    mask = list(source)
+    i = 0
+    while i < len(source):
+        start = i
+        if source.startswith("/*", i):
+            i += 2
+            depth = 1
+            while i < len(source) and depth:
+                if source.startswith("/*", i): depth += 1; i += 2
+                elif source.startswith("*/", i): depth -= 1; i += 2
+                else: i += 1
+        elif source.startswith("//", i):
+            i = source.find("\n", i)
+            if i < 0: i = len(source)
+        elif source[i] in "\"'":
+            quote = source[i]
+            i += 1
+            while i < len(source):
+                if source[i] == "~" and i + 1 < len(source): i += 2
+                elif source[i] == quote:
+                    if i + 1 < len(source) and source[i + 1] == quote: i += 2
+                    else: i += 1; break
+                else: i += 1
+        else:
+            i += 1
+            continue
+        mask[start:i] = " " * (i - start)
+    return "".join(mask)
+
+
+def _name_pattern(names: list[str]) -> str:
+    if any(not IDENTIFIER.fullmatch(name) for name in names):
+        raise ValueError("invalid function name")
+    return "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+
+
+def _known_calls(source: str, names: list[str]) -> set[str]:
+    if not names: return set()
+    pattern = rf"(?<![A-Za-z0-9_-])({_name_pattern(names)})(?![A-Za-z0-9_-])\s*\("
+    return {m.group(1).casefold() for m in re.finditer(pattern, _code_mask(source), re.I)}
+
+
+def rename_function_calls(source: str, names: list[str], prefix: str) -> str:
+    if not names: return source
+    alternatives = _name_pattern(names)
+    pattern = rf"(?<![A-Za-z0-9_-])({alternatives})(?![A-Za-z0-9_-])(?=\s*\()|\bFUNCTION\s+({alternatives})(?![A-Za-z0-9_-])"
+    edits = []
+    for match in re.finditer(pattern, _code_mask(source), re.I):
+        group = 1 if match.group(1) is not None else 2
+        start, end = match.span(group)
+        edits.append((start, end))
+    for start, end in reversed(edits):
+        source = source[:start] + prefix + source[start:end] + source[end:]
+    return source
+
+
+def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: list[str], *,
+                  reconstructed_functions: list[str] | None = None,
+                  oracle_functions: list[str] | None = None) -> tuple[str, list[tuple[str, ...]]]:
     if not IDENTIFIER.fullmatch(name):
         raise ValueError("invalid function name")
     vectors = parameter_vectors(parameter_types)
-    pattern = rf"\bFUNCTION\s+{re.escape(name)}\b"
-    rec, rec_count = re.subn(pattern, f"FUNCTION Rec_{name}", reconstructed, count=1, flags=re.I)
-    ora, ora_count = re.subn(pattern, f"FUNCTION Ora_{name}", oracle, count=1, flags=re.I)
-    if rec_count != 1 or ora_count != 1:
+    rec_sources = reconstructed_functions if reconstructed_functions is not None else [reconstructed]
+    ora_sources = oracle_functions if oracle_functions is not None else [oracle]
+    def names_for(sources):
+        names = []
+        for source in sources:
+            match = re.search(r"\bFUNCTION\s+([A-Za-z][A-Za-z0-9_-]*)\s+RETURNS\b", _code_mask(source), re.I)
+            if match is None: raise ValueError("function declaration missing")
+            names.append(match.group(1))
+        return names
+    rec_names, ora_names = names_for(rec_sources), names_for(ora_sources)
+    if name.casefold() not in {n.casefold() for n in rec_names} or name.casefold() not in {n.casefold() for n in ora_names}:
         raise ValueError("function declaration missing")
+    rec = "\n\n".join(rename_function_calls(src, rec_names, "Rec_") for src in rec_sources)
+    ora = "\n\n".join(rename_function_calls(src, ora_names, "Ora_") for src in ora_sources)
     lines = ["DEFINE VARIABLE vR AS CHARACTER NO-UNDO.", "DEFINE VARIABLE vO AS CHARACTER NO-UNDO.", rec, ora, "OUTPUT TO VALUE(SESSION:PARAMETER)."]
     for i, args in enumerate(vectors):
         joined = ", ".join(args)
@@ -76,11 +147,47 @@ def _parameter_types(abl: str) -> list[str]:
         return []
     result = []
     for param in params.split(","):
-        match = re.fullmatch(r"\s*INPUT\s+([A-Za-z][A-Za-z0-9_-]*)\s+AS\s+(INTEGER|CHARACTER|LOGICAL)\s*", param, re.I)
+        match = re.fullmatch(r"\s*INPUT\s+([A-Za-z][A-Za-z0-9_-]*)\s+AS\s+(INTEGER|CHARACTER|LOGICAL|DECIMAL|DATE)\s*", param, re.I)
         if not match:
             raise ValueError("unsupported parameter")
         result.append(match.group(2).upper())
     return result
+
+
+def _dependency_sources(name: str, decoded: list[dict], oracle_source: str,
+                        known_names: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Resolve reachable definitions without executing or consulting them for decoding."""
+    by_name = {item["name"].casefold(): item for item in decoded}
+    oracle_names = re.findall(r"\bFUNCTION\s+([A-Za-z][A-Za-z0-9_-]*)\s+RETURNS\b", _code_mask(oracle_source), re.I)
+    names = list(dict.fromkeys([*known_names, *oracle_names]))
+    seen, missing, oracles = set(), set(), {}
+
+    def visit(current):
+        key = current.casefold()
+        if key in seen: return
+        seen.add(key)
+        item = by_name.get(key)
+        oracle = extract_oracle_function(oracle_source, current)
+        if item is None:
+            missing.add(current)
+        if oracle is None:
+            if item is None: return
+            raise ValueError(f"oracle definition missing or ambiguous: {current}")
+        oracles[key] = oracle
+        dependencies = _known_calls(oracle, names)
+        if item is not None:
+            dependencies |= _known_calls(item["abl"], names)
+        for dependency in sorted(dependencies):
+            if dependency != key:
+                visit(dependency)
+
+    visit(name)
+    rec_sources = [item["abl"] for item in sorted(decoded, key=lambda item: item["block_offset"]) if item["name"].casefold() in seen]
+    # Oracle functions in the decoded block order, then missing definitions. No
+    # harness is run when a dependency is not decoded.
+    ora_sources = [oracles[item["name"].casefold()] for item in sorted(decoded, key=lambda item: item["block_offset"]) if item["name"].casefold() in oracles]
+    ora_sources.extend(oracles[key] for key in sorted(oracles) if key not in by_name)
+    return rec_sources, ora_sources, sorted(missing, key=str.casefold)
 
 
 def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path, config: openedge.OpenEdgeConfig) -> dict:
@@ -138,12 +245,35 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                 if oracle is None:
                     item["behaviour"] = "no-oracle"
                     continue
+                try:
+                    rec_sources, ora_sources, missing = _dependency_sources(
+                        item["name"], decoded, oracle_source,
+                        [entry_item["name"] for entry_item in entry["functions"]],
+                    )
+                except ValueError as error:
+                    item.update(behaviour="no-oracle", reason=str(error))
+                    continue
+                if missing:
+                    item.update(behaviour="dependency-not-decoded", dependencies=missing)
+                    try:
+                        harness, _ = build_harness(item["name"], item["abl"], oracle,
+                                                   _parameter_types(item["abl"]),
+                                                   reconstructed_functions=rec_sources,
+                                                   oracle_functions=ora_sources)
+                        harness_bytes = _p_bytes(harness)
+                        (out / f"{item['name']}-harness.p").write_bytes(harness_bytes)
+                        item["harness_sha256"] = _hash(harness_bytes)
+                    except (KeyError, ValueError, UnicodeEncodeError):
+                        pass
+                    continue
                 if compilation.get("status") != "compiled":
                     item["behaviour"] = "compile-failed"
                     continue
                 try:
                     types = _parameter_types(item["abl"])
-                    harness, vectors = build_harness(item["name"], item["abl"], oracle, types)
+                    harness, vectors = build_harness(item["name"], item["abl"], oracle, types,
+                                                     reconstructed_functions=rec_sources,
+                                                     oracle_functions=ora_sources)
                     harness_bytes = _p_bytes(harness)
                 except (KeyError, ValueError, UnicodeEncodeError) as error:
                     item.update(behaviour="unsupported", reason=str(error))
