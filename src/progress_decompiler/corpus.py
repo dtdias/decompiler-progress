@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from .binary_reader import DEFAULT_MAX_BINARY_BYTES, BoundedBinary
+from .compiler_profile import classify_compiler_header
 from .procedure_records import extract_proc_records, source_procedure_parameters
 from .segments import segment_layout_summary
 
@@ -350,6 +351,22 @@ def inspect_corpus(root: Path) -> dict[str, object]:
     }
     r_code_count = sum(file.kind == "r_code" for file in files)
     source_count = sum(file.kind == "source" for file in files)
+    compiler_profiles: Counter[str] = Counter()
+    paired_profiles: Counter[str] = Counter()
+    paired_paths = {pair["r_code"] for pair in matching["pairs"]}
+    for file in files:
+        if file.kind != "r_code":
+            continue
+        try:
+            data = BoundedBinary.read(root / file.relative_path).data
+            if sha256(data).hexdigest() != file.sha256:
+                raise ValueError("corpus file changed after indexing")
+            profile = str(classify_compiler_header(data)["profile"])
+        except (OSError, ValueError):
+            profile = "unknown"
+        compiler_profiles[profile] += 1
+        if file.relative_path in paired_paths:
+            paired_profiles[profile] += 1
     return {
         "inspection": {
             "schema": CORPUS_INSPECTION_SCHEMA,
@@ -363,6 +380,11 @@ def inspect_corpus(root: Path) -> dict[str, object]:
         "procedure_coverage": procedure_coverage_report,
         "segment_layout": segment_layout_report,
         "signature_coverage": signature_coverage,
+        "compiler_header_profiles": {
+            "claim": "Header signature matches only; producer and compilation mode are not proven.",
+            "counts": dict(sorted(compiler_profiles.items())),
+            "paired_counts": dict(sorted(paired_profiles.items())),
+        },
         "coverage": {
             "r_code_file_count": r_code_count,
             "source_file_count": source_count,
