@@ -243,7 +243,8 @@ def main() -> int:
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--inspect-corpus", action="store_true")
     parser.add_argument("--screen-procedure-targets", type=Path, metavar="OUTPUT_JSON")
-    parser.add_argument("--r-code", type=Path)
+    parser.add_argument("--r-code", type=Path, action="append")
+    parser.add_argument("--function-behaviour-gate", type=Path, metavar="OUTPUT_DIR")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--source-output", type=Path)
     parser.add_argument("--conflict-policy", choices=("fail", "suffix"))
@@ -343,6 +344,34 @@ def main() -> int:
     explicit_output = args.output
     args.output = args.output or settings.output_directory / "relatorio.json"
     research_corpus = args.corpus or Path("referencias")
+
+    if args.function_behaviour_gate is not None:
+        if not (args.openedge_executable and args.openedge_dlc and args.openedge_wrkdir):
+            parser.error("--openedge-executable, --openedge-dlc, and --openedge-wrkdir are required with --function-behaviour-gate")
+        try:
+            destination = args.function_behaviour_gate
+            assert_safe_output_directory(destination, research_corpus)
+            paths = args.r_code or sorted(research_corpus.rglob("*.r"))
+            if not paths:
+                parser.error("--function-behaviour-gate found no .r files; pass --r-code or provide --corpus")
+            from .function_gate import run_function_gate
+
+            run_function_gate(
+                paths,
+                corpus_root=research_corpus,
+                output_dir=destination,
+                config=OpenEdgeConfig(
+                    executable=args.openedge_executable,
+                    dlc=args.openedge_dlc,
+                    wrkdir=args.openedge_wrkdir,
+                    timeout_seconds=args.openedge_timeout,
+                    version=args.openedge_version,
+                ),
+            )
+        except (OSError, ValueError, OpenEdgeConfigurationError) as error:
+            parser.error(str(error))
+        print(f"Wrote function behaviour gate summary to {destination}")
+        return 0
 
     if args.screen_procedure_targets is not None:
         from .procedure_targets import screen_corpus
@@ -962,11 +991,14 @@ def main() -> int:
         print(f"Wrote {args.output}: {status}")
         return 0 if status == "holdout_frame_supported" else 2
 
-    if args.r_code is None:
+    if not args.r_code:
         parser.error("--r-code is required for inspection")
+    if len(args.r_code) != 1:
+        parser.error("--r-code may be repeated only with --function-behaviour-gate")
     line_ending = args.line_ending or settings.line_ending
-    report = build_inspection_report(args.r_code, corpus_root=args.corpus, line_ending=line_ending)
-    source_output = args.source_output or args.output.parent / f"{args.r_code.stem}.p"
+    r_code = args.r_code[0]
+    report = build_inspection_report(r_code, corpus_root=args.corpus, line_ending=line_ending)
+    source_output = args.source_output or args.output.parent / f"{r_code.stem}.p"
     conflict_policy = args.conflict_policy or settings.conflict_policy
     openedge_config = None
     if args.openedge_executable is not None and args.openedge_dlc is not None and args.openedge_wrkdir is not None:
