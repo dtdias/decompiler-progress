@@ -12,6 +12,7 @@ from .binary_reader import BoundedBinary
 from .corpus import extract_procedures_from_bytes, inspect_corpus
 from .compiler_profile import classify_compiler_header
 from .detector import detect_r_code_bytes
+from . import function_decoder
 from .procedure_links import (
     link_procedure_records_to_code_ranges,
     procedure_code_links_as_dict,
@@ -69,6 +70,16 @@ def build_inspection_report(
     except (ValueError, OSError) as error:
         segments_data = None
         procedure_code_links["reason"] = str(error)
+    functions = {
+        "rule_id": function_decoder.RULE_ID,
+        "rule_sha256": function_decoder.RULE_SHA256,
+        "items": [],
+    }
+    try:
+        functions["items"] = function_decoder.decode_functions(data)
+    except Exception as error:
+        # R-code is untrusted; decoder failure must not prevent structural inspection.
+        functions.update(status="refused", reason=str(error))
     report = {
         "result_class": "metadata",
         "claim": "Structural procedure-name extraction only; procedure bodies are not recovered.",
@@ -87,6 +98,7 @@ def build_inspection_report(
         "procedure_records": procedure_records,
         "procedure_code_links": procedure_code_links,
         "segments": segments_data,
+        "functions": functions,
     }
     decode_result = decode_assign_literals(data)
     if decode_result.program is not None:
