@@ -6,9 +6,11 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
-- Etapa 14: pesquisa sintética registra candidatos de quadros de 32 bytes e
-  ocorrências TXS, sem associação comprovada a funções ou admissão de decoder.
-  Regra de corpos e holdout continuam pendentes; ver histórico.
+- Etapas 13–16: decoder de FUNCTION para OpenEdge 12.2, perfil normal, com
+  geração `.p` CP850 e comparação comportamental limitada em quatro pares do
+  corpus. Gate do PRD para descompilação funcional atingido somente no
+  subconjunto testado; produto continua reconstrutor parcial. Evidências,
+  holdouts, ressalvas e hashes em `docs/progresso-historico.md`.
 - Etapa 13b: ferramentas de pesquisa mapeiam cobertura byte a byte e decodificam
   uma tabela candidata de cabeçalho sem admitir novos segmentos. Não foram
   identificados limites de corpos de funções nem executado holdout de regra de
@@ -24,11 +26,13 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   de programa inteiro está bloqueada por indicadores lexicais de banco/include;
   triagem de dependências é conservadora, não prova dependência real. Detalhes em
   `docs/progresso-historico.md`, entrada de 2026-11-11.
-- Produto atual: inspetor estrutural de R-code com recuperação textual documental em `.p` CP850.
-- Descompilação funcional **geral** não demonstrada. Existe uma reconstrução funcional
+- Produto atual: inspetor estrutural, recuperação documental em `.p` CP850 e
+  reconstrutor parcial das famílias controladas ASSIGN e FUNCTION.
+- Descompilação funcional **geral** não demonstrada. Existe reconstrução funcional
   restrita a uma família controlada (`ASSIGN variável = literal.`, ver
   `docs/progresso-historico.md`, entrada "stage/4-min-reconstruction — D: reconstrução
-  mínima"): decodificada só do `.r` e recompilada byte a byte nos ranges verificados.
+  mínima"): decodificada só do `.r` e recompilada byte a byte nos ranges verificados;
+  e ao subconjunto FUNCTION descrito em §3.
   O produto segue inspetor/reconstrutor parcial.
 - Integração: `dev` (merge mais recente: PR #67, `stage/8-openedge-validation`).
   `main` só é promovido após o gate da Fase 1.
@@ -128,8 +132,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   entrada, 4 status não-compilados, identidade incompleta, sha256 divergente, recusa).
   Suíte: `Ran 415 tests` / `OK (skipped=1)`, `compileall` e `git diff --check` exit 0.
  - Limites declarados do T12: o `result_class` do topo do relatório (`report.py:72`, sempre
-  `metadata`) não é tocado; nenhum compilador OpenEdge real foi executado, então nenhum
-  artefato do projeto é hoje `compilation-validated`. O vínculo por sha256 compara o texto
+  `metadata`) não é tocado; até aquele T12 nenhum compilador OpenEdge real havia sido
+  executado nesse marco. O vínculo por sha256 compara o texto
   em memória, não os bytes do `.p` em disco: se o gravador aplicar fim de linha diferente do
   texto do relatório, a promoção é negada (falha conservadora, nunca falso positivo).
 - T13: correção coberta por 3 testes; suíte `Ran 423 tests` / `OK (skipped=1)`;
@@ -144,8 +148,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   `gate-n1-single` (`unknown`) era esperada pelo plano, que prevê `identical` no
   perfil `min-size`. Os 12 controles e `referencias/matador.r` foram recusados.
   Detalhes e hashes no histórico. Validação restrita à família `ASSIGN variável =
-  literal.` em artefatos do experimento controlado com OpenEdge 12.2. O gate do PRD
-  não foi atingido: não há corpus independente nem comportamento validado.
+  literal.` em artefatos do experimento controlado com OpenEdge 12.2. Naquele marco,
+  o gate do PRD ainda não havia sido atingido; ver atualização das Etapas 13–16 acima.
 - Limites/lacunas vivas: opcode, IR, limites de instrução e `.p` funcional geral continuam
   bloqueados; cobertura completa dos segmentos textuais de um perfil
   OpenEdge 12.2 e recuperação de comandos/expressões/fluxo ainda não provadas.
@@ -257,33 +261,42 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       source path e `PROPATH` iguais por par, hashes de fonte distintos e CWDs
       de processo isolados/registrados.
 
-## 3. O que ainda NÃO está provado
+## 3. Provas restritas e o que ainda NÃO está provado
 
-- [ ] Identidade, limites e descritores de corpos de funções; os campos da
-      tabela candidata permanecem hipóteses estruturais, não ranges admitidos.
-- [ ] Limites e formato de uma instrução R-code.
-- [ ] Opcode de ASSIGN e ligação semântica dos operandos.
+- [x] No subconjunto testado de OpenEdge 12.2 normal: limites e formato dos
+      registros de instrução, decoder por perfil, representação intermediária
+      mínima, emissão `.p` a partir do `.r` e recompilação com comportamento
+      comparado em corpus independente (`dvbb01`, `dvcs05b`, `dvcs05c`,
+      `dvpd01t`). O gate do PRD é atingido para esse subconjunto, não para o
+      programa inteiro: FUNCTION com RETURN, IF [ELSE], ASSIGN e expressões
+      `+ - * /`, comparações, AND, OR, NOT, TRIM e SUBSTRING, com constantes
+      INTEGER, CHARACTER, LOGICAL e `?`, sujeitos às restrições do decoder.
+      Isso não é prova exaustiva de cada combinação ou de cada opcode.
+- [ ] Identidade e limites gerais de corpos de funções e seus descritores;
+      a tabela candidata não é admitida como mapa geral de ranges.
+- [ ] Limites e formato gerais de instruções, e opcode/operandos de ASSIGN
+      fora das famílias controladas.
 - [ ] Candidato segmentar de `REPEAT loop` em `directory:1`; ainda sem
       identificação de opcode, limite ou operandos.
 - [ ] Recuperação de corpos de procedures.
-- [ ] Decoder de instruções por perfil validado.
-- [ ] AST/IR e reconstrução de fluxo.
-- [ ] Geração de .p a partir de lógica recuperada do .r; a saída atual é somente
-      documental e não representa essa etapa.
-- [ ] Primeiro .p reconstruído recompilável e comportamento verificado.
+- [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.
+- [ ] Recuperação geral de procedures, bloco principal, banco/FOR EACH,
+      DO/CASE/laços, DECIMAL e perfil MIN-SIZE para FUNCTION. As 15 funções
+      recusadas no corpus permanecem não recuperadas.
 
-Estado oficial: inconclusive; opcode: not_identified. Fase 0 encerrada como
-`inspector/partial reconstructor`; decoder gate continua bloqueado.
+O resultado legado `inconclusive; opcode: not_identified` refere-se à pesquisa
+geral anterior, não invalida o subconjunto FUNCTION acima. Fase 0 encerrada como
+`inspector/partial reconstructor`; o gate geral de decoder continua bloqueado.
 Etapa 2 (2026-11-09): regra de layout para N `ASSIGN var = literal` seguidos
 (pilha de frames de 32 bytes, literal int32) validada em holdout nos dois perfis
 (rodada 3), com ressalvas registradas, e o alvo (variável) de cada statement
-localizado e validado em holdout (etapa B). Isso ainda não é decoder: não há
-fronteira de instrução/opcode nem `.p` gerado, então o estado oficial não muda.
+localizado e validado em holdout (etapa B). Essa observação histórica isolada
+não constituía decoder nem geração `.p` naquele momento.
 
 Subgate legado de shape: aberto para `REPEAT loop` no perfil OpenEdge 12.2.
 Validação v2 estrita inicial: fechada por divergência de âncora; holdout v8
 corrigido reabriu subgate de shape.
-Gate de decoder/IR: bloqueado até prova de limite de instrução e operandos.
+Gate geral de decoder/IR: ainda bloqueado fora dos subconjuntos comprovados.
 
 280/280 mede completude do experimento, não percentual de código recuperado.
 Holdout de armazenamento/referências não equivale a holdout de opcode.
@@ -324,9 +337,10 @@ Contagem compacta, limites, truncamentos, proveniência, scanner fixed legado,
 política de candidatos, fallback post-`EXT` e documentação de campos
 desconhecidos concluídos nesta sessão.
 
-## 5. Próximo marco: provar ASSIGN
+## 5. Plano histórico de prova de ASSIGN
 
-Executar em fatias pequenas, verificáveis.
+Registro histórico das etapas de pesquisa; não representa o estado atual do
+subconjunto FUNCTION (ver §1 e §3).
 
 ### A. Reanálise dos artefatos retidos
 
@@ -417,7 +431,8 @@ Aceite: primeiro .r → .p funcional, sem consultar fonte-oráculo na geração.
 - [ ] Procedures complexas, parâmetros e chamadas.
 - [ ] Tabelas, buffers, queries e dependências de banco/includes/PROPATH.
 - [ ] Reconstrução de elementos GUI quando viável.
-- [ ] Validação contra pares independentes do corpus.
+- [ ] Validação contra pares independentes do corpus: parcial, seis funções em
+  quatro pares e vetores limitados; restante não validado.
 - [ ] Integração da reconstrução e compilação opcional no desktop: parcialmente atendida;
   GUI verificada apenas offscreen e compilação apenas com simulador.
 - [ ] Visualização avançada e navegação de offsets.
@@ -431,7 +446,8 @@ Aceite: primeiro .r → .p funcional, sem consultar fonte-oráculo na geração.
 Fases:
 0: evidência estrutural avançada; semântica ainda em investigação.
 1: desktop metadata-only implementado; homologação limpa pendente.
-2: reconstrução funcional bloqueada pela prova de opcode.
+2: reconstrução funcional restrita às famílias comprovadas; ampliação bloqueada
+   pela prova de instruções/operandos fora delas.
 3: ampliação pendente.
 4: produção/homologação pendente.
 

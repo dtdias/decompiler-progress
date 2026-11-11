@@ -1008,3 +1008,54 @@ Resultado: gate da Etapa 10 passa conforme o plano congelado. Limites: a classe
 validada só se aplica à família `ASSIGN var = literal.` nos artefatos do experimento
 controlado com OpenEdge 12.2. O gate do PRD para descompilação funcional não foi
 atingido: não há corpus independente nem comportamento validado.
+
+## 2026-11-11 — stage/16-function-decoder — Etapas 13–16: decoder de FUNCTION e gate do PRD no subconjunto
+
+O decoder `function-decoder-v2` porta a regra de pesquisa para o produto, com
+checagens de limites, e o relatório registra resultados, recusas e offsets.
+A reconstrução emite funções decodificadas a partir apenas do `.r`, em `.p`
+CP850, mantendo o restante documental. As fontes pareadas servem exclusivamente
+como oráculos de validação. Commits: `69f97e5`, `8ded8db` e `a44a235`.
+
+Evidências externas, sob `%USERPROFILE%\Documents\progress-r-evidence` (SHA-256):
+
+| Artefato | SHA-256 |
+|---|---|
+| `expr-15/spec-v1.json` | `775af4a17719227965a4e4f4832390e92f870e63b1d6a851584fb136f4d7b6ec` |
+| `expr-15/index.json` | `ea5473008018b637113e67604cbdb18e34d2cfaf31352eb2d7bddc5fbbe7a2b6` |
+| `expr-15/decode-rule-v1.py` | `7d4602e2742e9fa5e4f63e4a06da5b42ba87c97273f9b16bb2b10e1baf1aaf9b` |
+| `holdout-16/index.json` | `eee93bcba4dc89a55332813778b7b031a73ae78e4836bed6ee2e731e14412ca5` |
+| `expr-15/decode-rule-v2.py` | `43abf5db801de30da7553a8bb42ea10f0f7d49b73af28d2cce968081572027f9` |
+| `holdout-17/index.json` | `7ea849a442eb6583d985a01f9c9c565a7b94c084040169fe7f6b2b4c6fb3d452` |
+| `gate-20261111/gate-summary.json` | `8c4b90cbea8fa500cce94849c0a937b5c705773d5c0a2aa2e19139ea0b996679` |
+| `gate-product-20261111/gate-summary.json` | `eaa83c23ca0e8354c7c986d4be7deee8da80f64d000bb7961983bdd73dff7d24` |
+
+A v1 foi **reprovada** no holdout-16 por falsas aceitações de `IF … THEN DO:`
+e `MESSAGE`; o índice também inclui compilações sem `.r`, não resultados de
+sucesso uniformes. A v2 foi congelada antes do holdout-17. Na avaliação dos 11
+casos: quatro saídas idênticas, duas consideradas equivalentes apesar de nomes
+de locais sintetizados/ordem, cinco recusas corretas e zero falsas aceitações.
+**O critério de equivalência não foi escrito antes do holdout**; as duas
+equivalências são avaliação posterior, não um critério pré-registrado.
+
+O gate de pesquisa registrou quatro compilações e 40/40 chamadas SAME. O gate
+do produto registrou quatro arquivos com funções decodificadas, seis funções
+decodificadas, 15 recusadas, quatro compilações bem-sucedidas, 94 SAME e zero
+DIFF. Os quatro pares de corpus independente foram `dvbb01`, `dvcs05b`,
+`dvcs05c` e `dvpd01t`. Os vetores são limitados a 64 chamadas por função e o
+harness compara resultados convertidos a texto: isso não prova equivalência
+geral. Executaram-se apenas drivers de compilação e harnesses gerados em batch,
+sem executar os `.r` de entrada; o harness contém corpos dos oráculos e não é
+uma sandbox de segurança. Os oráculos usados foram inspecionados para a execução.
+
+O gate do PRD para **descompilação funcional** foi atingido somente para o
+subconjunto testado de FUNCTION em OpenEdge 12.2 normal: RETURN, IF [ELSE],
+ASSIGN e expressões com `+ - * /`, comparações, AND/OR/NOT, TRIM, SUBSTRING e
+constantes INTEGER/CHARACTER/LOGICAL/`?`, conforme as restrições do decoder.
+Limites de instrução, decoder, representação intermediária mínima e geração `.p`
+são evidenciados nesse escopo, não em todas as combinações possíveis. A
+compilação dos `.p` parciais e as comparações dos vetores não comprovam o
+comportamento do programa inteiro. Procedures, bloco principal, DB/FOR EACH,
+DO/CASE/laços, DECIMAL, MIN-SIZE e as 15 funções recusadas permanecem fora do
+escopo comprovado. O produto continua um **reconstrutor parcial**, não um
+descompilador geral.
