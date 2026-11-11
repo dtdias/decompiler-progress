@@ -98,6 +98,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         data = bytearray(512)
         data[0x50:0x54] = (256).to_bytes(4, "little")
         rcode = RCode(bytes(data))
+        rcode.sB = 256
         o = rcode.pool
         data[o + 1] = 0
         data[o + 2] = 0x25
@@ -113,6 +114,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         data = bytearray(512)
         data[0x50:0x54] = (256).to_bytes(4, "little")
         rcode = RCode(bytes(data))
+        rcode.sB = 256
         rcode.callees = ["callee"]
         o = rcode.pool
         data[o + 1] = 3
@@ -128,6 +130,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         rcode = RCode.__new__(RCode)
         data = bytearray(64)
         data[10] = 0x22
+        data[14:16] = (24).to_bytes(2, "little")
         data[24:26] = (8).to_bytes(2, "little")
         rcode.d = bytes(data)
         rcode.pool, rcode.sB, rcode._frame = 0, 64, 7
@@ -177,6 +180,29 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         rcode.stmt_base, rcode._fname = 0, "F"
         with self.assertRaisesRegex(Refused, "block frame signature"):
             rcode._block(0, 0)
+
+    def test_expression_node_must_fit_pool(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(128)
+        data[46:48] = (20).to_bytes(2, "little")
+        rcode.d, rcode.pool, rcode.sB = bytes(data), 32, 24
+        for offset in (31, 40, 54):
+            with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "node outside pool"):
+                rcode.expr(offset, {})
+
+    def test_assign_target_type_must_match_parameter_and_local(self):
+        rcode = RCode.__new__(RCode)
+        rcode._names, rcode._locals, rcode._param_types = {2: "p", 3: "lv3"}, {3: 4}, {2: 4}
+        for slot in (2, 3):
+            with self.subTest(slot=slot), self.assertRaisesRegex(Refused, "target type mismatch"):
+                rcode._target(slot, 1)
+
+    def test_statement_offsets_reject_duplicates_and_reverse_order(self):
+        rcode = RCode.__new__(RCode)
+        rcode._statement_offsets = [20]
+        for offset in (20, 19):
+            with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "not strictly increasing"):
+                rcode._stmt(offset, 0)
 
 
 @unittest.skipUnless(os.environ.get("PROGRESS_R_EVIDENCE_GATE") == "1", "set PROGRESS_R_EVIDENCE_GATE=1 to read external evidence")

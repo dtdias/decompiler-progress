@@ -29,6 +29,8 @@ class BehaviourClassificationTests(unittest.TestCase):
 
     def test_equal_errors_are_same_error(self):
         self.assertEqual("SAME-ERROR", classify_results("ERR:78", "ERR:78"))
+        self.assertEqual("SAME-ERROR", classify_results("TIMEOUT", "TIMEOUT"))
+        self.assertEqual("DIFF", classify_results("TIMEOUT", "42"))
         self.assertEqual("DIFF", classify_results("ERR:78", "ERR:79"))
         self.assertEqual("DIFF", classify_results("ERR:not-a-number", "ERR:not-a-number"))
 
@@ -127,8 +129,8 @@ class ParameterVectorTests(unittest.TestCase):
         self.assertEqual(64, len(parameter_vectors(["INTEGER"] * 8)))
 
     def test_single_parameter_vectors_include_required_values(self):
-        self.assertEqual([(x,) for x in ("0", "1", "-1", "255", "65535", "2147483647", "?")], parameter_vectors(["INTEGER"]))
-        self.assertEqual([(x,) for x in ("?", '""', '"  abc  "', '"x"', '"?"', '" a b "')], parameter_vectors(["CHARACTER"]))
+        self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?")], parameter_vectors(["INTEGER"]))
+        self.assertEqual([(x,) for x in ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?")], parameter_vectors(["CHARACTER"]))
         self.assertEqual([(x,) for x in ("TRUE", "FALSE", "?")], parameter_vectors(["LOGICAL"]))
 
     def test_decimal_and_date_vectors_are_deterministic(self):
@@ -167,6 +169,8 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(len(vectors), harness.count("CATCH eR AS Progress.Lang.Error"))
         self.assertEqual(len(vectors), harness.count("CATCH eO AS Progress.Lang.Error"))
         self.assertIn("END-OF-HARNESS", harness)
+        self.assertEqual(2 * len(vectors), harness.count("DO STOP-AFTER 3 ON STOP UNDO, LEAVE:"))
+        self.assertEqual(2 * len(vectors), harness.count('= "TIMEOUT".'))
         self.assertNotEqual([], vectors)
         self.assertLessEqual(len(vectors), 64)
 
