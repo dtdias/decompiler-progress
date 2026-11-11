@@ -6,6 +6,9 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 14: pesquisa sintética registra candidatos de quadros de 32 bytes e
+  ocorrências TXS, sem associação comprovada a funções ou admissão de decoder.
+  Regra de corpos e holdout continuam pendentes; ver histórico.
 - Etapa 13b: ferramentas de pesquisa mapeiam cobertura byte a byte e decodificam
   uma tabela candidata de cabeçalho sem admitir novos segmentos. Não foram
   identificados limites de corpos de funções nem executado holdout de regra de
