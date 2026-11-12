@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
   <img src="https://img.shields.io/badge/release-v0.1.0%20pre--release-f59e0b" alt="v0.1.0 pre-release" />
-  <img src="https://img.shields.io/badge/tests-520%20passing-047857" alt="520 tests passing" />
+  <img src="https://img.shields.io/badge/tests-531%20passing-047857" alt="531 tests passing" />
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ flowchart LR
   C --> D[JSON report<br/>with provenance]
   C --> E[Documentary .p<br/>CP850]
   C --> F{Function in the<br/>proven domain?}
-  F -- yes --> G[Decoder v6<br/>reconstructed ABL]
+  F -- yes --> G[Decoder v7<br/>reconstructed ABL]
   F -- no --> H[Explicit refusal<br/>with reason]
   G --> I[Compile with OpenEdge<br/>optional]
 ```
@@ -74,11 +74,12 @@ flowchart LR
 
 ## Functional reconstruction
 
-Function decoder **v6** (OpenEdge 12.2, normal profile). Each rule was derived on our own synthetic programs, frozen by hash, and only then evaluated on independent sets.
+Function decoder **v7** (OpenEdge 12.2, normal profile). Each rule was derived on our own synthetic programs, frozen by hash, and only then evaluated on independent sets.
 
 **Supported:**
 
-- `RETURN`, `IF … THEN … ELSE` (including `DO` blocks), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`.
+- `RETURN`, `IF … THEN … ELSE` (including `DO` blocks), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`, `REPEAT`, `REPEAT WHILE`, and `REPEAT v = a TO b [BY s]` with default handlers.
+- `CASE` with `WHEN`, `OR WHEN` and `OTHERWISE`, including `DO` branches and nested `CASE`.
 - `LEAVE` and `NEXT`, including labels.
 - Single and multiple `ASSIGN`.
 - Arithmetic, comparison and logical expressions, including `MODULO`.
@@ -92,12 +93,12 @@ Function decoder **v6** (OpenEdge 12.2, normal profile). Each rule was derived o
 
 | Set | Result |
 | --- | --- |
-| Independent corpus | 19 functions reconstructed from the `.r` alone, compiled with OpenEdge 12.2: **418/418 calls identical** to the original source, 0 differences; +1 decoded function without `.p` oracle, unvalidated; 1 function with `FIND` refused |
-| Pre-frozen v6 holdout | 301/301 identical calls, 6 correct refusals, 0 false acceptances |
+| Independent corpus | 19 functions reconstructed from the `.r` alone, compiled with OpenEdge 12.2: **578/578 calls identical** to the original source, 0 differences; +1 function without `.p` oracle, unvalidated; 1 function refused |
+| Pre-frozen v7 holdout | 309/309 identical calls, 7 correct refusals, 0 false acceptances |
 
 ```mermaid
 flowchart LR
-  R[Input .r] --> D[Decoder v6]
+  R[Input .r] --> D[Decoder v7]
   D --> P[Reconstructed ABL]
   O[Original .p<br/>oracle only] --> H
   P --> H[Generated harness<br/>OpenEdge batch]
@@ -115,7 +116,7 @@ flowchart TD
   U[CLI / PySide6 desktop] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>bounded reading]
   S --> P[procedure_records + procedure_targets<br/>structure]
-  S --> F[function_decoder<br/>decoder v6]
+  S --> F[function_decoder<br/>decoder v7]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>CP850 .p]
   S --> R[report<br/>JSON with provenance]
@@ -185,7 +186,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Current suite: 520 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
+Current suite: 531 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -206,7 +207,8 @@ Current suite: 520 tests. Tests that need local evidence or a real OpenEdge are 
 
 ## Scope notes
 
-- Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), `REPEAT`, `CASE`, global/shared variables, `EXTENT`, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
+- Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), explicit `ON ERROR`, `ON ENDKEY` and `ON STOP` handlers, `TRANSACTION`, single-line `DO` blocks, global/shared variables, `EXTENT`, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
+- v0.1.0 has a known incorrect translation of `IF … THEN DO` blocks without `ELSE` containing 3 or more statements; fixed in current code (decoder v7).
 - Behaviour equivalence is shown only for the tested input vectors.
 - The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.0 is a pre-release.
 
