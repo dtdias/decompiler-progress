@@ -121,15 +121,23 @@ class ParameterVectorTests(unittest.TestCase):
     def test_supported_parameter_types_have_deterministic_values(self):
         vectors = parameter_vectors(["INTEGER", "CHARACTER", "LOGICAL"])
         self.assertTrue(vectors)
-        self.assertLessEqual(len(vectors), 64)
+        self.assertLessEqual(len(vectors), 96)
         self.assertTrue(all(len(vector) == 3 for vector in vectors))
         self.assertTrue(all(isinstance(value, str) for vector in vectors for value in vector))
 
     def test_vector_count_is_capped_at_64(self):
-        self.assertEqual(64, len(parameter_vectors(["INTEGER"] * 8)))
+        self.assertEqual(96, len(parameter_vectors(["INTEGER"] * 8)))
+
+    def test_large_vector_set_is_spaced_as_research(self):
+        from itertools import product
+        axis = [x[0] for x in parameter_vectors(["INTEGER"])]
+        allc = list(product(axis, repeat=3))
+        vectors = parameter_vectors(["INTEGER"] * 3)
+        self.assertEqual(96, len(vectors))
+        self.assertEqual([allc[(k * len(allc)) // 96] for k in range(96)], vectors)
 
     def test_single_parameter_vectors_include_required_values(self):
-        self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?")], parameter_vectors(["INTEGER"]))
+        self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6")], parameter_vectors(["INTEGER"]))
         self.assertEqual([(x,) for x in ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?")], parameter_vectors(["CHARACTER"]))
         self.assertEqual([(x,) for x in ("TRUE", "FALSE", "?")], parameter_vectors(["LOGICAL"]))
 
@@ -164,6 +172,27 @@ class OracleExtractionTests(unittest.TestCase):
 
 
 class HarnessTests(unittest.TestCase):
+    def test_harness_unreachable_warning_is_retained(self):
+        from progress_decompiler.function_gate import _compiler_warnings
+        warning = "Statement will not be reached. (15090)"
+        self.assertEqual([warning], _compiler_warnings("", warning + "\nother"))
+
+    def test_length_framed_results_preserve_chr1_pipes_and_newlines(self):
+        from progress_decompiler.function_gate import parse_harness_bytes
+        messages = {(0, "REC"): [], (0, "ORA"): []}
+        for newline in (b"\n", b"\r\n"):
+            rec, ora = "a\x01|b\r\nc", "a\x01|b\r\nc"
+            data = (b"@@F|0|" + str(len(rec)).encode() + b"|" + rec.encode("cp850") + b"|" +
+                    str(len(ora)).encode() + b"|" + ora.encode("cp850") + newline + b"END-OF-HARNESS" + newline)
+            calls = parse_harness_bytes(data, [()], messages, "F")
+            self.assertEqual(rec, calls[0]["value_rec"])
+            self.assertEqual("SAME", calls[0]["status"])
+
+    def test_length_framed_results_report_truncated_position(self):
+        from progress_decompiler.function_gate import parse_harness_bytes
+        with self.assertRaisesRegex(ValueError, "truncated result value at position"):
+            parse_harness_bytes(b"@@F|0|5|ab", [()], {(0, "REC"): [], (0, "ORA"): []}, "F")
+
     def test_oracle_original_forward_filtered_to_reachable_functions(self):
         f = "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION."
         helper = "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION."
@@ -189,7 +218,7 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("FUNCTION Rec_F RETURNS INTEGER () FORWARD.", harness)
         self.assertIn("FUNCTION Rec_Helper RETURNS INTEGER () FORWARD.", harness)
         self.assertNotIn("FUNCTION Ora_F RETURNS INTEGER () FORWARD.", harness)
-        self.assertIn('CHR(1) vR CHR(1) vO SKIP.', harness)
+        self.assertIn('STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".', harness)
 
     def test_harness_rows_reject_wrong_field_count(self):
         with self.assertRaisesRegex(ValueError, "invalid harness output"):
@@ -245,7 +274,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(2 * len(vectors), harness.count("DO STOP-AFTER 3 ON STOP UNDO, LEAVE:"))
         self.assertEqual(2 * len(vectors), harness.count('= "TIMEOUT".'))
         self.assertNotEqual([], vectors)
-        self.assertLessEqual(len(vectors), 64)
+        self.assertLessEqual(len(vectors), 96)
 
     def test_renames_declarations_and_calls_but_not_strings(self):
         reconstructed = 'FUNCTION ColorBGR RETURNS INTEGER (): RETURN Helper(ColorBGR()). END FUNCTION. /* "ColorBGR" */'
@@ -345,7 +374,7 @@ class HarnessTests(unittest.TestCase):
                 result_name, message_name = args[args.index("-param") + 1].split("|")
                 harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
                 name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
-                Path(result_name).write_bytes((name + "\x010\x011\x011\nEND-OF-HARNESS\n").encode("cp850"))
+                Path(result_name).write_bytes((f"@@{name}|0|1|1|1|1\nEND-OF-HARNESS\n").encode("cp850"))
                 Path(message_name).write_text(f"CALL|{name}|0|REC\nCALL|{name}|0|ORA\n", encoding="cp850")
                 return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
 
@@ -410,7 +439,19 @@ class FunctionGateDecisionTests(unittest.TestCase):
             harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
             name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
             vectors = len(re.findall(r"CALL\|" + re.escape(name) + r"\|\d+\|REC", harness_text))
-            Path(result_name).write_text("\n".join(rows_factory(vectors)) + "\n", encoding="cp850")
+            rows = rows_factory(vectors)
+            framed = []
+            for row in rows:
+                if row == "END-OF-HARNESS":
+                    framed.append(row)
+                    continue
+                parts = row.split("\x01")
+                if len(parts) != 4:
+                    framed.append("invalid")
+                    continue
+                name, index, rec, ora = parts
+                framed.append(f"@@{name}|{index}|{len(rec)}|{rec}|{len(ora)}|{ora}")
+            Path(result_name).write_bytes(("\n".join(framed) + "\n").encode("cp850"))
             Path(message_name).write_text("\n".join(messages_factory(name, vectors)) + "\n", encoding="cp850")
             return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
 
@@ -464,7 +505,7 @@ class FunctionGateDecisionTests(unittest.TestCase):
                 lambda name, count: self._messages(name, count, "", ""))
             function = result["files"][0]["functions"][0]
             self.assertEqual("run-failed", function["behaviour"])
-            self.assertIn("invalid harness output", function["reason"])
+            self.assertIn("position", function["reason"])
 
     def test_timeout_is_run_failed_and_stops_when_requested(self):
         from progress_decompiler.function_gate import run_function_gate
