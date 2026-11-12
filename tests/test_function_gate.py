@@ -140,7 +140,7 @@ class ParameterVectorTests(unittest.TestCase):
 
     def test_single_parameter_vectors_include_required_values(self):
         self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6")], parameter_vectors(["INTEGER"]))
-        self.assertEqual([(x,) for x in ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?")], parameter_vectors(["CHARACTER"]))
+        self.assertEqual([(x,) for x in ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?", '"' + 'a' * 40 + '"', '"' + 'b c' * 40 + '"', '"' + 'z' * 260 + '"')], parameter_vectors(["CHARACTER"]))
         self.assertEqual([(x,) for x in ("TRUE", "FALSE", "?")], parameter_vectors(["LOGICAL"]))
 
     def test_decimal_and_date_vectors_are_deterministic(self):
@@ -176,6 +176,127 @@ class OracleExtractionTests(unittest.TestCase):
         source = "PROCEDURE P: RETURN. END PROCEDURE."
         self.assertEqual(source, extract_oracle_procedure(source, "P"))
         self.assertIsNone(extract_oracle_procedure(source + "\n" + source, "P"))
+
+    def test_procedure_extraction_ignores_nested_comments_and_strings(self):
+        source = "/* PROCEDURE P: END PROCEDURE. /* nested */ */\nPROCEDURE P PRIVATE: MESSAGE 'END PROCEDURE.'. // END PROCEDURE.\nEND PROCEDURE."
+        self.assertEqual("PROCEDURE P PRIVATE: MESSAGE 'END PROCEDURE.'. // END PROCEDURE.\nEND PROCEDURE.", extract_oracle_procedure(source, "P"))
+
+    def test_procedure_extraction_captures_lowercase_header_and_nested_blocks_only(self):
+        source = """   procedure calcula-linhas.
+DEFINE INPUT PARAMETER ip-prod AS INTEGER LIKE tt-item.desc-prod.
+def output parameter op-linha AS INTEGER LIKE tt-item.nr-lin-descricao.
+DO:
+  ASSIGN op-linha = ip-prod.
+END.
+END.
+MESSAGE 'main'.
+"""
+        result = extract_oracle_procedure(source, "CALCULA-LINHAS")
+        self.assertIsNotNone(result)
+        self.assertTrue(result.startswith("procedure calcula-linhas."))
+        self.assertIn("tt-item.nr-lin-descricao.", result)
+        self.assertTrue(result.rstrip().endswith("END."))
+        self.assertNotIn("MESSAGE 'main'.", result)
+
+    def test_procedure_extraction_rejects_nested_routines_and_unbalanced_body(self):
+        self.assertIsNone(extract_oracle_procedure("PROCEDURE P: PROCEDURE Q: END PROCEDURE. END PROCEDURE.", "P"))
+        self.assertIsNone(extract_oracle_procedure("PROCEDURE P: MESSAGE 'x'.", "P"))
+
+    def test_procedure_extraction_ignores_keyword_lookalikes_and_attributes(self):
+        source = '''PROCEDURE P:
+  x = obj:END.
+  x = x:DO.
+  x = end-date + do-it + my-procedure.
+  MESSAGE "END.".
+  /* /* END. */ */
+  DO WHILE h:VALID:
+    CASE x:
+      WHEN 1 THEN DO:
+        x = 2.
+      END.
+    END CASE.
+  END.
+  x = 3.
+END PROCEDURE.
+MESSAGE "after".
+'''
+        result = extract_oracle_procedure(source, "P")
+        self.assertIsNotNone(result)
+        self.assertTrue(result.endswith("END PROCEDURE."))
+        self.assertNotIn('MESSAGE "after".', result)
+        self.assertIn("x = obj:END.", result)
+        self.assertIn("x = x:DO.", result)
+
+    def test_procedure_extraction_does_not_treat_attribute_end_as_boundary(self):
+        source = "PROCEDURE P: x = obj:END. x = 2. END PROCEDURE."
+        self.assertEqual(source, extract_oracle_procedure(source, "P"))
+
+    def test_procedure_command_parser_handles_attribute_colons_and_nested_blocks(self):
+        source = '''PROCEDURE P PRIVATE:
+  DO WHILE tt.flag:
+    IF a.b = 1 THEN DO:
+      x = 1.5.
+    END.
+    FOR EACH tt WHERE tt.x = 1:
+      REPEAT WHILE i < 1.5:
+        x = obj:END.
+      END.
+    END.
+    CASE tt.k:
+      WHEN 1 THEN DO:
+        MESSAGE "END.".
+      END.
+    END CASE.
+  END.
+  bloco:
+  DO:
+    x = 2.
+  END.
+END.
+MESSAGE "main".
+'''
+        result = extract_oracle_procedure(source, "P")
+        self.assertEqual(source[:source.index('MESSAGE "main".')].rstrip(), result)
+
+    def test_procedure_command_parser_refuses_ambiguous_colon_and_unbalanced_end_case(self):
+        self.assertIsNone(extract_oracle_procedure("PROCEDURE P: WHEN 1 THEN: x = 1. END.", "P"))
+        self.assertIsNone(extract_oracle_procedure("PROCEDURE P: END CASE. x = 1.", "P"))
+
+    def test_procedure_command_parser_rejects_nested_routines_with_either_terminator(self):
+        nested = (
+            "PROCEDURE Q.",
+            "PROCEDURE Q:",
+            "FUNCTION f RETURNS INTEGER.",
+            "FUNCTION f RETURNS INTEGER FORWARD.",
+        )
+        for declaration in nested:
+            source = f"PROCEDURE P: {declaration} x = 1. END. x = 2. END PROCEDURE."
+            with self.subTest(declaration=declaration):
+                self.assertIsNone(extract_oracle_procedure(source, "P"))
+
+    def test_procedure_command_parser_does_not_reject_routine_word_lookalikes(self):
+        source = "PROCEDURE P: RUN proc-x. x = my-procedure. obj:PROCEDURE. END PROCEDURE."
+        self.assertEqual(source, extract_oracle_procedure(source, "P"))
+
+    def test_like_adaptation_does_not_consume_declaration_period(self):
+        from progress_decompiler.function_gate import adapt_oracle_procedure
+        source = "PROCEDURE P: DEFINE OUTPUT PARAMETER r LIKE tt.field. END PROCEDURE."
+        adapted, names = adapt_oracle_procedure(source, "P", [{"name": "r", "type": 4}])
+        self.assertEqual(["P.r"], names)
+        self.assertIn("r AS INTEGER.", adapted)
+
+    def test_parameter_vectors_cover_long_character_literals(self):
+        values = [v[0] for v in parameter_vectors(["CHARACTER"])]
+        self.assertIn('"' + 'a' * 40 + '"', values)
+        self.assertIn('"' + 'b c' * 40 + '"', values)
+        self.assertIn('"' + 'z' * 260 + '"', values)
+
+    def test_parameterless_procedure_harness_uses_run_without_parentheses(self):
+        source = "PROCEDURE P: RETURN. END PROCEDURE."
+        harness, vectors = build_program_harness("P", "PROCEDURE", [source], [source], [], oracle_source=source)
+        self.assertEqual([()], vectors)
+        self.assertIn("RUN Rec_P.", harness)
+        self.assertNotIn("RUN Rec_P ().", harness)
 
     def test_matches_procedure_oracle_from_unique_same_basename_w_source(self):
         from progress_decompiler.function_gate import _select_oracle_path
