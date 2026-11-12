@@ -61,6 +61,27 @@ class FunctionReconstructionTests(unittest.TestCase):
         self.assertEqual(2, result.metadata["functions_decoded"])
         self.assertEqual("partial-non-compilable", result.metadata["result_class"])
 
+    def test_procedures_follow_functions_with_code_base_provenance(self):
+        report = {
+            "functions": {"rule_id": "function-decoder-v8", "rule_sha256": "f" * 64, "items": [
+                {"name": "F", "status": "decoded", "block_offset": 10,
+                 "abl": "FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION."},
+            ]},
+            "procedure_reconstruction": {"rule_id": "function-decoder-v8", "rule_sha256": "f" * 64, "items": [
+                {"name": "P", "status": "decoded", "block_offset": 20,
+                 "abl": "PROCEDURE P:\n  DEFINE INPUT PARAMETER x AS INTEGER NO-UNDO.\n  RETURN.\nEND PROCEDURE."},
+                {"name": "Bad", "status": "refused", "reason": "unsupported shape"},
+            ]},
+            "procedures": [{"name": "P", "offset": 3}, {"name": "Bad", "offset": 4}],
+            "r_code_metadata": {"text_evidence": []},
+        }
+        result = build_documentary_reconstruction(report)
+        self.assertLess(result.source.index("FUNCTION F RETURNS"), result.source.index("PROCEDURE P:"))
+        self.assertIn("offset=20 rule=function-decoder-v8 sha256=" + "f" * 64, result.source)
+        self.assertIn("Procedure Bad refused: unsupported shape", result.source)
+        self.assertEqual(1, result.metadata["procedures_decoded"])
+        self.assertIn("Functional reconstruction only for the proven subset", result.metadata["claim"])
+
     def test_refused_function_decode_is_reported_without_breaking_inspection(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
