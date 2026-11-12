@@ -16,12 +16,12 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
-  <img src="https://img.shields.io/badge/release-v0.1.0%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.0" />
-  <img src="https://img.shields.io/badge/testes-506%20OK-047857" alt="506 testes passando" />
+  <img src="https://img.shields.io/badge/release-v0.1.1%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.1" />
+  <img src="https://img.shields.io/badge/testes-531%20OK-047857" alt="531 testes passando" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0">Baixar v0.1.0</a>
+  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1">Baixar v0.1.1</a>
   &nbsp;·&nbsp;
   <a href="#início-rápido">Início rápido</a>
   &nbsp;·&nbsp;
@@ -57,7 +57,7 @@ flowchart LR
   C --> D[Relatório JSON<br/>com proveniência]
   C --> E[Fonte .p documental<br/>CP850]
   C --> F{Função no<br/>domínio provado?}
-  F -- sim --> G[Decoder v5<br/>ABL reconstruído]
+  F -- sim --> G[Decoder v7<br/>ABL reconstruído]
   F -- não --> H[Recusa explícita<br/>com motivo]
   G --> I[Compilar com OpenEdge<br/>opcional]
 ```
@@ -74,16 +74,18 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder de funções **v5** (OpenEdge 12.2, perfil normal). Cada regra foi derivada em programas sintéticos próprios, congelada por hash e só então avaliada em conjuntos independentes.
+Decoder de funções **v7** (OpenEdge 12.2, perfil normal). Cada regra foi derivada em programas sintéticos próprios, congelada por hash e só então avaliada em conjuntos independentes.
 
 **Suportado:**
 
-- `RETURN`, `IF … THEN … ELSE` (inclusive com blocos `DO`), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`.
+- `RETURN`, `IF … THEN … ELSE` (inclusive com blocos `DO`), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`, `REPEAT`, `REPEAT WHILE` e `REPEAT v = a TO b [BY s]` com handlers padrão.
+- `CASE` com `WHEN`, `OR WHEN` e `OTHERWISE`, incluindo ramos `DO` e `CASE` aninhado.
 - `LEAVE` e `NEXT`, inclusive com rótulos.
 - `ASSIGN` simples e múltiplo.
 - Expressões aritméticas, de comparação e lógicas, incluindo `MODULO`.
-- Builtins `TRIM`, `SUBSTRING`, `CAPS`/`UPPER`, `LC`, `LENGTH`, `INDEX`, `INTEGER`, `STRING`, `REPLACE`.
-- Chamadas entre funções.
+- Builtins `ASC`, `CHR`, `LEFT-TRIM`, `RIGHT-TRIM`, `ABSOLUTE`, `DECIMAL`, `NUM-ENTRIES`, `ENTRY`, `LOOKUP`, `FILL`, `R-INDEX`, `ROUND`, `TRUNCATE`, `MONTH`, `DAY`, `YEAR`, `WEEKDAY`, `TRIM` com dois argumentos, `BEGINS`, `MATCHES`, `TRIM`, `SUBSTRING`, `CAPS`/`UPPER`, `LC`, `LENGTH`, `INDEX`, `INTEGER`, `STRING`, `REPLACE`.
+- Operador unário `-` e atribuições múltiplas em qualquer posição.
+- Chamadas entre funções, inclusive declaradas `FORWARD`.
 - Constantes `INTEGER`, `CHARACTER`, `LOGICAL`, `DECIMAL` e `DATE`, e variáveis locais com `INITIAL`.
 - Verificação de frame: referências fora do frame da função (globais) são recusadas.
 
@@ -91,12 +93,12 @@ Decoder de funções **v5** (OpenEdge 12.2, perfil normal). Cada regra foi deriv
 
 | Conjunto | Resultado |
 | --- | --- |
-| Corpus independente | 16 funções reconstruídas só do `.r`, compiladas com OpenEdge 12.2: **397/397 chamadas idênticas** ao fonte original, 0 diferenças |
-| Holdout sintético (regra congelada antes) | 232/232 chamadas idênticas, 7 recusas corretas, 0 aceitações indevidas |
+| Corpus independente | 19 funções reconstruídas só do `.r`, compiladas com OpenEdge 12.2: **578/578 chamadas idênticas** ao fonte original, 0 diferenças; +1 função sem `.p` oráculo, não validada; 1 função recusada |
+| Holdout v7 pré-congelado | 309/309 chamadas idênticas, 7 recusas corretas, 0 aceitações indevidas |
 
 ```mermaid
 flowchart LR
-  R[.r de entrada] --> D[Decoder v5]
+  R[.r de entrada] --> D[Decoder v7]
   D --> P[ABL reconstruído]
   O[.p original<br/>só oráculo] --> H
   P --> H[Harness gerado<br/>OpenEdge batch]
@@ -114,7 +116,7 @@ flowchart TD
   U[CLI / Desktop PySide6] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>leitura com limites]
   S --> P[procedure_records + procedure_targets<br/>estrutura]
-  S --> F[function_decoder<br/>decoder v5]
+  S --> F[function_decoder<br/>decoder v7]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>.p CP850]
   S --> R[report<br/>JSON com proveniência]
@@ -147,7 +149,7 @@ O código vive em [`src/progress_decompiler/`](src/progress_decompiler/). Perfis
 
 ### Usar o binário
 
-Baixe na [release v0.1.0](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0) o instalador `progress-r-inspector-setup.exe` ou o portátil `progress-r-inspector.exe`. Confira os hashes em `SHA256SUMS.txt`.
+Baixe na [release v0.1.1](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1) o instalador `progress-r-inspector-setup.exe` ou o portátil `progress-r-inspector.exe`. Confira os hashes em `SHA256SUMS.txt`.
 
 ### Rodar do código
 
@@ -170,7 +172,7 @@ Na aplicação desktop, executável e versão do OpenEdge ficam nas configuraç�
 ### Gerar o instalador
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.1
 ```
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
@@ -184,7 +186,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte atual: 506 testes. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte atual: 531 testes. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -205,10 +207,10 @@ Suíte atual: 506 testes. Testes que exigem evidências locais ou OpenEdge real 
 
 ## Notas de escopo
 
-- Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), `REPEAT`, `CASE`, variáveis globais/shared, `EXTENT`, funções `FORWARD`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados.
+- Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), handlers explícitos `ON ERROR`, `ON ENDKEY` e `ON STOP`, `TRANSACTION`, blocos `DO` de linha única, variáveis globais/shared, `EXTENT`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados. Também são recusados `ENTRY`/`LOOKUP` com delimitador, `NUM-ENTRIES` com delimitador, `LOGICAL()` e `FUNCTION … IN SUPER`.
+- A v0.1.0 foi retirada: tinha uma tradução incorreta em blocos `IF … THEN DO` sem `ELSE` com 3 ou mais comandos. A v0.1.1 traz a correção (decoder v7).
 - A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
-- O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.0 é pré-release.
-- O texto do autoteste ainda diz "no functional decompilation" (redação legada; ele valida o pipeline documental).
+- O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.1 é pré-release.
 
 ---
 

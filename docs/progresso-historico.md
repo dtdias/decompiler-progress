@@ -1125,3 +1125,59 @@ aceitações. O corpus registrou 16/397 SAME, 0 DIFF. Hashes dos gates do produt
 
 Resultados limitados aos casos medidos; não demonstram descompilação geral. O
 produto permanece reconstrutor parcial.
+
+## 2026-11-11 — stage/20-forward-builtins — Etapa 20: decoder v6 (FORWARD, ASSIGN inline, builtins)
+
+No corpus, três casos com `FORWARD` foram recusados. A pesquisa identificou
+opcode `0x48` como `ASC` e registro `0x8` como tabela de pares `ASSIGN` inline.
+As derivações de expressões estão em `expr-20`, `expr-20b`, `expr-20c` e
+`expr-20d`. O bloco sem nome de uma função `FORWARD` é associado pela primeira
+linha da entrada única na tabela de linhas; índices de chamadas seguem a ordem
+de declaração.
+
+A v6 foi congelada antes do holdout-21: SHA-256
+`D1A00A7D0D7710CB75A2D7F3F5E5433CE524D9E827E40E2833EBCC4996BF1514`. Foi
+corrigido no harness o separador `|`, que produzia DIFF falso; `SAME` falso
+nunca ocorreu. A pesquisa da correção tem SHA-256
+`582319EBF19B6F231126E5121F508930D3E1BF51AAFB74984F026B9A026EDC4C` e a
+correção também foi aplicada ao produto. A extração do oráculo `FORWARD` foi
+corrigida. Hashes dos gates: `81E2BE7DFE109A50D200284B5ADD9C74D9494BB5F96EE0C14ABF54A8B53DF6F0`
+e `49AF731CB64140962949BBF80FCF412AEBCE73917B13D68D800C12AB2A6769D1`.
+Commits: `ccf8a7e` e `ad0ead0`.
+
+Limites: evidência restrita às derivações e verificações citadas; três recusas
+de corpus não estabelecem cobertura geral de `FORWARD`. Não implica semântica
+geral de opcode/registros, nem descompilação geral; produto permanece
+reconstrutor parcial.
+
+## 2026-11-11 — stage/21-case-repeat — Etapa 21: decoder v7 (CASE, REPEAT, fim de bloco por linha END)
+
+A falsa tradução publicada na release v0.1.0 era da v5 e também afetava a v6
+em `dev`: `IF THEN DO` sem `ELSE` usava `BLK+20` incorretamente para encerrar
+blocos com três ou mais comandos.
+Em `dvcs05b`/`dvcs05c`, `fnNatExcluida` tinha `RETURN FALSE` fora de `DO` e
+`piEspDocto=6` permanecia inalcançável. Vetores anteriores não incluíam `6`, e
+o produto truncava vetores em 64.
+
+A v7 usa a linha `END` como limite de frame (`+0x4C`), recusa o caso
+inalcançável e confere linhas. Derivações: `expr-21`, `expr-21b`, `expr-21c` e
+`expr-21d`. O harness de comparação, que usava `CHR(1)` como delimitador e
+colidia com um valor `CHR(1)`, foi corrigido para comprimento prefixado.
+
+A regra `53719BBCB1285F0D74F07E60674161EC9F0E590903764ED08255FB1EF25AEE76`
+foi congelada antes do holdout-22: 309 SAME, 0 DIFF, 7 recusas, 0 falsas
+aceitações; duas recusas conservadoras de `DO` em linha única. No corpus: 578
+SAME, 0 DIFF. Hash do produto:
+`7F9008B36CDBF9D5A0E5362D77102A54BB195DE64C232BCCD55F40EA90A871EC`.
+Hash do holdout: `0586E06F75AF405296F5794D0DFC115371DA579FA3A4740AD9BD21628AFC6ECC`.
+Commits: `1ae46ed` e `3008bcb`.
+
+Resultados limitados aos vetores e casos medidos; recusas conservadoras e
+corpus não demonstram cobertura geral. O produto permanece reconstrutor
+parcial.
+
+## 2026-11-12 — stage/22-release-0-1-1
+
+O dono decidiu retirar a pré-release v0.1.0 por conter a falsa tradução descrita
+na Etapa 21 e preparar v0.1.1 com decoder v7. Remoção da release anterior e
+publicação da nova ficam com o planner. A Fase 1 continua aberta.

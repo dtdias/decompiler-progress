@@ -16,12 +16,12 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.1.0%20pre--release-f59e0b" alt="v0.1.0 pre-release" />
-  <img src="https://img.shields.io/badge/tests-506%20passing-047857" alt="506 tests passing" />
+  <img src="https://img.shields.io/badge/release-v0.1.1%20pre--release-f59e0b" alt="v0.1.1 pre-release" />
+  <img src="https://img.shields.io/badge/tests-531%20passing-047857" alt="531 tests passing" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0">Download v0.1.0</a>
+  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1">Download v0.1.1</a>
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -57,7 +57,7 @@ flowchart LR
   C --> D[JSON report<br/>with provenance]
   C --> E[Documentary .p<br/>CP850]
   C --> F{Function in the<br/>proven domain?}
-  F -- yes --> G[Decoder v5<br/>reconstructed ABL]
+  F -- yes --> G[Decoder v7<br/>reconstructed ABL]
   F -- no --> H[Explicit refusal<br/>with reason]
   G --> I[Compile with OpenEdge<br/>optional]
 ```
@@ -74,16 +74,18 @@ flowchart LR
 
 ## Functional reconstruction
 
-Function decoder **v5** (OpenEdge 12.2, normal profile). Each rule was derived on our own synthetic programs, frozen by hash, and only then evaluated on independent sets.
+Function decoder **v7** (OpenEdge 12.2, normal profile). Each rule was derived on our own synthetic programs, frozen by hash, and only then evaluated on independent sets.
 
 **Supported:**
 
-- `RETURN`, `IF … THEN … ELSE` (including `DO` blocks), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`.
+- `RETURN`, `IF … THEN … ELSE` (including `DO` blocks), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`, `REPEAT`, `REPEAT WHILE`, and `REPEAT v = a TO b [BY s]` with default handlers.
+- `CASE` with `WHEN`, `OR WHEN` and `OTHERWISE`, including `DO` branches and nested `CASE`.
 - `LEAVE` and `NEXT`, including labels.
 - Single and multiple `ASSIGN`.
 - Arithmetic, comparison and logical expressions, including `MODULO`.
-- Builtins `TRIM`, `SUBSTRING`, `CAPS`/`UPPER`, `LC`, `LENGTH`, `INDEX`, `INTEGER`, `STRING`, `REPLACE`.
-- Calls between functions.
+- Builtins `ASC`, `CHR`, `LEFT-TRIM`, `RIGHT-TRIM`, `ABSOLUTE`, `DECIMAL`, `NUM-ENTRIES`, `ENTRY`, `LOOKUP`, `FILL`, `R-INDEX`, `ROUND`, `TRUNCATE`, `MONTH`, `DAY`, `YEAR`, `WEEKDAY`, two-argument `TRIM`, `BEGINS`, `MATCHES`, `TRIM`, `SUBSTRING`, `CAPS`/`UPPER`, `LC`, `LENGTH`, `INDEX`, `INTEGER`, `STRING`, `REPLACE`.
+- Unary `-` operator and multiple assignments in any position.
+- Calls between functions, including `FORWARD` declarations.
 - `INTEGER`, `CHARACTER`, `LOGICAL`, `DECIMAL` and `DATE` constants, and local variables with `INITIAL`.
 - Frame checks: references outside the function frame (globals) are refused.
 
@@ -91,12 +93,12 @@ Function decoder **v5** (OpenEdge 12.2, normal profile). Each rule was derived o
 
 | Set | Result |
 | --- | --- |
-| Independent corpus | 16 functions reconstructed from the `.r` alone, compiled with OpenEdge 12.2: **397/397 calls identical** to the original source, 0 differences |
-| Synthetic holdout (rule frozen beforehand) | 232/232 identical calls, 7 correct refusals, 0 false acceptances |
+| Independent corpus | 19 functions reconstructed from the `.r` alone, compiled with OpenEdge 12.2: **578/578 calls identical** to the original source, 0 differences; +1 function without `.p` oracle, unvalidated; 1 function refused |
+| Pre-frozen v7 holdout | 309/309 identical calls, 7 correct refusals, 0 false acceptances |
 
 ```mermaid
 flowchart LR
-  R[Input .r] --> D[Decoder v5]
+  R[Input .r] --> D[Decoder v7]
   D --> P[Reconstructed ABL]
   O[Original .p<br/>oracle only] --> H
   P --> H[Generated harness<br/>OpenEdge batch]
@@ -114,7 +116,7 @@ flowchart TD
   U[CLI / PySide6 desktop] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>bounded reading]
   S --> P[procedure_records + procedure_targets<br/>structure]
-  S --> F[function_decoder<br/>decoder v5]
+  S --> F[function_decoder<br/>decoder v7]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>CP850 .p]
   S --> R[report<br/>JSON with provenance]
@@ -147,7 +149,7 @@ Code lives in [`src/progress_decompiler/`](src/progress_decompiler/). Detection 
 
 ### Use the binary
 
-Download the `progress-r-inspector-setup.exe` installer or the portable `progress-r-inspector.exe` from [release v0.1.0](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0). Check the hashes in `SHA256SUMS.txt`.
+Download the `progress-r-inspector-setup.exe` installer or the portable `progress-r-inspector.exe` from [release v0.1.1](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1). Check the hashes in `SHA256SUMS.txt`.
 
 ### Run from source
 
@@ -170,7 +172,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.1
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -184,7 +186,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Current suite: 506 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
+Current suite: 531 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -205,10 +207,10 @@ Current suite: 506 tests. Tests that need local evidence or a real OpenEdge are 
 
 ## Scope notes
 
-- Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), `REPEAT`, `CASE`, global/shared variables, `EXTENT`, `FORWARD` functions, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused.
+- Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), explicit `ON ERROR`, `ON ENDKEY` and `ON STOP` handlers, `TRANSACTION`, single-line `DO` blocks, global/shared variables, `EXTENT`, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
+- v0.1.0 was withdrawn: it incorrectly translated `IF … THEN DO` blocks without `ELSE` containing 3 or more statements. v0.1.1 includes the correction (decoder v7).
 - Behaviour equivalence is shown only for the tested input vectors.
-- The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.0 is a pre-release.
-- The self-test summary still reads "no functional decompilation" (legacy wording; it validates the documentary pipeline).
+- The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.1 is a pre-release.
 
 ---
 
