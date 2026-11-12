@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
   <img src="https://img.shields.io/badge/release-v0.1.0%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.0" />
-  <img src="https://img.shields.io/badge/testes-520%20OK-047857" alt="520 testes passando" />
+  <img src="https://img.shields.io/badge/testes-531%20OK-047857" alt="531 testes passando" />
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ flowchart LR
   C --> D[Relatório JSON<br/>com proveniência]
   C --> E[Fonte .p documental<br/>CP850]
   C --> F{Função no<br/>domínio provado?}
-  F -- sim --> G[Decoder v6<br/>ABL reconstruído]
+  F -- sim --> G[Decoder v7<br/>ABL reconstruído]
   F -- não --> H[Recusa explícita<br/>com motivo]
   G --> I[Compilar com OpenEdge<br/>opcional]
 ```
@@ -74,11 +74,12 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder de funções **v6** (OpenEdge 12.2, perfil normal). Cada regra foi derivada em programas sintéticos próprios, congelada por hash e só então avaliada em conjuntos independentes.
+Decoder de funções **v7** (OpenEdge 12.2, perfil normal). Cada regra foi derivada em programas sintéticos próprios, congelada por hash e só então avaliada em conjuntos independentes.
 
 **Suportado:**
 
-- `RETURN`, `IF … THEN … ELSE` (inclusive com blocos `DO`), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`.
+- `RETURN`, `IF … THEN … ELSE` (inclusive com blocos `DO`), `DO`, `DO v = a TO b [BY s]`, `DO WHILE`, `REPEAT`, `REPEAT WHILE` e `REPEAT v = a TO b [BY s]` com handlers padrão.
+- `CASE` com `WHEN`, `OR WHEN` e `OTHERWISE`, incluindo ramos `DO` e `CASE` aninhado.
 - `LEAVE` e `NEXT`, inclusive com rótulos.
 - `ASSIGN` simples e múltiplo.
 - Expressões aritméticas, de comparação e lógicas, incluindo `MODULO`.
@@ -92,12 +93,12 @@ Decoder de funções **v6** (OpenEdge 12.2, perfil normal). Cada regra foi deriv
 
 | Conjunto | Resultado |
 | --- | --- |
-| Corpus independente | 19 funções reconstruídas só do `.r`, compiladas com OpenEdge 12.2: **418/418 chamadas idênticas** ao fonte original, 0 diferenças; +1 função decodificada sem `.p` oráculo, não validada; 1 função com `FIND` recusada |
-| Holdout v6 pré-congelado | 301/301 chamadas idênticas, 6 recusas corretas, 0 falsas aceitações |
+| Corpus independente | 19 funções reconstruídas só do `.r`, compiladas com OpenEdge 12.2: **578/578 chamadas idênticas** ao fonte original, 0 diferenças; +1 função sem `.p` oráculo, não validada; 1 função recusada |
+| Holdout v7 pré-congelado | 309/309 chamadas idênticas, 7 recusas corretas, 0 aceitações indevidas |
 
 ```mermaid
 flowchart LR
-  R[.r de entrada] --> D[Decoder v6]
+  R[.r de entrada] --> D[Decoder v7]
   D --> P[ABL reconstruído]
   O[.p original<br/>só oráculo] --> H
   P --> H[Harness gerado<br/>OpenEdge batch]
@@ -115,7 +116,7 @@ flowchart TD
   U[CLI / Desktop PySide6] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>leitura com limites]
   S --> P[procedure_records + procedure_targets<br/>estrutura]
-  S --> F[function_decoder<br/>decoder v6]
+  S --> F[function_decoder<br/>decoder v7]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>.p CP850]
   S --> R[report<br/>JSON com proveniência]
@@ -185,7 +186,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte atual: 520 testes. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte atual: 531 testes. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -206,7 +207,8 @@ Suíte atual: 520 testes. Testes que exigem evidências locais ou OpenEdge real 
 
 ## Notas de escopo
 
-- Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), `REPEAT`, `CASE`, variáveis globais/shared, `EXTENT`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados. Também são recusados `ENTRY`/`LOOKUP` com delimitador, `NUM-ENTRIES` com delimitador, `LOGICAL()` e `FUNCTION … IN SUPER`.
+- Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), handlers explícitos `ON ERROR`, `ON ENDKEY` e `ON STOP`, `TRANSACTION`, blocos `DO` de linha única, variáveis globais/shared, `EXTENT`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados. Também são recusados `ENTRY`/`LOOKUP` com delimitador, `NUM-ENTRIES` com delimitador, `LOGICAL()` e `FUNCTION … IN SUPER`.
+- A v0.1.0 tem uma tradução incorreta conhecida em blocos `IF … THEN DO` sem `ELSE` com 3 ou mais comandos; corrigida no código atual (decoder v7).
 - A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
 - O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.0 é pré-release.
 

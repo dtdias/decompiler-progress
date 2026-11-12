@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections import Counter
 from hashlib import sha256
-from itertools import islice, product
+from itertools import product
+from math import prod
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ from .encoding import write_bytes_atomically
 from .samples import assert_safe_output_directory
 
 VECTORS = {
-    "INTEGER": ("0", "1", "-1", "7", "255", "-30", "2147483647", "?"),
+    "INTEGER": ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6"),
     "CHARACTER": ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?"),
     "LOGICAL": ("TRUE", "FALSE", "?"),
     "DECIMAL": ("0", "1.5", "-2.75", "1000.125", "?"),
@@ -32,7 +33,18 @@ IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 
 
 def parameter_vectors(types: list[str]) -> list[tuple[str, ...]]:
-    return list(islice(product(*(VECTORS[t.upper()] for t in types)), 64))
+    axes = [VECTORS[t.upper()] for t in types]
+    count = prod(len(axis) for axis in axes)
+    if count <= 96: return list(product(*axes))
+    result = []
+    for k in range(96):
+        index = (k * count) // 96
+        values = []
+        for axis in reversed(axes):
+            index, digit = divmod(index, len(axis))
+            values.append(axis[digit])
+        result.append(tuple(reversed(values)))
+    return result
 
 
 def extract_oracle_function(source: str, name: str) -> str | None:
@@ -161,13 +173,19 @@ def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: l
                   f'  vO = STRING(Ora_{name}({joined})). IF vO = ? THEN vO = "<?>".',
                   '  CATCH eO AS Progress.Lang.Error: vO = "ERR:" + STRING(eO:GetMessageNum(1)). END CATCH.',
                   "  END.", "END.",
-                  f'PUT STREAM sRes UNFORMATTED "{name}" CHR(1) "{i}" CHR(1) vR CHR(1) vO SKIP.']
+                  'IF vR = ? THEN vR = "<?>". IF vO = ? THEN vO = "<?>".',
+                  f'PUT STREAM sRes UNFORMATTED "@@{name}|{i}|" STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".']
     lines += ['PUT STREAM sRes UNFORMATTED "END-OF-HARNESS" SKIP.', "OUTPUT STREAM sRes CLOSE.", "OUTPUT CLOSE.", "QUIT."]
     return "\n".join(lines) + "\n", vectors
 
 
 def _hash(data: bytes) -> str:
     return sha256(data).hexdigest()
+
+
+def _compiler_warnings(stdout: str, stderr: str) -> list[str]:
+    return [line for line in (stdout + "\n" + stderr).splitlines()
+            if "will not be reached" in line.casefold() or re.search(r"\b15090\b", line)]
 
 
 def normalize_messages(lines: list[str]) -> list[str]:
@@ -227,6 +245,54 @@ def parse_harness_rows(rows: list[str], vectors: list[tuple[str, ...]],
         calls.append({"arguments": list(args), "status": status, "value_rec": rec, "value_ora": ora,
                       "messages_rec": rec_messages, "messages_ora": ora_messages,
                       "messages_equal": bool(rec_messages or ora_messages) and status != "DIFF"})
+    return calls
+
+
+def parse_harness_bytes(data: bytes, vectors: list[tuple[str, ...]],
+                        messages: dict[tuple[int, str], list[str]], function_name: str | None = None) -> list[dict]:
+    """Parse length-framed result fields without treating payload newlines as rows."""
+    text = data.decode("cp850", errors="strict")
+    pos, calls = 0, []
+    for index in range(len(vectors)):
+        def fail(reason):
+            raise ValueError(f"{reason} at position {pos}")
+        def until_delimiter(delimiter="|"):
+            nonlocal pos
+            end = text.find(delimiter, pos)
+            if end < 0:
+                fail("truncated harness output")
+            value, pos = text[pos:end], end + len(delimiter)
+            return value
+        name = until_delimiter()
+        call_index = until_delimiter()
+        if not name.startswith("@@") or (function_name is not None and name != "@@" + function_name) or call_index != str(index):
+            fail("invalid result identity")
+        length_rec = until_delimiter()
+        if not length_rec.isascii() or not length_rec.isdecimal(): fail("invalid result length")
+        rec_length = int(length_rec)
+        rec = text[pos:pos + rec_length]
+        if len(rec) != rec_length:
+            fail("truncated result value")
+        pos += rec_length
+        if not text.startswith("|", pos): fail("missing result field delimiter")
+        pos += 1
+        length_ora = until_delimiter()
+        if not length_ora.isascii() or not length_ora.isdecimal(): fail("invalid result length")
+        ora_length = int(length_ora)
+        ora = text[pos:pos + ora_length]
+        if len(ora) != ora_length:
+            fail("truncated result value")
+        pos += ora_length
+        if text.startswith("\r\n", pos): pos += 2
+        elif text.startswith("\n", pos): pos += 1
+        else: fail("missing result row terminator")
+        rec_messages, ora_messages = messages[(index, "REC")], messages[(index, "ORA")]
+        status = classify_results(rec, ora, rec_messages, ora_messages)
+        calls.append({"arguments": list(vectors[index]), "status": status, "value_rec": rec, "value_ora": ora,
+                      "messages_rec": rec_messages, "messages_ora": ora_messages,
+                      "messages_equal": bool(rec_messages or ora_messages) and status != "DIFF"})
+    if text[pos:] != "END-OF-HARNESS\n" and text[pos:] != "END-OF-HARNESS\r\n" and text[pos:] != "END-OF-HARNESS":
+        raise ValueError(f"missing harness terminator or extra output at position {pos}")
     return calls
 
 
@@ -348,6 +414,7 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
             entry["oracle_sha256"] = _hash(oracle_path.read_bytes()) if oracle_source is not None else None
             for item in decoded:
                 item["calls"] = []
+                item["compiler_warnings"] = []
                 oracle = extract_oracle_function(oracle_source, item["name"]) if oracle_source is not None else None
                 if oracle is None:
                     item["behaviour"] = "no-oracle"
@@ -405,17 +472,18 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                 item["run_return_code"] = process.returncode
                 item["run_stdout"] = process.stdout.decode("cp850", errors="replace")[-4000:]
                 item["run_stderr"] = process.stderr.decode("cp850", errors="replace")[-4000:]
-                rows = result_path.read_text(encoding="cp850").splitlines() if result_path.is_file() else []
+                item["compiler_warnings"] = _compiler_warnings(item["run_stdout"], item["run_stderr"])
+                result_bytes = result_path.read_bytes() if result_path.is_file() else b""
                 message_rows = messages_path.read_text(encoding="cp850").splitlines() if messages_path.is_file() else []
                 try:
                     if process.returncode:
                         raise ValueError(f"harness exit code {process.returncode}")
                     messages = parse_messages(message_rows, item["name"], len(vectors))
-                    item["calls"] = parse_harness_rows(rows, vectors, messages, item["name"])
+                    item["calls"] = parse_harness_bytes(result_bytes, vectors, messages, item["name"])
                 except (ValueError, KeyError) as error:
-                    item.update(behaviour="run-failed", reason=str(error), rows=rows, message_rows=message_rows)
+                    item.update(behaviour="run-failed", reason=str(error), rows=result_bytes.decode("cp850", errors="replace"), message_rows=message_rows)
                     if stop_on_failure:
-                        raise RuntimeError(f"{path}: {item['name']}: run-failed: {error}; raw rows: {rows!r}; raw messages: {message_rows!r}") from error
+                        raise RuntimeError(f"{path}: {item['name']}: run-failed: {error}; raw rows: {result_bytes!r}; raw messages: {message_rows!r}") from error
                     continue
                 item["counts"] = {status: sum(call["status"] == status for call in item["calls"]) for status in ("SAME", "SAME-ERROR", "DIFF")}
                 item["counts"]["messages_equal"] = sum(call["messages_equal"] for call in item["calls"])
