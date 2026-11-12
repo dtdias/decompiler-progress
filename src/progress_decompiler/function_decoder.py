@@ -1,11 +1,11 @@
-"""Porte da regra congelada v6 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v7 com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: d1a00a7d0d7710cb75a2d7f3f5e5433ce524d9e827e40e2833ebcc4996bf1514.
+Regra original SHA-256: 53719bbcb1285f0d74f07e60674161ec9f0e590903764ed08255fb1ef25aee76.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v6"
-RULE_SHA256 = "d1a00a7d0d7710cb75a2d7f3f5e5433ce524d9e827e40e2833ebcc4996bf1514"
+RULE_ID = "function-decoder-v7"
+RULE_SHA256 = "53719bbcb1285f0d74f07e60674161ec9f0e590903764ed08255fb1ef25aee76"
 
 TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL"}
 UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING", 0x48: "ASC", 0x47: "CHR", 0xa4: "LEFT-TRIM", 0xa5: "RIGHT-TRIM", 0x08: "ABSOLUTE", 0x21: "DECIMAL", 0x8a: "NUM-ENTRIES", 0x1a: "MONTH", 0x1b: "DAY", 0x1c: "YEAR", 0x1d: "WEEKDAY"}
@@ -246,10 +246,22 @@ class RCode:
         self._names, self._locals, self._fname, self._nparams = names, {}, name, len(sig["params"])
         self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
         body, trailer = self._seq(self.stmt_base + user, None, 0)
+        def check_reach(seq):
+            for j, st in enumerate(seq):
+                if st[0] in ("RETURN", "LEAVE", "NEXT") and j != len(seq) - 1:
+                    raise Refused(f"{name}: unreachable statement after {st[0]} (line {st[1]})")
+                if st[0] in ("DO", "DOTO", "WHILE", "REPEAT"): check_reach(st[3])
+                elif st[0] == "IF":
+                    check_reach([st[3]]); check_reach([st[4]] if st[4] is not None else [])
+                elif st[0] == "CASE":
+                    for _v, b in st[3]: check_reach([b])
+                    if st[4] is not None: check_reach([st[4]])
+        check_reach(body)
         def terminates(st):
             if st[0] == "RETURN": return True
             if st[0] == "IF": return st[4] is not None and terminates(st[3]) and terminates(st[4])
             if st[0] == "DO": return bool(st[3]) and terminates(st[3][-1])
+            if st[0] == "CASE": return st[4] is not None and terminates(st[4]) and all(terminates(b) for _, b in st[3])
             return False
         if not body or not terminates(body[-1]): raise Refused(f"{name}: not every path ends with RETURN")
         inits = self._variable_table(trailer, sig)
@@ -322,7 +334,7 @@ class RCode:
             out.append(st)
             if last == 0: return out, pos
             if last is not None:
-                if begin == last or (st[0] in ("DO", "DOTO", "WHILE") and begin + 0x80 == last): return out, pos
+                if begin == last or (st[0] in ("DO", "DOTO", "WHILE", "REPEAT") and begin + 0x80 == last): return out, pos
                 if begin > last: raise Refused(f"{self._fname}: block end overrun at {begin}")
             if len(out) > 512: raise Refused("statement list too long")
 
@@ -402,7 +414,7 @@ class RCode:
             else:
                 if self.stmt_base + t not in (pos + 32, self._at(pos + 32)): raise Refused(f"{self._fname}: THEN target is not the next record")
                 then_s, after = self._stmt(pos + 32, depth + 1)
-                if then_s[0] in ("DO", "DOTO", "WHILE"): raise Refused("unexpected block as plain THEN")
+                if then_s[0] in ("DO", "DOTO", "WHILE", "REPEAT"): raise Refused("unexpected block as plain THEN")
             else_s = None
             if flags & 2:
                 if self.stmt_base + e != after + 0x80 or not self._is_block_at(after): raise Refused(f"{self._fname}: ELSE block mismatch at {pos}")
@@ -411,14 +423,77 @@ class RCode:
                 if self.stmt_base + e not in (after, self._at(after)): raise Refused(f"{self._fname}: ELSE target mismatch at {pos}")
                 else_s, after = self._stmt(after, depth + 1)
             return ("IF", line, cond, then_s, else_s), after
+        if full == 0x70: return self._case(pos, line, depth)
         raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
 
+    def _line_at(self, pos):
+        if self._is_block_at(pos): return self.u32(pos + 0x44)
+        if pos >= self.stmt_base + 0x80 and self.u32(pos) == 0x02 and self._is_block_at(pos - 0x80): return self.u32(pos - 0x80 + 0x44)
+        q = self._inline_assign(pos)
+        return self.u32((q if q is not None else pos) + 4)
+
+    def _seq_endline(self, pos, endline, depth):
+        if not 0 < endline < 0xFFFFFFFF: raise Refused(f"{self._fname}: block END line {endline}")
+        out = []
+        while True:
+            if self._is_trailer(pos): break
+            if self._ends and self._lands(pos, self._ends[-1]): break
+            ln = self._line_at(pos)
+            if ln > endline: break
+            if ln == endline: raise Refused(f"{self._fname}: statement on the END line of a block at {pos}")
+            st, pos = self._stmt(pos, depth)
+            out.append(st)
+            if len(out) > 512: raise Refused("statement list too long")
+        return out, pos
+
+    def _lands(self, after, target):
+        return target in (after, self._at(after)) or (target == after + 0x80 and self._is_block_at(after))
+
+    def _branch(self, start, sp, boundary, depth):
+        if sp == start + 0x80 and self._is_block_at(start):
+            return self._block(start, depth + 1, until=boundary)
+        if sp not in (start, self._at(start)): raise Refused(f"{self._fname}: CASE branch pointer mismatch at {start}")
+        st, after = self._stmt(start, depth + 1)
+        if st[0] in ("DO", "DOTO", "WHILE", "REPEAT"): raise Refused(f"{self._fname}: unexpected block in CASE branch at {start}")
+        return st, after
+
+    def _case(self, pos, line, depth):
+        sel = self.expr(self.pool + self.u32(pos + 12), self._names)
+        first, oth, endline = self.u32(pos + 16), self.u32(pos + 20), self.u32(pos + 24)
+        if self.u32(pos + 28) != 0 or self.u32(pos + 32) != 0 or endline < line: raise Refused(f"{self._fname}: CASE record shape at {pos}")
+        if first == 0 or self.stmt_base + first != pos + 0x28: raise Refused(f"{self._fname}: CASE first WHEN at {pos}")
+        whens, ptr, after, seen = [], first, None, set()
+        while ptr:
+            if ptr in seen or len(whens) >= 256: raise Refused(f"{self._fname}: CASE WHEN chain loop at {pos}")
+            seen.add(ptr)
+            base = self.stmt_base + ptr - 4
+            if after is not None and base + 4 != after: raise Refused(f"{self._fname}: CASE WHEN entry not contiguous at {base}")
+            nxt, sp, n, z = (self.u32(base + 4 * j) for j in range(4))
+            if z != 0 or not 1 <= n <= 64: raise Refused(f"{self._fname}: CASE WHEN entry at {base}")
+            vals = []
+            for j in range(n):
+                if self.u32(base + 20 + 8 * j) != 0: raise Refused(f"{self._fname}: CASE WHEN value flag at {base}")
+                vals.append(self.expr(self.pool + self.u32(base + 16 + 8 * j), self._names))
+            start = base + 20 + 8 * n
+            if self.u32(base + 16 + 8 * n) != 0 and self._inline_assign(start) is None: raise Refused(f"{self._fname}: CASE WHEN entry tail at {base}")
+            boundary = self.stmt_base + nxt if nxt else (self.stmt_base + oth if oth else None)
+            st, after = self._branch(start, self.stmt_base + sp, boundary, depth)
+            if boundary is not None and not self._lands(after, boundary): raise Refused(f"{self._fname}: CASE branch end mismatch at {start}")
+            whens.append((vals, st))
+            ptr = nxt
+        oth_s = None
+        if oth:
+            o = self.stmt_base + oth
+            start = o - 0x80 if (o == after + 0x80 and self._is_block_at(after)) else after
+            oth_s, after = self._branch(start, o, None, depth)
+        return ("CASE", line, sel, whens, oth_s), after
+
     def _jump(self, what, line, target):
-        iters = [bid for bid, k in self._stack if k in ("DOTO", "WHILE")]
+        iters = [bid for bid, k in self._stack if k in ("DOTO", "WHILE", "REPEAT")]
         if not iters: raise Refused(f"{self._fname}: {what} outside an iterating block")
         kinds = dict(self._stack)
         if target not in kinds: raise Refused(f"{self._fname}: {what} target block {target} not enclosing")
-        if what == "NEXT" and kinds[target] not in ("DOTO", "WHILE"): raise Refused(f"{self._fname}: NEXT to non-iterating block")
+        if what == "NEXT" and kinds[target] not in ("DOTO", "WHILE", "REPEAT"): raise Refused(f"{self._fname}: NEXT to non-iterating block")
         if target == iters[-1]: return (what, line, None)
         self._labels.add(target)
         return (what, line, f"lb{target}")
@@ -433,14 +508,12 @@ class RCode:
         raw_exit = self.u32(frame + 0x7C)
         use_last = False
         if until is not None: end_abs = until
-        elif raw_exit == 0: end_abs, use_last = None, True  # IF ... THEN DO without ELSE: BLK+20 = last statement (0 = one)
+        elif raw_exit == 0: end_abs, use_last = None, True
         elif exit_abs > b: end_abs = exit_abs
         elif self._ends: end_abs = self._ends[-1]  # exit jumps back (loop continuation): block ends with its parent
         else: raise Refused(f"{self._fname}: block exit points backwards at top level ({frame})")
         p = b + 24
         head, last = ("DO",), blast
-        if self.u32(p) == 0x4F and self.u32(p + 4) == 0xFFFFFFFF:
-            raise Refused(f"{self._fname}: transaction block (REPEAT/FOR) at {b}")
         if self.u32(p) == 0x9D and self.u32(p + 56) == 0x0800009D and self.u32(p + 112) == 0x34:
             slot = self.u16(p + 20)
             if self.u16(p + 56 + 20) != slot: raise Refused("loop variable mismatch")
@@ -464,13 +537,33 @@ class RCode:
         elif self.u32(p) == 0x34:
             if self.u32(p + 4) != 0xFFFFFFFF or self.u32(p + 8) != 0: raise Refused("while test record")
             head, last, p = ("WHILE", self.expr(self.pool + self.u32(p + 12), self._names)), self.u32(p + 20), p + 24
+        h_end, h_err, h_stop, bflags = self.u32(frame + 0x14), self.u32(frame + 0x18), self.u32(frame + 0x24), self.u32(frame + 0x70)
+        if h_end or h_err or h_stop:
+            if bflags & 0x1 or not bflags & 0x100: raise Refused(f"{self._fname}: block flags {bflags:#x} at {b}")
+            want = ((h_err, 0xE865), (h_end, 0xF752), (h_stop, 0xE5F6))
+            for j, (ptr, kind) in enumerate(want):
+                q = p + 32 * j
+                if self.stmt_base + ptr != q: raise Refused(f"{self._fname}: condition handler layout at {b}")
+                if (self.u32(q), self.u32(q + 4), self.u32(q + 8), self.u32(q + 12), self.u32(q + 16), self.u32(q + 20), self.u32(q + 24)) != (0x4F, 0xFFFFFFFF, 0, 0, (bid << 16) | bid, kind, 0):
+                    raise Refused(f"{self._fname}: non-default condition handler at {q}")
+            p += 96
+            if self.stmt_base + self.u32(frame + 0x08) != p: raise Refused(f"{self._fname}: REPEAT body start mismatch at {b}")
+            head = ("REPEAT",) + head
+        else:
+            if bflags & 0x101: raise Refused(f"{self._fname}: block flags {bflags:#x} without handlers at {b}")
+            if self.u32(p) == 0x4F and self.u32(p + 4) == 0xFFFFFFFF: raise Refused(f"{self._fname}: unexpected condition handler at {b}")
+        if until is None and raw_exit == 0 and head[0] != "DO":
+            if not self._ends: raise Refused(f"{self._fname}: iterating block without exit at top level ({b})")
+            end_abs, use_last = self._ends[-1], False
         self._stack.append((bid, head[0]))
         try:
             if use_last:
-                body, after = self._seq(p, (self.stmt_base + last) if last else 0, depth + 1)
+                body, after = self._seq_endline(p, self.u32(frame + 0x4C), depth + 1)
             else:
                 body, after = self._seq(p, None, depth + 1, until=end_abs)
             if not body: raise Refused(f"{self._fname}: empty block at {b}")
+            endline = self.u32(frame + 0x4C)
+            if any(not (line <= st[1] <= endline) for st in body): raise Refused(f"{self._fname}: block body outside lines {line}..{endline} at {b}")
         finally:
             self._stack.pop()
         return (head[0], line, head, body, bid), after
@@ -489,14 +582,32 @@ def render(fn):
         elif k in ("LEAVE", "NEXT"): out.append(f"{pad}{k}" + (f" {s[2]}" if s[2] else "") + ".")
         elif k == "ASSIGN": out.append(f"{pad}{s[2]} = {s[3]}.")
         elif k == "ASSIGNN": out.append(f"{pad}ASSIGN " + " ".join(f"{t} = {e}" for t, e in s[2]) + ".")
-        elif k in ("DO", "DOTO", "WHILE"):
+        elif k in ("DO", "DOTO", "WHILE", "REPEAT"):
             h = s[2]
+            if k == "REPEAT":
+                lab = f"lb{s[4]}: " if s[4] in fn.get("labels", set()) else ""
+                inner = h[1:]
+                if inner[0] == "DO": out.append(f"{pad}{lab}REPEAT:")
+                elif inner[0] == "WHILE": out.append(f"{pad}{lab}REPEAT WHILE {inner[1]}:")
+                else: out.append(f"{pad}{lab}REPEAT {inner[1]} = {inner[2]} TO {inner[3]}" + ("" if inner[4] == "1" else f" BY {inner[4]}") + ":")
+                for x in s[3]: emit(x, ind + 1)
+                out.append(f"{pad}END.")
+                return
             lab = f"lb{s[4]}: " if s[4] in fn.get("labels", set()) else ""
             if k == "DO": out.append(f"{pad}{lab}DO:")
             elif k == "WHILE": out.append(f"{pad}{lab}DO WHILE {h[1]}:")
             else: out.append(f"{pad}{lab}DO {h[1]} = {h[2]} TO {h[3]}" + ("" if h[4] == "1" else f" BY {h[4]}") + ":")
             for x in s[3]: emit(x, ind + 1)
             out.append(f"{pad}END.")
+        elif k == "CASE":
+            out.append(f"{pad}CASE {s[2]}:")
+            for vals, st in s[3]:
+                out.append(f"{pad}  WHEN " + " OR WHEN ".join(vals) + " THEN")
+                emit(st, ind + 2)
+            if s[4] is not None:
+                out.append(f"{pad}  OTHERWISE")
+                emit(s[4], ind + 2)
+            out.append(f"{pad}END CASE.")
         elif k == "IF":
             out.append(f"{pad}IF {s[2]} THEN")
             emit(s[3], ind + 1)
