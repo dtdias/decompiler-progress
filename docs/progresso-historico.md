@@ -1175,3 +1175,9 @@ Commits: `1ae46ed` e `3008bcb`.
 Resultados limitados aos vetores e casos medidos; recusas conservadoras e
 corpus não demonstram cobertura geral. O produto permanece reconstrutor
 parcial.
+
+## 2026-11-12 — stage/22-release-0-1-1
+
+O dono decidiu retirar a pré-release v0.1.0 por conter a falsa tradução descrita
+na Etapa 21 e preparar v0.1.1 com decoder v7. Remoção da release anterior e
+publicação da nova ficam com o planner. A Fase 1 continua aberta.

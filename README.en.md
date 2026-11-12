@@ -16,12 +16,12 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.1.0%20pre--release-f59e0b" alt="v0.1.0 pre-release" />
+  <img src="https://img.shields.io/badge/release-v0.1.1%20pre--release-f59e0b" alt="v0.1.1 pre-release" />
   <img src="https://img.shields.io/badge/tests-531%20passing-047857" alt="531 tests passing" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0">Download v0.1.0</a>
+  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1">Download v0.1.1</a>
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -149,7 +149,7 @@ Code lives in [`src/progress_decompiler/`](src/progress_decompiler/). Detection 
 
 ### Use the binary
 
-Download the `progress-r-inspector-setup.exe` installer or the portable `progress-r-inspector.exe` from [release v0.1.0](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0). Check the hashes in `SHA256SUMS.txt`.
+Download the `progress-r-inspector-setup.exe` installer or the portable `progress-r-inspector.exe` from [release v0.1.1](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1). Check the hashes in `SHA256SUMS.txt`.
 
 ### Run from source
 
@@ -172,7 +172,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.1
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -208,9 +208,9 @@ Current suite: 531 tests. Tests that need local evidence or a real OpenEdge are 
 ## Scope notes
 
 - Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), explicit `ON ERROR`, `ON ENDKEY` and `ON STOP` handlers, `TRANSACTION`, single-line `DO` blocks, global/shared variables, `EXTENT`, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
-- v0.1.0 has a known incorrect translation of `IF … THEN DO` blocks without `ELSE` containing 3 or more statements; fixed in current code (decoder v7).
+- v0.1.0 was withdrawn: it incorrectly translated `IF … THEN DO` blocks without `ELSE` containing 3 or more statements. v0.1.1 includes the correction (decoder v7).
 - Behaviour equivalence is shown only for the tested input vectors.
-- The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.0 is a pre-release.
+- The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.1 is a pre-release.
 
 ---
 
