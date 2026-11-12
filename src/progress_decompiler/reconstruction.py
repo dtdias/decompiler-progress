@@ -226,6 +226,15 @@ def build_documentary_reconstruction(
             f"(rule sha256 {_cp850_metadata(functions.get('rule_sha256', '?'))}). "
             "Each function below was decoded only from the .r; the rest of this file is documentary. */"
         ])
+        # OpenEdge resolves forward calls through declarations. Emit only the
+        # decoded signatures, before any bodies; do not infer prototypes for
+        # refused functions or other symbols.
+        for item in decoded_functions:
+            abl = item["abl"]
+            header = abl.splitlines()[0] if isinstance(abl, str) and abl.splitlines() else ""
+            if header.startswith("FUNCTION ") and header.endswith(":"):
+                lines.append(header[:-1] + " FORWARD.")
+        lines.append("")
         for item in decoded_functions:
             abl = item["abl"]
             abl.encode("cp850", errors="strict")
