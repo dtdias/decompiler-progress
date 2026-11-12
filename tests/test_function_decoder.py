@@ -4,10 +4,11 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
-from progress_decompiler.function_decoder import RCode, Refused, decode_functions, tname
+from progress_decompiler.function_decoder import RCode, Refused, decode_functions, decode_procedures, tname
 
 
 def _evidence_root() -> Path:
@@ -15,8 +16,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-21" / "decode-rule-v7.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v7", path)
+    path = _evidence_root() / "expr-23" / "decode-rule-v8.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v8", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -74,6 +75,116 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         data = bytearray(128)
         data[0x50:0x54] = (1).to_bytes(4, "little")
         self.assertEqual([], decode_functions(bytes(data)))
+
+    def test_decode_procedures_without_signatures_is_empty(self):
+        data = bytearray(128); data[0x50:0x54] = (1).to_bytes(4, "little")
+        self.assertEqual([], decode_procedures(bytes(data)))
+
+    def test_procedure_signature_requires_parameter(self):
+        data = bytearray(256); data[0x50:0x54] = (1).to_bytes(4, "little")
+        data[128:144] = b"\x00PROC Empty 1,,\x00"
+        rcode = RCode(bytes(data))
+        self.assertEqual({"Empty": [{"params": [], "raw": "1,,"}]}, rcode.proc_signatures())
+        with self.assertRaisesRegex(Refused, "without parameters"):
+            rcode._proc_entries(0, {"params": []}, "Empty")
+
+    def test_procedure_parameter_ref_out_of_frame_is_refused(self):
+        data = bytearray(128); data[0x50:0x54] = (1).to_bytes(4, "little")
+        data[18] = 0x22; data[22:24] = (24).to_bytes(2, "little")
+        data[34:36] = (6).to_bytes(2, "little")
+        rcode = self._valid_rcode(data)
+        rcode._frame = 5; rcode._names = {}; rcode._locals = {}; rcode._nparams = 0
+        rcode.pool = 0
+        rcode.sB = 128
+        with self.assertRaisesRegex(Refused, "outside function frame"):
+            rcode.expr(16, {})
+
+    def test_procedure_ambiguous_code_bases_are_refused(self):
+        rcode = self._valid_rcode(bytearray(1024))
+        rcode.stmt_base = 0x100
+        rcode.line_entry = lambda _name: [1]
+        rcode._proc_base_ok = lambda _base, _trailer: True
+        rcode._proc_entries = lambda base, _sig, _name: ([(2, 1)], 1, base + 0x100)
+        rcode._line_at = lambda _pos: 1
+        original_u32 = rcode.u32
+        rcode.u32 = lambda pos: 0x80017FFF if pos in (0x160, 0x164) else original_u32(pos)
+        with self.assertRaisesRegex(Refused, "2 code base candidates"):
+            rcode.proc_base("P", {"params": [{}]}, 0x300)
+
+    def test_procedure_non_no_undo_record_is_refused(self):
+        data = bytearray(512)
+        data[0x50:0x54] = (400).to_bytes(4, "little")
+        data[88 + 16:88 + 20] = (100).to_bytes(4, "little")
+        data[119] = 0; data[120:122] = b"P\x00"
+        data[132:136] = (8).to_bytes(4, "little")  # f[1] = record-relative name position + 4
+        data[140:144] = (1).to_bytes(4, "little")  # f[3] != 0 => not NO-UNDO form
+        rcode = RCode(bytes(data))
+        with self.assertRaisesRegex(Refused, "only NO-UNDO shape supported"):
+            rcode.proc_record("P")
+
+    def test_procedure_name_record_must_fit_entire_signature_region(self):
+        data = bytearray(512)
+        data[0x50:0x54] = (400).to_bytes(4, "little")  # k = 112
+        data[104:108] = (16).to_bytes(4, "little")  # sA = 16, region [112, 128)
+        data[125] = 0
+        data[126:128] = b"P\x00"  # name fits, six-field record does not
+        data[138:142] = (14).to_bytes(4, "little")
+        rcode = RCode(bytes(data))
+        with self.assertRaisesRegex(Refused, "0 name records"):
+            rcode.proc_record("P")
+
+    def test_procedure_return_recognition_rejects_node_crossing_pool_limit(self):
+        data = bytearray(256)
+        rcode = self._valid_rcode(data)
+        rcode._proc = True
+        rcode._fname, rcode._names = "P", {}
+        rcode.pool, rcode.sB = 64, 24
+        rcode._is_block_at = lambda _pos: False
+        rcode._inline_assign = lambda _pos: None
+        pos = 16
+        for offset, value in ((0, 0x4F), (4, 1), (8, 0), (12, 8), (16, 0xFFFF), (20, 0xE880)):
+            data[pos + offset:pos + offset + 4] = value.to_bytes(4, "little")
+        data[72 + 2] = 0x25
+        data[72 + 6:72 + 8] = (0x20).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "return expression node outside pool"):
+            rcode._stmt(pos, 0)
+
+    def test_procedure_return_string_node_near_pool_end_uses_real_node_size(self):
+        data = bytearray(256)
+        rcode = self._valid_rcode(data)
+        rcode._proc = True
+        rcode._fname, rcode._names = "P", {}
+        rcode.pool, rcode.sB, rcode.txs = 64, 32, 180
+        rcode._is_block_at = lambda _pos: False
+        rcode._inline_assign = lambda _pos: None
+        pos, n = 16, 72
+        for offset, value in ((0, 0x4F), (4, 1), (8, 0), (12, 8), (16, 0xFFFF), (20, 0xE880)):
+            data[pos + offset:pos + offset + 4] = value.to_bytes(4, "little")
+        data[n + 2] = 0x98
+        data[n + 6:n + 8] = (24).to_bytes(2, "little")
+        data[n + 16:n + 20] = (4).to_bytes(4, "little")
+        data[n + 20:n + 24] = (1).to_bytes(4, "little")
+        data[180:184] = b"TXS\x00"
+        data[184] = ord("x")
+        rcode.d = bytes(data)
+        statement, _ = rcode._stmt(pos, 0)
+        self.assertEqual(("PRETURN", 1, '"x"'), statement)
+
+    def test_procedure_body_must_stop_at_record_trailer(self):
+        rcode = self._valid_rcode(bytearray(1024))
+        rcode.proc_record = lambda _name: (0, 0x250)
+        rcode.proc_base = lambda _name, _sig, _trailer: 0x100
+        rcode._proc_entries = lambda _base, _sig, _name: ([(2, 5)], 5, 0x200)
+        rcode._seq = lambda _start, _last, _depth: ([('ASSIGN', 1, 'p', '1')], 0x351)
+        with self.assertRaisesRegex(Refused, "body does not end at the record trailer"):
+            rcode.procedure("P", {"params": [{"name": "p", "type": 4, "mode": 1, "extent": 0}]})
+
+    def test_procedure_renderer_distinguishes_empty_and_value_return(self):
+        base = {"kind": "PROCEDURE", "name": "P", "params": [], "locals": {}, "labels": set()}
+        from progress_decompiler.function_decoder import render
+        self.assertIn("RETURN.\nEND PROCEDURE.", render(dict(base, body=[("PRETURN", 1, None)])))
+        self.assertIn('RETURN "x".\nEND PROCEDURE.', render(dict(base, body=[("PRETURN", 1, '"x"')])))
 
     def test_unknown_input_is_refused(self):
         with self.assertRaises(Refused):
@@ -189,6 +300,133 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         for offset in (31, 40, 54):
             with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "node outside pool"):
                 rcode.expr(offset, {})
+
+    @staticmethod
+    def _hostile_expression(opcode, size, *, arity=0, pool_size=64):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(160)
+        data[64] = 0x10; data[65] = arity; data[66] = opcode
+        data[70:72] = size.to_bytes(2, "little")
+        rcode.d, rcode.pool, rcode.sB, rcode.txs = bytes(data), 64, pool_size, -1
+        rcode._frame, rcode._names, rcode._locals, rcode._nparams = 1, {}, {}, 0
+        return rcode, data
+
+    def test_expression_rejects_truncated_string_node_before_field_reads(self):
+        rcode, _ = self._hostile_expression(0x98, 8)
+        with self.assertRaisesRegex(Refused, "truncated opcode 0x98"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_integer_constant_shorter_than_value_field(self):
+        rcode, data = self._hostile_expression(0x25, 24)
+        data[83] = 4  # dtype INTEGER
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "truncated integer constant"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_truncated_reference_node(self):
+        rcode, _ = self._hostile_expression(0x22, 8)
+        with self.assertRaisesRegex(Refused, "truncated opcode 0x22"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_child_outside_pool(self):
+        rcode, data = self._hostile_expression(0x13, 16, arity=1, pool_size=16)
+        data[72:74] = (32).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "child outside node"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_string_outside_file(self):
+        rcode, data = self._hostile_expression(0x98, 24)
+        rcode.txs = 100
+        data[80:84] = (1000).to_bytes(4, "little")
+        data[84:88] = (4).to_bytes(4, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "string outside text segment"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_self_referential_child(self):
+        rcode, data = self._hostile_expression(0x13, 16, arity=1)
+        data[72:74] = (0).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "child outside node"):
+            rcode.expr(64, {})
+
+    def test_expression_rejects_overlapping_sibling_nodes(self):
+        rcode, data = self._hostile_expression(0x00, 24, arity=2)
+        data[72:74] = (16).to_bytes(2, "little")
+        data[74:76] = (16).to_bytes(2, "little")
+        data[80:82] = (0x10).to_bytes(2, "little")
+        data[86:88] = (8).to_bytes(2, "little")
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "overlapping child nodes"):
+            rcode.expr(64, {})
+
+    def test_exponential_shared_child_repro_is_refused_under_one_second(self):
+        rcode, _ = self._hostile_expression(0x00, 260, arity=2, pool_size=260)
+        data = bytearray(260)
+        # 19 nested binary levels each point twice to same next-level subtree.
+        current = 0
+        for level in range(19):
+            remaining = 260 - level * 12
+            data[current + 2] = 0x00
+            data[current + 1] = 2
+            data[current + 6:current + 8] = remaining.to_bytes(2, "little")
+            data[current + 8:current + 10] = (12).to_bytes(2, "little")
+            data[current + 10:current + 12] = (12).to_bytes(2, "little")
+            current += 12
+        data[current + 2] = 0x25
+        data[current + 6:current + 8] = (32).to_bytes(2, "little")
+        data[current + 19] = 4
+        data[current + 24:current + 32] = (1).to_bytes(8, "little")
+        rcode.d, rcode.pool, rcode.sB = bytes(data), 0, 260
+        started = time.perf_counter()
+        with self.assertRaisesRegex(Refused, "overlapping child nodes"):
+            rcode.expr(0, {})
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 1.0, f"refusal took {elapsed:.6f}s")
+
+    def test_expression_node_budget_is_enforced(self):
+        def tree(level):
+            if level == 0:
+                leaf = bytearray(24)
+                leaf[2] = 0x25
+                leaf[6:8] = (24).to_bytes(2, "little")
+                leaf[19] = 5
+                leaf[22:24] = (2).to_bytes(2, "little")
+                return leaf
+            children = [tree(level - 1) for _ in range(3)]
+            node = bytearray(14)
+            node[1], node[2] = 3, 0x16
+            offset = 14
+            for index, child in enumerate(children):
+                node[8 + 2 * index:10 + 2 * index] = offset.to_bytes(2, "little")
+                node.extend(child)
+                offset += len(child)
+            node[6:8] = len(node).to_bytes(2, "little")
+            return node
+
+        payload = tree(6)
+        rcode = RCode.__new__(RCode)
+        data = bytearray(64) + payload
+        rcode.pool, rcode.sB, rcode.txs = 64, len(payload), -1
+        rcode.d = bytes(data)
+        with self.assertRaisesRegex(Refused, "expression node budget exceeded"):
+            rcode.expr(64, {})
+
+    def test_expression_text_budget_is_enforced(self):
+        text = b"x" * (64 * 1024 + 1)
+        data = bytearray(100 + len(text))
+        data[64 + 2] = 0x98
+        data[64 + 6:64 + 8] = (24).to_bytes(2, "little")
+        data[64 + 16:64 + 20] = (4).to_bytes(4, "little")
+        data[64 + 20:64 + 24] = len(text).to_bytes(4, "little")
+        data[96:100] = b"TXS\x00"
+        data[100:] = text
+        rcode = RCode.__new__(RCode)
+        rcode.d, rcode.pool, rcode.sB, rcode.txs = bytes(data), 64, 24, 96
+        with patch.object(rcode, "bytes_at", side_effect=AssertionError("literal copied before budget check")):
+            with self.assertRaisesRegex(Refused, "expression text budget exceeded"):
+                rcode.expr(64, {})
 
     def test_assign_target_type_must_match_parameter_and_local(self):
         rcode = RCode.__new__(RCode)
@@ -362,13 +600,14 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                         "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
                         "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
                         "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21",
-                        "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22"):
+                        "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22",
+                        "expr-23", "expr-23b", "holdout-23"):
             normal = root / dataset / "artifacts" / "normal"
             files = sorted(normal.glob("*/1/program.r"))
             evidence_files.extend(files)
         corpus = Path(__file__).resolve().parents[1] / "referencias"
         names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
-                 "dvwm05.r", "es00121.r", "dvcr11.r")
+                 "dvwm05.r", "es00121.r", "dvcr11.r", "dvwm11rp.r", "dvwm11rpatt.r")
         corpus_files = [corpus / name for name in names]
         missing = [str(path) for path in corpus_files if not path.is_file()]
         self.assertFalse(missing, f"missing reference R-code: {missing}")
@@ -376,6 +615,39 @@ class FunctionEvidenceGateTests(unittest.TestCase):
         for path in [*evidence_files, *corpus_files]:
             with self.subTest(file=str(path)):
                 self._compare_file(path)
+
+    def test_procedures_match_frozen_v8_and_corpus_inventory(self):
+        root = _evidence_root()
+        files = []
+        datasets = ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
+                    "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
+                    "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
+                    "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21",
+                    "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22",
+                    "expr-23", "expr-23b", "holdout-23")
+        for dataset in datasets:
+            files.extend(sorted((root / dataset / "artifacts" / "normal").glob("*/1/program.r")))
+        corpus = Path(__file__).resolve().parents[1] / "referencias"
+        files.extend(path for path in corpus.rglob("*.r") if b"\x00PROC " in path.read_bytes())
+        self.assertTrue(files, "no procedure R-code evidence found")
+        decoded = 0
+        for path in sorted(set(files)):
+            data = path.read_bytes(); oracle = self.rule.RCode(data)
+            sigs = oracle.proc_signatures()
+            actual = {item["name"]: item for item in decode_procedures(data)}
+            self.assertEqual(set(sigs), set(actual), str(path))
+            for name, entries in sigs.items():
+                item = actual[name]
+                if len(entries) != 1:
+                    self.assertEqual(("refused", "duplicate signatures"), (item["status"], item["reason"])); continue
+                try:
+                    expected = ("decoded", self.rule.render(oracle.procedure(name, entries[0])))
+                except self.rule.Refused as exc:
+                    expected = ("refused", str(exc))
+                got = (item["status"], item.get("abl") if item["status"] == "decoded" else item.get("reason"))
+                with self.subTest(file=str(path), procedure=name): self.assertEqual(expected, got)
+                decoded += item["status"] == "decoded" and path.is_relative_to(corpus)
+        self.assertEqual(22, decoded, "expected 22 corpus procedures decoded")
 
 
 if __name__ == "__main__":

@@ -1181,3 +1181,47 @@ parcial.
 O dono decidiu retirar a pré-release v0.1.0 por conter a falsa tradução descrita
 na Etapa 21 e preparar v0.1.1 com decoder v7. Remoção da release anterior e
 publicação da nova ficam com o planner. A Fase 1 continua aberta.
+
+## 2026-11-12 — stage/23-procedures — Etapa 23: decoder v8 (procedures internas)
+
+A análise dos registros identificou o nome da procedure em `A+k`, `f[1]=self+4`
+e `f[5]` como trailer local. A base local `L` contém assinatura e handlers;
+entradas de parâmetro em `+0x38` são cabeçalhos de frame. Cada procedure usa
+frame próprio, protegendo referências globais. `RETURN.` foi identificado como
+constante CHARACTER vazia. Esses achados sustentam apenas a família decodificada.
+
+A regra v8, SHA-256
+`FBECB1A4A74EE4DD8C9D41EFC36933D56BBBCA0AB99AC8AA36CBBB449A808ED7`, foi
+congelada antes de holdout-23. Holdout: 14 casos; 8 unidades decodificadas (7
+procedures e 1 função auxiliar), 121 SAME, 0 DIFF; `Pv` decodificada sem oráculo,
+não validada; 10 procedures recusadas e 0 aceitações indevidas. Das recusas, 7
+negativos esperados: referência global, `RUN`, forma sem `NO-UNDO`, sem parâmetro,
+`EXTENT`, `MESSAGE` e `ON ERROR`. Três recusas conservadoras: loop como último
+comando, `REPEAT` com `ASSIGN` inline no início e `SUBSTRING/2`. `Pv` (`PRIVATE`)
+não foi recusada: regex de seleção do oráculo não casa `PROCEDURE x PRIVATE:`,
+portanto procedimento decodificado sem oráculo e sem validação comportamental.
+
+No corpus: 812 SAME, 0 DIFF (578 funções, 192 `dvbb01`, 42 `dvrt01a/02a`),
+22 procedures decodificadas e 15 `no_oracle`: 14 procedures
+`pi-seta-return-value` originadas de include e função `dvcr11:limpa-texto` sem
+par de basename. O oráculo `.p`/`.w` só é usado quando o basename é único. O
+summary final do corpus registra 3.274 recusas de procedure (resultados de
+decode, não nomes canônicos únicos); forma sem `NO-UNDO` é motivo majoritário.
+Summaries finais: corpus SHA-256
+`317B7ADD18AB9A2C9D2C9B1D19E777C097C9117C4053475ADE6A5A5A7A3437EA`; holdout
+SHA-256 `E1B315F23FF2517F88263B012831532BCD570B3CD6B386F11A74C7941425AA60`.
+
+O gate executa `RUN` e reseta `RETURN-VALUE`; enquadra escalares com
+`U/V<len>`. Timeout é detectado por `ETIME` — antes, laços interrompidos
+podiam coincidir e contar como SAME, afetando somente sintéticos com timeout.
+O oráculo adapta `LIKE` para `AS`; `INITIAL` e `FORMAT` não foram validados.
+Após revisão supervisora, robustez inclui validações por opcode, revisita e
+sobreposição de nós, budget de 1024 nós/64 KiB. Limite de string TXS é apenas
+EOF do arquivo; limite de segmento não foi comprovado.
+
+Escopo provado: procedures internas `NO-UNDO` com parâmetros `INPUT`, `OUTPUT`
+ou `INPUT-OUTPUT`, e `RETURN` com ou sem valor, nos casos testados. Sem
+parâmetro, sem `NO-UNDO`, `RUN` e referências globais seguem recusados. `Pv`
+(`PRIVATE`) foi decodificada, mas sem oráculo e não validada: regex de seleção
+não casa `PROCEDURE x PRIVATE:`. Resultados não demonstram descompilação geral;
+produto continua reconstrutor parcial e Fase 1 permanece aberta, sem promoção ou release.
