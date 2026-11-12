@@ -1149,3 +1149,29 @@ Limites: evidência restrita às derivações e verificações citadas; três re
 de corpus não estabelecem cobertura geral de `FORWARD`. Não implica semântica
 geral de opcode/registros, nem descompilação geral; produto permanece
 reconstrutor parcial.
+
+## 2026-11-11 — stage/21-case-repeat — Etapa 21: decoder v7 (CASE, REPEAT, fim de bloco por linha END)
+
+A falsa tradução publicada na release v0.1.0 era da v5 e também afetava a v6
+em `dev`: `IF THEN DO` sem `ELSE` usava `BLK+20` incorretamente para encerrar
+blocos com três ou mais comandos.
+Em `dvcs05b`/`dvcs05c`, `fnNatExcluida` tinha `RETURN FALSE` fora de `DO` e
+`piEspDocto=6` permanecia inalcançável. Vetores anteriores não incluíam `6`, e
+o produto truncava vetores em 64.
+
+A v7 usa a linha `END` como limite de frame (`+0x4C`), recusa o caso
+inalcançável e confere linhas. Derivações: `expr-21`, `expr-21b`, `expr-21c` e
+`expr-21d`. O harness de comparação, que usava `CHR(1)` como delimitador e
+colidia com um valor `CHR(1)`, foi corrigido para comprimento prefixado.
+
+A regra `53719BBCB1285F0D74F07E60674161EC9F0E590903764ED08255FB1EF25AEE76`
+foi congelada antes do holdout-22: 309 SAME, 0 DIFF, 7 recusas, 0 falsas
+aceitações; duas recusas conservadoras de `DO` em linha única. No corpus: 578
+SAME, 0 DIFF. Hash do produto:
+`7F9008B36CDBF9D5A0E5362D77102A54BB195DE64C232BCCD55F40EA90A871EC`.
+Hash do holdout: `0586E06F75AF405296F5794D0DFC115371DA579FA3A4740AD9BD21628AFC6ECC`.
+Commits: `1ae46ed` e `3008bcb`.
+
+Resultados limitados aos vetores e casos medidos; recusas conservadoras e
+corpus não demonstram cobertura geral. O produto permanece reconstrutor
+parcial.
