@@ -1225,3 +1225,19 @@ parâmetro, sem `NO-UNDO`, `RUN` e referências globais seguem recusados. `Pv`
 (`PRIVATE`) foi decodificada, mas sem oráculo e não validada: regex de seleção
 não casa `PROCEDURE x PRIVATE:`. Resultados não demonstram descompilação geral;
 produto continua reconstrutor parcial e Fase 1 permanece aberta, sem promoção ou release.
+
+## 2026-11-12 — stage/24-undo-procedures — Etapa 24: decoder v9 (áreas UNDO, INITIAL de parâmetros)
+
+A v8 em `main` tinha falsa tradução: descartava `INITIAL` de parâmetro (ex. `DEFINE OUTPUT PARAMETER r AS INTEGER NO-UNDO INITIAL 4`). Reproduções `expr-24e/pi_out` e `expr-24e/pi_chr`. Defeito corrigido nesta etapa; release v0.1.1 usa decoder v7 e não contém suporte a procedures, portanto não inclui esse defeito.
+
+Pesquisa identificou duas áreas de armazenamento por bloco, NO-UNDO e UNDO. Registro de nome fornece frames explícitos em `+78/+80` e contagem de áreas `+84`; trailers separados `f4/f5`. A lista de INITIAL da área UNDO inicia em `w0-3`, contém entradas `[len][bytes]`, `0xfd` representa `?` e lista termina em byte zero. Locais UNDO são emitidos sem `NO-UNDO`; procedure sem parâmetro aceita, usando frames do registro. Regra v9 SHA-256 `2B24F0AEB0D348EAA39191F61190507ED79F2E0A52195C818F81CC50DF2B6D21`, congelada antes do holdout-24.
+
+Holdout-24: 86 SAME, 0 DIFF; 7 recusas corretas, 0 aceitações indevidas. Casos recusados incluem duas referências globais, `RUN`, `EXTENT`, `INITIAL DATE`/`DECIMAL` em área UNDO e função com local UNDO; uma recusa conservadora `h_mix`. Gate corrigido: `RUN` sem parênteses quando procedure não tem parâmetros; extração de oráculo por balanceamento de blocos, aceitando `PROCEDURE x.`/`END.` e recusando rotina aninhada; regex `LIKE` não consome ponto final; vetores CHARACTER de 40, 120 e 260 caracteres, cobrindo ramos de comprimento ausentes nos vetores anteriores.
+
+Corpus: 882 SAME, 0 DIFF; 25 procedures decodificadas. `es0001rp:calcula-linhas` validada contra `referencias/es0001rp.p`. 17 `no_oracle`: 15 anteriores + `es0001ttrp:calcula-linhas` e `es0002rp:calcula-linhas`, sem `.p`/`.w` de mesmo basename. Gate recusou milhares de procedures conservadoramente; gargalos por contagem de recusas: registro sem área (1292, UI), base não encontrada (633), comandos não suportados, `RUN` (176), handlers explícitos e tipo 10. Contagens são ocorrências de recusas, não universo de formas únicas.
+
+Rodada 2b substituiu balanceamento por regex por leitura de comandos ABL no texto mascarado, com terminadores `.`/`:` seguidos de whitespace/EOF; colon de atributo e decimais internos não encerram comando. Comparação textual contra implementação anterior nos oráculos `dvbb01.p`, `dvrt01a.w`, `dvrt02a.w`, `es0001rp.p`: inventário de 57 cabeçalhos; 37 extrações idênticas, 20 slices diferentes. Diferenças reportadas ao supervisor; baseline é implementação anterior, não corpus independente congelado.
+
+Rodada 3 também aborta extração quando qualquer comando após cabeçalho começa por `PROCEDURE` ou `FUNCTION`, terminado por `:` ou `.`; cobre `FORWARD` e lookalikes como `RUN proc-x`, `my-procedure` e `obj:PROCEDURE`.
+
+Summaries rodada 3: `gate-product-v9-r3/gate-summary.json` SHA-256 `4256F1F548297174557C66698F78FFC182AFBFE200B77DF9E5B879FE8588C8FA`; `gate-holdout24-v9-r3/gate-summary.json` SHA-256 `122A4C6C49E4A1DD0F6D4F856EE23E75A4044870B5ADAD8CB0606F56EE5AAA63`. Suíte completa: 588 testes, 10 opt-in ignorados. Fase 1 segue aberta. Limite real do segmento TXS continua não comprovado; literais limitados ao arquivo. Esta etapa não prova reconstrução geral.
