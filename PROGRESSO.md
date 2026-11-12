@@ -6,6 +6,18 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 22: dono decidiu retirar v0.1.0 e preparar pré-release v0.1.1 com
+  decoder v7. Remoção e publicação cabem ao planner; Fase 1 continua aberta.
+- Etapa 21: decoder v7 corrige falsa tradução em IF THEN DO sem ELSE com três
+  ou mais comandos, presente na v5 da release v0.1.0 e na v6 anterior em dev.
+  `dvcs05b`/`dvcs05c:fnNatExcluida` foram afetadas. Corpus: 578 SAME, 0 DIFF; holdout-22:
+  309 SAME, 0 DIFF, sete recusas e nenhuma aceitação indevida. Escopo §3;
+  detalhes e hashes no histórico.
+- Etapa 20: decoder v6 cobre FORWARD, ASSIGN múltiplo inline e builtins
+  adicionais (§3), nos casos testados. Corpus: 19 funções com oráculo,
+  418/418 chamadas SAME, 0 DIFF; uma função decodificada sem oráculo não foi
+  validada e uma foi recusada por FIND. Holdout-21: 301/301 SAME, seis recusas
+  corretas e nenhuma aceitação indevida. Detalhes e hashes no histórico.
 - Etapa 18: decoder v5 corrige risco de falsa tradução da v3 em `dev`: slots
   pertencem a frames, de modo que uma global podia ser confundida com parâmetro.
   O risco não se materializou nas oito funções v3 do corpus, que não usavam
@@ -13,8 +25,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   recupera INITIAL e fluxo estruturado restrito (§3). Corpus: 16 funções
   decodificadas, 397 SAME e 0 DIFF; holdout-20/20b: 232 SAME, 0 DIFF e sete
   recusas corretas. Evidências e limites em `docs/progresso-historico.md`.
-- Etapas 13–18: decoder de FUNCTION para OpenEdge 12.2, perfil normal, com
-  geração `.p` CP850 e comparação comportamental limitada em quatro pares do
+- Etapas 13–21: decoder de FUNCTION para OpenEdge 12.2, perfil normal, com
+  geração `.p` CP850 e comparação comportamental limitada em pares do
   corpus. Gate do PRD para descompilação funcional atingido somente no
   subconjunto testado; produto continua reconstrutor parcial. Evidências,
   holdouts, ressalvas e hashes em `docs/progresso-historico.md`.
@@ -288,6 +300,12 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       A v5 também cobre, nos casos testados, IF/ELSE com DO, DO simples,
       DO TO/BY, DO WHILE, LEAVE/NEXT com rótulos, MODULO, locais com INITIAL
       e checagem de frame. A evidência não estende a prova a todas as combinações.
+      A v6 acrescenta FORWARD, ASSIGN múltiplo em qualquer posição, ASC, CHR,
+      LEFT-TRIM, RIGHT-TRIM, ABSOLUTE, DECIMAL, NUM-ENTRIES, ENTRY, LOOKUP,
+      FILL, R-INDEX, ROUND, TRUNCATE, MONTH, DAY, YEAR, WEEKDAY, TRIM com dois
+      argumentos, BEGINS, MATCHES e menos unário, nas aridades testadas.
+      A v7 acrescenta CASE com WHEN/OR/OTHERWISE, ramos DO e aninhamento, além
+      de REPEAT, REPEAT WHILE e REPEAT TO com handlers padrão, nos casos testados.
       Isso não é prova exaustiva de cada combinação ou de cada opcode.
 - [ ] Identidade e limites gerais de corpos de funções e seus descritores;
       a tabela candidata não é admitida como mapa geral de ranges.
@@ -297,11 +315,13 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       identificação de opcode, limite ou operandos.
 - [ ] Recuperação de corpos de procedures.
 - [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.
-- [ ] Recuperação geral de procedures, bloco principal e banco; REPEAT, FOR EACH,
-      CASE, globais/shared, variável sem NO-UNDO, EXTENT, ENTRY/NUM-ENTRIES,
-      STRING com formato, FORWARD, OUTPUT, MESSAGE/DISPLAY, SUBSTRING de dois
-      argumentos e MIN-SIZE permanecem fora do subconjunto aceito. Cinco funções
-      recusadas no corpus v5 permanecem não recuperadas.
+- [ ] Recuperação geral de procedures, bloco principal e banco; FOR EACH/REPEAT FOR,
+      REPEAT/DO com ON ERROR/ENDKEY/STOP explícitos, TRANSACTION, bloco DO em
+      linha única, código inalcançável, globais/shared, variável sem NO-UNDO, EXTENT, ENTRY/LOOKUP ou
+      NUM-ENTRIES com delimitador, LOGICAL(), FUNCTION … IN SUPER, STRING com
+      formato, OUTPUT, MESSAGE/DISPLAY, SUBSTRING de dois argumentos e MIN-SIZE
+      permanecem fora do subconjunto aceito. Uma função recusada no corpus v7
+      permanece não recuperada.
 
 Etapa 17 (decoder v3) comprova somente os casos comportamentais cobertos para
 DATE/DECIMAL/CAPS/UPPER/LC/LENGTH/INDEX/INTEGER/STRING/REPLACE, chamadas entre

@@ -47,7 +47,7 @@ class SelfTestTests(unittest.TestCase):
             self.assertEqual(source, source.decode("cp850").encode("cp850"))
             self.assertIn("DOCUMENTARY RECONSTRUCTION", source.decode("cp850"))
             self.assertEqual(
-                "structural inspection with documentary source; no functional decompilation",
+                "structural inspection with documentary source; functional reconstruction only for the proven subset, refused otherwise",
                 result["claim"],
             )
 

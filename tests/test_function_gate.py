@@ -96,7 +96,7 @@ class BehaviourClassificationTests(unittest.TestCase):
 
     def test_harness_rows_pair_each_vector_and_require_terminator(self):
         vectors = [("0",), ("1",)]
-        rows = ["0|0|0", "1|ERR:78|ERR:78", "END-OF-HARNESS"]
+        rows = ["F\x010\x010\x010", "F\x011\x01ERR:78\x01ERR:78", "END-OF-HARNESS"]
         messages = {(i, side): [] for i in range(2) for side in ("REC", "ORA")}
         self.assertEqual(
             [
@@ -110,26 +110,34 @@ class BehaviourClassificationTests(unittest.TestCase):
         vectors = [("0",)]
         messages = {(0, "REC"): [], (0, "ORA"): []}
         with self.assertRaises(ValueError):
-            parse_harness_rows(["0|0|0"], vectors, messages)
+            parse_harness_rows(["F\x010\x010\x010"], vectors, messages)
         with self.assertRaises(ValueError):
-            parse_harness_rows(["0|0|0", "END-OF-HARNESS", "unexpected"], vectors, messages)
+            parse_harness_rows(["F\x010\x010\x010", "END-OF-HARNESS", "unexpected"], vectors, messages)
         with self.assertRaises(ValueError):
-            parse_harness_rows(["unhandled error", "0|0|0", "END-OF-HARNESS"], vectors, messages)
+            parse_harness_rows(["unhandled error", "F\x010\x010\x010", "END-OF-HARNESS"], vectors, messages)
 
 
 class ParameterVectorTests(unittest.TestCase):
     def test_supported_parameter_types_have_deterministic_values(self):
         vectors = parameter_vectors(["INTEGER", "CHARACTER", "LOGICAL"])
         self.assertTrue(vectors)
-        self.assertLessEqual(len(vectors), 64)
+        self.assertLessEqual(len(vectors), 96)
         self.assertTrue(all(len(vector) == 3 for vector in vectors))
         self.assertTrue(all(isinstance(value, str) for vector in vectors for value in vector))
 
     def test_vector_count_is_capped_at_64(self):
-        self.assertEqual(64, len(parameter_vectors(["INTEGER"] * 8)))
+        self.assertEqual(96, len(parameter_vectors(["INTEGER"] * 8)))
+
+    def test_large_vector_set_is_spaced_as_research(self):
+        from itertools import product
+        axis = [x[0] for x in parameter_vectors(["INTEGER"])]
+        allc = list(product(axis, repeat=3))
+        vectors = parameter_vectors(["INTEGER"] * 3)
+        self.assertEqual(96, len(vectors))
+        self.assertEqual([allc[(k * len(allc)) // 96] for k in range(96)], vectors)
 
     def test_single_parameter_vectors_include_required_values(self):
-        self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?")], parameter_vectors(["INTEGER"]))
+        self.assertEqual([(x,) for x in ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6")], parameter_vectors(["INTEGER"]))
         self.assertEqual([(x,) for x in ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?")], parameter_vectors(["CHARACTER"]))
         self.assertEqual([(x,) for x in ("TRUE", "FALSE", "?")], parameter_vectors(["LOGICAL"]))
 
@@ -142,6 +150,13 @@ class ParameterVectorTests(unittest.TestCase):
 
 
 class OracleExtractionTests(unittest.TestCase):
+    def test_forward_and_main_are_not_part_of_definition(self):
+        for header in ("FUNCTION f RETURNS INTEGER ():", "FUNCTION f RETURNS INTEGER:"):
+            definition = header + " RETURN 1. END FUNCTION."
+            source = "FUNCTION f RETURNS INTEGER () FORWARD.\nMESSAGE 'main'.\n" + definition
+            with self.subTest(header=header):
+                self.assertEqual(definition, extract_oracle_function(source, "f"))
+
     def test_extracts_name_case_insensitively(self):
         source = "FUNCTION colorbgr RETURNS INTEGER (): RETURN 1. END FUNCTION."
         result = extract_oracle_function(source, "ColorBGR")
@@ -157,6 +172,93 @@ class OracleExtractionTests(unittest.TestCase):
 
 
 class HarnessTests(unittest.TestCase):
+    def test_harness_unreachable_warning_is_retained(self):
+        from progress_decompiler.function_gate import _compiler_warnings
+        warning = "Statement will not be reached. (15090)"
+        self.assertEqual([warning], _compiler_warnings("", warning + "\nother"))
+
+    def test_length_framed_results_preserve_chr1_pipes_and_newlines(self):
+        from progress_decompiler.function_gate import parse_harness_bytes
+        messages = {(0, "REC"): [], (0, "ORA"): []}
+        for newline in (b"\n", b"\r\n"):
+            rec, ora = "a\x01|b\r\nc", "a\x01|b\r\nc"
+            data = (b"@@F|0|" + str(len(rec)).encode() + b"|" + rec.encode("cp850") + b"|" +
+                    str(len(ora)).encode() + b"|" + ora.encode("cp850") + newline + b"END-OF-HARNESS" + newline)
+            calls = parse_harness_bytes(data, [()], messages, "F")
+            self.assertEqual(rec, calls[0]["value_rec"])
+            self.assertEqual("SAME", calls[0]["status"])
+
+    def test_length_framed_results_report_truncated_position(self):
+        from progress_decompiler.function_gate import parse_harness_bytes
+        with self.assertRaisesRegex(ValueError, "truncated result value at position"):
+            parse_harness_bytes(b"@@F|0|5|ab", [()], {(0, "REC"): [], (0, "ORA"): []}, "F")
+
+    def test_oracle_original_forward_filtered_to_reachable_functions(self):
+        f = "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION."
+        helper = "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION."
+        source = "FUNCTION Helper RETURNS INTEGER ( ) FORWARD.\nFUNCTION Unused RETURNS INTEGER () FORWARD.\n" + f + helper
+        harness, _ = build_harness("F", f, f, [], reconstructed_functions=[f, helper],
+                                   oracle_functions=[f, helper], oracle_source=source)
+        self.assertIn("FUNCTION Ora_Helper RETURNS INTEGER ( ) FORWARD.", harness)
+        self.assertNotIn("FUNCTION Ora_Unused", harness)
+        self.assertNotIn("FUNCTION Ora_F RETURNS INTEGER () FORWARD.", harness)
+
+    def test_result_values_can_contain_pipe(self):
+        messages = {(0, "REC"): [], (0, "ORA"): []}
+        calls = parse_harness_rows(["F\x010\x01a|b\x01a|b", "END-OF-HARNESS"], [()], messages, "F")
+        self.assertEqual("SAME", calls[0]["status"])
+        self.assertEqual("a|b", calls[0]["value_rec"])
+
+    def test_harness_emits_forward_prototypes_and_chr1_four_field_rows(self):
+        function = "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION."
+        helper = "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION."
+        harness, _ = build_harness("F", function, function, [],
+                                   reconstructed_functions=[function, helper],
+                                   oracle_functions=[function, helper])
+        self.assertIn("FUNCTION Rec_F RETURNS INTEGER () FORWARD.", harness)
+        self.assertIn("FUNCTION Rec_Helper RETURNS INTEGER () FORWARD.", harness)
+        self.assertNotIn("FUNCTION Ora_F RETURNS INTEGER () FORWARD.", harness)
+        self.assertIn('STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".', harness)
+
+    def test_harness_rows_reject_wrong_field_count(self):
+        with self.assertRaisesRegex(ValueError, "invalid harness output"):
+            parse_harness_rows(["0\x011\x011", "END-OF-HARNESS"], [()],
+                               {(0, "REC"): [], (0, "ORA"): []})
+
+    def test_reconstructed_source_compilation_includes_forward_prototypes(self):
+        from progress_decompiler.function_gate import run_function_gate
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            binary = corpus / "sample.r"
+            binary.write_bytes(b"input")
+            (corpus / "sample.p").write_text(
+                "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION.\n"
+                "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION.", encoding="cp850")
+            decoded = [
+                {"name": "F", "status": "decoded", "block_offset": 0,
+                 "abl": "FUNCTION F RETURNS INTEGER (): RETURN Helper(). END FUNCTION."},
+                {"name": "Helper", "status": "decoded", "block_offset": 1,
+                 "abl": "FUNCTION Helper RETURNS INTEGER (): RETURN 1. END FUNCTION."},
+            ]
+            captured = []
+
+            def compile_one(reconstructed, *args):
+                captured.append(reconstructed.read_bytes().decode("cp850"))
+                return {"status": "not-compiled"}
+
+            with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=decoded), \
+                 patch("progress_decompiler.function_gate.openedge._compile_one", side_effect=compile_one):
+                run_function_gate([binary], corpus_root=corpus, output_dir=root / "out",
+                                  config=OpenEdgeConfig(root / "compiler", root, root))
+            self.assertIn("FUNCTION F RETURNS INTEGER () FORWARD.", captured[0])
+            self.assertIn("FUNCTION Helper RETURNS INTEGER () FORWARD.", captured[0])
+            self.assertLess(captured[0].index("FUNCTION Helper RETURNS INTEGER () FORWARD."),
+                            captured[0].index("FUNCTION F RETURNS INTEGER ():"))
+
     def test_reconstructed_and_oracle_names_are_isolated(self):
         harness, vectors = build_harness(
             "ColorBGR",
@@ -172,7 +274,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(2 * len(vectors), harness.count("DO STOP-AFTER 3 ON STOP UNDO, LEAVE:"))
         self.assertEqual(2 * len(vectors), harness.count('= "TIMEOUT".'))
         self.assertNotEqual([], vectors)
-        self.assertLessEqual(len(vectors), 64)
+        self.assertLessEqual(len(vectors), 96)
 
     def test_renames_declarations_and_calls_but_not_strings(self):
         reconstructed = 'FUNCTION ColorBGR RETURNS INTEGER (): RETURN Helper(ColorBGR()). END FUNCTION. /* "ColorBGR" */'
@@ -272,7 +374,7 @@ class HarnessTests(unittest.TestCase):
                 result_name, message_name = args[args.index("-param") + 1].split("|")
                 harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
                 name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
-                Path(result_name).write_bytes(b"0|1|1\nEND-OF-HARNESS\n")
+                Path(result_name).write_bytes((f"@@{name}|0|1|1|1|1\nEND-OF-HARNESS\n").encode("cp850"))
                 Path(message_name).write_text(f"CALL|{name}|0|REC\nCALL|{name}|0|ORA\n", encoding="cp850")
                 return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
 
@@ -337,7 +439,19 @@ class FunctionGateDecisionTests(unittest.TestCase):
             harness_text = Path(args[args.index("-p") + 1]).read_bytes().decode("cp850")
             name = re.search(r"CALL\|([^|]+)\|0\|REC", harness_text).group(1)
             vectors = len(re.findall(r"CALL\|" + re.escape(name) + r"\|\d+\|REC", harness_text))
-            Path(result_name).write_text("\n".join(rows_factory(vectors)) + "\n", encoding="cp850")
+            rows = rows_factory(vectors)
+            framed = []
+            for row in rows:
+                if row == "END-OF-HARNESS":
+                    framed.append(row)
+                    continue
+                parts = row.split("\x01")
+                if len(parts) != 4:
+                    framed.append("invalid")
+                    continue
+                name, index, rec, ora = parts
+                framed.append(f"@@{name}|{index}|{len(rec)}|{rec}|{len(ora)}|{ora}")
+            Path(result_name).write_bytes(("\n".join(framed) + "\n").encode("cp850"))
             Path(message_name).write_text("\n".join(messages_factory(name, vectors)) + "\n", encoding="cp850")
             return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
 
@@ -356,7 +470,7 @@ class FunctionGateDecisionTests(unittest.TestCase):
         for value in ("1", "ERR:78"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as temporary:
                 result = self._run_gate(
-                    Path(temporary), lambda count: [*(f"{i}|{value}|{value}" for i in range(count)), "END-OF-HARNESS"],
+                    Path(temporary), lambda count: [*(f"F\x01{i}\x01{value}\x01{value}" for i in range(count)), "END-OF-HARNESS"],
                     lambda name, count: self._messages(name, count, "same diagnostic", "same diagnostic"))
                 function = result["files"][0]["functions"][0]
                 self.assertEqual("no-same", function["behaviour"])
@@ -366,7 +480,7 @@ class FunctionGateDecisionTests(unittest.TestCase):
     def test_different_messages_produce_diff(self):
         with tempfile.TemporaryDirectory() as temporary:
             result = self._run_gate(
-                Path(temporary), lambda count: [*(f"{i}|1|1" for i in range(count)), "END-OF-HARNESS"],
+                Path(temporary), lambda count: [*(f"F\x01{i}\x011\x011" for i in range(count)), "END-OF-HARNESS"],
                 lambda name, count: self._messages(name, count, "REC diagnostic", "ORA diagnostic"))
             function = result["files"][0]["functions"][0]
             self.assertEqual("DIFF", function["calls"][0]["status"])
@@ -374,15 +488,24 @@ class FunctionGateDecisionTests(unittest.TestCase):
 
     def test_missing_terminator_and_messages_before_marker_are_run_failed(self):
         cases = (
-            (lambda count: [*(f"{i}|1|1" for i in range(count))],
+            (lambda count: [*(f"F\x01{i}\x011\x011" for i in range(count))],
              lambda name, count: self._messages(name, count, "", "")),
-            (lambda count: [*(f"{i}|1|1" for i in range(count)), "END-OF-HARNESS"],
+            (lambda count: [*(f"F\x01{i}\x011\x011" for i in range(count)), "END-OF-HARNESS"],
              lambda name, count: ["orphan message", *self._messages(name, count, "", "")]),
         )
         for rows, messages in cases:
             with self.subTest(case=cases.index((rows, messages))), tempfile.TemporaryDirectory() as temporary:
                 result = self._run_gate(Path(temporary), rows, messages)
                 self.assertEqual("run-failed", result["files"][0]["functions"][0]["behaviour"])
+
+    def test_invalid_row_is_run_failed_with_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._run_gate(Path(temporary),
+                lambda count: [*(f"F\x01{i}\x011" for i in range(count)), "END-OF-HARNESS"],
+                lambda name, count: self._messages(name, count, "", ""))
+            function = result["files"][0]["functions"][0]
+            self.assertEqual("run-failed", function["behaviour"])
+            self.assertIn("position", function["reason"])
 
     def test_timeout_is_run_failed_and_stops_when_requested(self):
         from progress_decompiler.function_gate import run_function_gate

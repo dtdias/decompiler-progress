@@ -15,8 +15,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-18" / "decode-rule-v5.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v5", path)
+    path = _evidence_root() / "expr-21" / "decode-rule-v7.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v7", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -204,6 +204,124 @@ class FunctionDecoderUnitTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "not strictly increasing"):
                 rcode._stmt(offset, 0)
 
+    def test_forward_without_line_entry_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = b'\0Foo\0' + bytes(100)
+        rcode.A, rcode.sA = 0, 16
+        with self.assertRaisesRegex(Refused, 'line table entry for Foo: 0 candidates'):
+            rcode.block('Foo')
+
+    def test_forward_two_structural_candidates_are_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = bytes(256)
+        rcode.stmt_base = 0
+        with patch.object(rcode, '_named_block', return_value=[]), patch.object(rcode, 'name_position', return_value=4), \
+             patch.object(rcode, 'line_entry', return_value=[1]), patch.object(rcode, '_structural_blocks', return_value=[1, 2]), \
+             patch.object(rcode, '_fields_ok', return_value=16), patch.object(rcode, 'u32', return_value=1):
+            with self.assertRaisesRegex(Refused, '2 unnamed candidates'):
+                rcode.block('Foo')
+
+    def test_duplicate_name_positions_are_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d, rcode.A, rcode.sA = b'\0Foo\0\0Foo\0', 0, 10
+        with self.assertRaisesRegex(Refused, '2 positions in segment A'):
+            rcode.name_position('Foo')
+
+    def test_ambiguous_inline_assign_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(256)
+        for n in (1, 2):
+            q = n * 0x30 + 0x10
+            data[q:q+4] = (0x9c).to_bytes(4, 'little')
+            data[q+20:q+24] = n.to_bytes(4, 'little')
+        rcode.d, rcode.stmt_base, rcode._fname = bytes(data), 0, 'F'
+        with self.assertRaisesRegex(Refused, 'ambiguous inline ASSIGN'):
+            rcode._inline_assign(0)
+
+    def test_entry_arity_three_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(64)
+        data[1:3] = bytes((3, 0x54))
+        data[6:8] = (32).to_bytes(2, 'little')
+        rcode.d, rcode.pool, rcode.sB = bytes(data), 0, 64
+        with self.assertRaisesRegex(Refused, 'opcode 0x54/3'):
+            rcode.expr(0, {})
+
+    def test_if_then_do_accepts_three_commands(self):
+        rcode = RCode.__new__(RCode)
+        rcode.stmt_base, rcode._fname, rcode._ends, rcode._stack = 0, "F", [], []
+        rcode.d = bytes(512)
+        values = {0x60: 0x80017FFF, 0x44: 1, 0x84: 1, 0x4C: 5}
+        rcode.u32 = lambda pos: values.get(pos, 0)
+        rcode.u16 = lambda pos: 1
+        expected = [("ASSIGN", 2, "a", "1"), ("ASSIGN", 3, "b", "2"), ("RETURN", 4, "0")]
+        with patch.object(rcode, "_is_trailer", return_value=False), patch.object(rcode, "_line_at", side_effect=[2, 3, 4, 6]), \
+             patch.object(rcode, "_stmt", side_effect=[(st, 200 + 32 * i) for i, st in enumerate(expected)]):
+            block, after = rcode._block(0, 0)
+        self.assertEqual(expected, block[3])
+        self.assertEqual(264, after)
+
+    def test_command_at_line_end_is_not_accepted_as_block_terminator(self):
+        rcode = RCode.__new__(RCode)
+        rcode._fname, rcode._ends = "F", []
+        with patch.object(rcode, "_is_trailer", return_value=False), patch.object(rcode, "_line_at", return_value=5):
+            with self.assertRaisesRegex(Refused, "statement on the END line"):
+                rcode._seq_endline(0, 5, 0)
+
+    def test_unreachable_statement_after_return_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode._fname, rcode.stmt_base, rcode._frame = "F", 0, 1
+        rcode.callees = []
+        rcode.signatures = lambda: {"F": [None]}
+        rcode.block = lambda name: (0, 0)
+        rcode.frame_id = lambda name: 1
+        rcode.stmt_base = 0
+        rcode._seq = lambda *args: ([("RETURN", 1, "0"), ("ASSIGN", 2, "x", "1")], 0)
+        with self.assertRaises(Refused):
+            rcode.function("F", {"params": [], "ret": 4})
+
+    def test_non_contiguous_when_case_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d, rcode.stmt_base, rcode._fname = bytes(256), 0, "F"
+        rcode._names = {}
+        rcode._statement_offsets = []
+        rcode.pool = 0
+        # Exercise CASE's WHEN-chain parser, where contiguity is validated.
+        rcode._fname = "F"
+        rcode._statement_offsets = []
+        rcode.u32 = lambda pos: {12: 0, 16: 40, 20: 0, 24: 1, 28: 0, 32: 0,
+                                  36: 200, 40: 0, 44: 1, 48: 0, 56: 0, 64: 0}.get(pos, 0)
+        with patch.object(rcode, "expr", return_value="x"), patch.object(rcode, "_branch", return_value=(("RETURN", 1, "0"), 100)), patch.object(rcode, "_lands", return_value=True):
+            with self.assertRaisesRegex(Refused, "contiguous"):
+                rcode._case(0, 1, 0)
+
+    def test_repeat_nonstandard_handler_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode._fname, rcode.stmt_base, rcode.d = "F", 0, bytes(512)
+        rcode._stack, rcode._ends = [], []
+        values = {0x60: 0x80017FFF, 0x44: 1, 0x84: 1, 0x7C: 0x200, 0x18: 152, 0x70: 0x100}
+        with patch.object(rcode, "u32", side_effect=lambda pos: values.get(pos, 0)), patch.object(rcode, "u16", return_value=1):
+            with self.assertRaisesRegex(Refused, "non-default condition handler"):
+                rcode._block(0, 0)
+
+    def test_repeat_transaction_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode._fname, rcode.stmt_base, rcode.d = "F", 0, bytes(512)
+        rcode._stack, rcode._ends = [], []
+        values = {0x60: 0x80017FFF, 0x44: 1, 0x84: 1, 0x7C: 0x200, 0x18: 152, 0x70: 0x101}
+        with patch.object(rcode, "u32", side_effect=lambda pos: values.get(pos, 0)), patch.object(rcode, "u16", return_value=1):
+            with self.assertRaisesRegex(Refused, "block flags 0x101"):
+                rcode._block(0, 0)
+
+    def test_do_with_handler_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode._fname, rcode.stmt_base, rcode.d = "F", 0, bytes(512)
+        rcode._stack, rcode._ends = [], []
+        values = {0x60: 0x80017FFF, 0x44: 1, 0x84: 1, 0x7C: 0x200, 0x18: 152}
+        with patch.object(rcode, "u32", side_effect=lambda pos: values.get(pos, 0)), patch.object(rcode, "u16", return_value=1):
+            with self.assertRaisesRegex(Refused, "block flags"):
+                rcode._block(0, 0)
+
 
 @unittest.skipUnless(os.environ.get("PROGRESS_R_EVIDENCE_GATE") == "1", "set PROGRESS_R_EVIDENCE_GATE=1 to read external evidence")
 class FunctionEvidenceGateTests(unittest.TestCase):
@@ -226,7 +344,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                 continue
             try:
                 function = rcode.function(name, sigs[0])
-                # v5 render accepts signature/declaration details in the same
+                # v6 render accepts signature/declaration details in the same
                 # returned function object; compare canonical ABL, not internals.
                 result = ("decoded", self.rule.render(function))
             except self.rule.Refused as exc:
@@ -242,12 +360,15 @@ class FunctionEvidenceGateTests(unittest.TestCase):
         evidence_files = []
         for dataset in ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
                         "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
-                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b"):
+                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
+                        "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21",
+                        "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22"):
             normal = root / dataset / "artifacts" / "normal"
             files = sorted(normal.glob("*/1/program.r"))
             evidence_files.extend(files)
         corpus = Path(__file__).resolve().parents[1] / "referencias"
-        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r")
+        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
+                 "dvwm05.r", "es00121.r", "dvcr11.r")
         corpus_files = [corpus / name for name in names]
         missing = [str(path) for path in corpus_files if not path.is_file()]
         self.assertFalse(missing, f"missing reference R-code: {missing}")
