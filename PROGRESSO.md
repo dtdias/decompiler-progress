@@ -6,8 +6,17 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
-- Etapa 22: dono decidiu retirar v0.1.0 e preparar pré-release v0.1.1 com
-  decoder v7. Remoção e publicação cabem ao planner; Fase 1 continua aberta.
+- Etapa 23: decoder v8 acrescenta procedures internas `NO-UNDO` com parâmetros
+  `INPUT`/`OUTPUT`/`INPUT-OUTPUT` e `RETURN` com ou sem valor, nos casos testados.
+  Holdout-23: 14 casos; 8 unidades decodificadas (7 procedures e 1 função auxiliar),
+  121 SAME, 0 DIFF; `Pv` decodificada sem oráculo, não validada; 10 procedures
+  recusadas (7 negativos esperados: global, RUN, sem `NO-UNDO`, sem parâmetro,
+  `EXTENT`, `MESSAGE`, `ON ERROR`; 3 conservadoras), 0 aceitações indevidas.
+  Corpus: 812 SAME, 0 DIFF; 22 procedures decodificadas; 15 `no_oracle` = 14
+  procedures `pi-seta-return-value` de includes + função `dvcr11:limpa-texto`.
+  Ver §3 e `docs/progresso-historico.md`; Fase 1 continua aberta, sem promoção.
+- Etapa 22: retirada de v0.1.0 e preparação de pré-release v0.1.1 com decoder
+  v7 eram decisão do dono; remoção/publicação cabem ao planner.
 - Etapa 21: decoder v7 corrige falsa tradução em IF THEN DO sem ELSE com três
   ou mais comandos, presente na v5 da release v0.1.0 e na v6 anterior em dev.
   `dvcs05b`/`dvcs05c:fnNatExcluida` foram afetadas. Corpus: 578 SAME, 0 DIFF; holdout-22:
@@ -307,19 +316,30 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       A v7 acrescenta CASE com WHEN/OR/OTHERWISE, ramos DO e aninhamento, além
       de REPEAT, REPEAT WHILE e REPEAT TO com handlers padrão, nos casos testados.
       Isso não é prova exaustiva de cada combinação ou de cada opcode.
+- [x] Etapa 23, nos casos testados: procedures internas `NO-UNDO` com
+      parâmetros `INPUT`, `OUTPUT` ou `INPUT-OUTPUT` e `RETURN` com ou sem
+      valor. Holdout v8: 14 casos, 8 unidades decodificadas (7 procedures +
+      1 função auxiliar), 121 SAME/0 DIFF; 10 recusas (7 negativas esperadas:
+      global, RUN, sem NO-UNDO, sem parâmetro, EXTENT, MESSAGE, ON ERROR; 3
+      conservadoras), 0 aceitações indevidas; Pv decodificada sem oráculo e não
+      validada. Corpus: 812 SAME/0 DIFF, incluindo funções e procedures com
+      oráculo. Isso não amplia a prova a procedures em geral.
 - [ ] Identidade e limites gerais de corpos de funções e seus descritores;
       a tabela candidata não é admitida como mapa geral de ranges.
 - [ ] Limites e formato gerais de instruções, e opcode/operandos de ASSIGN
       fora das famílias controladas.
 - [ ] Candidato segmentar de `REPEAT loop` em `directory:1`; ainda sem
       identificação de opcode, limite ou operandos.
-- [ ] Recuperação de corpos de procedures.
+- [ ] Procedures sem parâmetro, sem `NO-UNDO`, `RUN` e referências globais permanecem
+      recusados; recuperação geral de corpos de procedures não está provada.
+      `Pv` (`PRIVATE`) foi decodificada, mas não validada: regex do oráculo não casa
+      `PROCEDURE x PRIVATE:`, logo gate não tem oráculo.
 - [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.
 - [ ] Recuperação geral de procedures, bloco principal e banco; FOR EACH/REPEAT FOR,
       REPEAT/DO com ON ERROR/ENDKEY/STOP explícitos, TRANSACTION, bloco DO em
       linha única, código inalcançável, globais/shared, variável sem NO-UNDO, EXTENT, ENTRY/LOOKUP ou
       NUM-ENTRIES com delimitador, LOGICAL(), FUNCTION … IN SUPER, STRING com
-      formato, OUTPUT, MESSAGE/DISPLAY, SUBSTRING de dois argumentos e MIN-SIZE
+      formato, OUTPUT em FUNCTION, MESSAGE/DISPLAY, SUBSTRING de dois argumentos e MIN-SIZE
       permanecem fora do subconjunto aceito. Uma função recusada no corpus v7
       permanece não recuperada.
 
