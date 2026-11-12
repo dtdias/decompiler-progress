@@ -16,13 +16,42 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-23" / "decode-rule-v8.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v8", path)
+    path = _evidence_root() / "expr-24" / "decode-rule-v9.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v9", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+EVIDENCE_DATASET_MINIMUMS = {
+    "expr-15": 35, "expr-17": 30, "expr-17b": 14, "expr-18": 18,
+    "expr-18b": 9, "expr-18c": 5, "expr-18d": 6, "expr-18e": 5,
+    "expr-18f": 4, "expr-18g": 2, "holdout-17": 11, "holdout-18": 13,
+    "holdout-19": 13, "holdout-20": 11, "holdout-20b": 1, "expr-20": 10,
+    "expr-20b": 6, "expr-20c": 5, "expr-20d": 24, "holdout-21": 13,
+    "expr-21": 12, "expr-21b": 9, "expr-21c": 7, "expr-21d": 6,
+    "holdout-22": 12, "expr-23": 9, "expr-23b": 8, "holdout-23": 14,
+    "expr-24": 8, "expr-24b": 7, "expr-24c": 6, "expr-24d": 12,
+    "expr-24e": 4, "holdout-24": 14,
+}
+REFERENCE_RCODE_NAMES = (
+    "dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
+    "dvwm05.r", "es00121.r", "dvcr11.r", "dvwm11rp.r", "dvwm11rpatt.r",
+)
+
+
+def _require_evidence_files(test: unittest.TestCase, root: Path) -> dict[str, list[Path]]:
+    by_dataset = {}
+    for dataset, minimum in EVIDENCE_DATASET_MINIMUMS.items():
+        files = sorted((root / dataset / "artifacts" / "normal").glob("*/1/program.r"))
+        test.assertGreaterEqual(len(files), minimum,
+                                f"{dataset}: expected at least {minimum} run-1 R-code files, found {len(files)}")
+        empty = [str(path) for path in files if not path.is_file() or path.stat().st_size == 0]
+        test.assertFalse(empty, f"{dataset}: missing/empty R-code artifacts: {empty}")
+        by_dataset[dataset] = files
+    return by_dataset
 
 
 class FunctionDecoderUnitTests(unittest.TestCase):
@@ -80,13 +109,13 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         data = bytearray(128); data[0x50:0x54] = (1).to_bytes(4, "little")
         self.assertEqual([], decode_procedures(bytes(data)))
 
-    def test_procedure_signature_requires_parameter(self):
+    def test_procedure_without_parameters_is_accepted_by_entry_parser(self):
         data = bytearray(256); data[0x50:0x54] = (1).to_bytes(4, "little")
         data[128:144] = b"\x00PROC Empty 1,,\x00"
         rcode = RCode(bytes(data))
         self.assertEqual({"Empty": [{"params": [], "raw": "1,,"}]}, rcode.proc_signatures())
-        with self.assertRaisesRegex(Refused, "without parameters"):
-            rcode._proc_entries(0, {"params": []}, "Empty")
+        entries, frames, _ = rcode._proc_entries(0, {"params": []}, "Empty")
+        self.assertEqual(([], [], 0xE0), (entries, frames, _))
 
     def test_procedure_parameter_ref_out_of_frame_is_refused(self):
         data = bytearray(128); data[0x50:0x54] = (1).to_bytes(4, "little")
@@ -119,7 +148,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         data[132:136] = (8).to_bytes(4, "little")  # f[1] = record-relative name position + 4
         data[140:144] = (1).to_bytes(4, "little")  # f[3] != 0 => not NO-UNDO form
         rcode = RCode(bytes(data))
-        with self.assertRaisesRegex(Refused, "only NO-UNDO shape supported"):
+        with self.assertRaisesRegex(Refused, "record crosses segment A|record shape"):
             rcode.proc_record("P")
 
     def test_procedure_name_record_must_fit_entire_signature_region(self):
@@ -173,10 +202,12 @@ class FunctionDecoderUnitTests(unittest.TestCase):
 
     def test_procedure_body_must_stop_at_record_trailer(self):
         rcode = self._valid_rcode(bytearray(1024))
-        rcode.proc_record = lambda _name: (0, 0x250)
+        rcode.proc_record = lambda _name: (0, (0, 0x250))
         rcode.proc_base = lambda _name, _sig, _trailer: 0x100
-        rcode._proc_entries = lambda _base, _sig, _name: ([(2, 5)], 5, 0x200)
-        rcode._seq = lambda _start, _last, _depth: ([('ASSIGN', 1, 'p', '1')], 0x351)
+        rcode._proc_entries = lambda _base, _sig, _name: ([(2, 5)], [5], 0x200)
+        rcode._proc_areas = lambda *_args: {5: ("n", 1)}
+        rcode._proc_inits = lambda *_args: {}
+        rcode._seq = lambda _start, _last, _depth, **_kw: ([('ASSIGN', 1, 'p', '1')], 0x351)
         with self.assertRaisesRegex(Refused, "body does not end at the record trailer"):
             rcode.procedure("P", {"params": [{"name": "p", "type": 4, "mode": 1, "extent": 0}]})
 
@@ -595,39 +626,24 @@ class FunctionEvidenceGateTests(unittest.TestCase):
 
     def test_expr_runs_holdouts_and_named_reference_corpus(self):
         root = _evidence_root()
-        evidence_files = []
-        for dataset in ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
-                        "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
-                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
-                        "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21",
-                        "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22",
-                        "expr-23", "expr-23b", "holdout-23"):
-            normal = root / dataset / "artifacts" / "normal"
-            files = sorted(normal.glob("*/1/program.r"))
-            evidence_files.extend(files)
+        by_dataset = _require_evidence_files(self, root)
+        evidence_files = [path for files in by_dataset.values() for path in files]
         corpus = Path(__file__).resolve().parents[1] / "referencias"
-        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
-                 "dvwm05.r", "es00121.r", "dvcr11.r", "dvwm11rp.r", "dvwm11rpatt.r")
-        corpus_files = [corpus / name for name in names]
-        missing = [str(path) for path in corpus_files if not path.is_file()]
+        corpus_files = [corpus / name for name in REFERENCE_RCODE_NAMES]
+        missing = [str(path) for path in corpus_files if not path.is_file() or path.stat().st_size == 0]
         self.assertFalse(missing, f"missing reference R-code: {missing}")
-        self.assertTrue(evidence_files, "no run-1 R-code artifacts found")
         for path in [*evidence_files, *corpus_files]:
             with self.subTest(file=str(path)):
                 self._compare_file(path)
 
-    def test_procedures_match_frozen_v8_and_corpus_inventory(self):
+    def test_procedures_match_frozen_v9_and_corpus_inventory(self):
         root = _evidence_root()
-        files = []
-        datasets = ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
-                    "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
-                    "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
-                    "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21",
-                    "expr-21", "expr-21b", "expr-21c", "expr-21d", "holdout-22",
-                    "expr-23", "expr-23b", "holdout-23")
-        for dataset in datasets:
-            files.extend(sorted((root / dataset / "artifacts" / "normal").glob("*/1/program.r")))
+        by_dataset = _require_evidence_files(self, root)
+        files = [path for paths in by_dataset.values() for path in paths]
         corpus = Path(__file__).resolve().parents[1] / "referencias"
+        named_corpus = [corpus / name for name in REFERENCE_RCODE_NAMES]
+        missing = [str(path) for path in named_corpus if not path.is_file() or path.stat().st_size == 0]
+        self.assertFalse(missing, f"missing/empty named corpus R-code: {missing}")
         files.extend(path for path in corpus.rglob("*.r") if b"\x00PROC " in path.read_bytes())
         self.assertTrue(files, "no procedure R-code evidence found")
         decoded = 0
@@ -647,7 +663,18 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                 got = (item["status"], item.get("abl") if item["status"] == "decoded" else item.get("reason"))
                 with self.subTest(file=str(path), procedure=name): self.assertEqual(expected, got)
                 decoded += item["status"] == "decoded" and path.is_relative_to(corpus)
-        self.assertEqual(22, decoded, "expected 22 corpus procedures decoded")
+        self.assertEqual(25, decoded, "expected 25 corpus procedures decoded")
+
+    def test_expr24e_pi_out_and_pi_chr_render_parameter_initial(self):
+        root = _evidence_root() / "expr-24e" / "artifacts" / "normal"
+        for case, expected in (("pi_out", "INITIAL 4."), ("pi_chr", 'INITIAL "q".')):
+            path = root / case / "1" / "program.r"
+            self.assertTrue(path.is_file() and path.stat().st_size > 0,
+                            f"missing/empty expr-24e {case} program.r: {path}")
+            decoded = decode_procedures(path.read_bytes())
+            self.assertEqual(1, len(decoded), f"{case}: expected one decoded procedure")
+            self.assertEqual("decoded", decoded[0]["status"], case)
+            self.assertIn(expected, decoded[0]["abl"], case)
 
 
 if __name__ == "__main__":

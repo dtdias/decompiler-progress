@@ -1,11 +1,11 @@
-"""Porte da regra congelada v8 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v9 com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: FBECB1A4A74EE4DD8C9D41EFC36933D56BBBCA0AB99AC8AA36CBBB449A808ED7.
+Regra original SHA-256: 2B24F0AEB0D348EAA39191F61190507ED79F2E0A52195C818F81CC50DF2B6D21.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v8"
-RULE_SHA256 = "FBECB1A4A74EE4DD8C9D41EFC36933D56BBBCA0AB99AC8AA36CBBB449A808ED7"
+RULE_ID = "function-decoder-v9"
+RULE_SHA256 = "2B24F0AEB0D348EAA39191F61190507ED79F2E0A52195C818F81CC50DF2B6D21"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
@@ -160,14 +160,13 @@ class RCode:
                 raise Refused("expression text budget exceeded")
             return '"' + self.bytes_at(s, length).decode("cp850").replace('"', '""') + '"'
         if op == 0x22:
-            if self.u16(o + 16) != getattr(self, "_frame", None): raise Refused(f"reference outside function frame at {o}")
-            slot = self.u16(o + 18)
-            if slot not in names:
+            key = self._fk(self.u16(o + 16), self.u16(o + 18), f"reference outside function frame at {o}")
+            slot = key[1] if isinstance(key, tuple) else key
+            if key not in names:
                 if slot < 2 + getattr(self, "_nparams", 0) or not hasattr(self, "_locals"): raise Refused(f"unresolved slot {slot}")
                 tname(self.u16(o + 20))
-                names[slot] = f"lv{slot}"
-                self._locals[slot] = self.u16(o + 20)
-            return names[slot]
+                self._new_local(key, self.u16(o + 20))
+            return names[key]
         supported_children = (
             (op in BIN and arity == 2) or
             (op == 0x13 and arity == 1) or
@@ -312,22 +311,38 @@ class RCode:
             if h == 0 or self.u8(h - 1) != 0 or h + nf + 24 > a0 + self.sA: continue
             if self.u32(h + nf + 4) == h - self.stmt_base + 4: hits.append(h)
         if len(hits) != 1: raise Refused(f"procedure {name}: {len(hits)} name records")
-        f = [self.u32(hits[0] + nf + 4 * j) for j in range(6)]
-        if f[3] != 0 or f[4] != 0 or f[5] == 0: raise Refused(f"procedure {name}: record shape {[hex(x) for x in f]} (only NO-UNDO shape supported)")
-        return hits[0], f[5]
+        h = hits[0]
+        if h + nf + 96 > a0 + self.sA: raise Refused(f"procedure {name}: record crosses segment A")
+        f = [self.u32(h + nf + 4 * j) for j in range(6)]
+        if f[3] != 0 or (f[4] == 0 and f[5] == 0) or (f[4] and f[5] and f[4] >= f[5]):
+            raise Refused(f"procedure {name}: record shape {[hex(x) for x in f]}")
+        fu_id, fn_id, areas = self.u16(h + nf + 78), self.u16(h + nf + 80), self.u16(h + nf + 84)
+        if areas != (1 if f[4] else 0) + (1 if f[5] else 0): raise Refused(f"procedure {name}: area count {areas}")
+        if f[4] and f[5] and fu_id == fn_id: raise Refused(f"procedure {name}: equal area frames")
+        self._rec_frames = (fu_id if f[4] else None, fn_id if f[5] else None)
+        return h, (f[4], f[5])
 
-    def _proc_trailer(self, L, rel):
+    def _proc_trailer(self, L, rel, gap=0x38):
         o = L + rel
         if rel <= 0 or o + 20 > len(self.d): return False
         f0, f1, f2, f3, f4 = (self.u32(o + 4 * j) for j in range(5))
-        return f1 == 0 and f4 == rel + 0x38 and f0 > f3 > f2 > f4
+        return f1 == 0 and f4 == rel + gap and f0 > f3 > f2 > f4
+
+    def _undo_trailer(self, L, rel):
+        o = L + rel
+        if rel <= 0 or o + 0x30 > len(self.d): return False
+        w0 = self.u32(o)
+        return w0 > rel and all(self.u32(o + 4 * j) == 0 for j in range(1, 5)) and L + w0 + 0x10 <= len(self.d)
 
     def _proc_base_ok(self, L, trailer_rel):
         if L + 0xe0 > len(self.d) or self.u32(L + 0x60) != 0x80017FFF: return False
         for j, kind in enumerate((0xE865, 0xF752, 0xE5F6)):
             q = L + 0x80 + 0x20 * j
             if (self.u32(q), self.u32(q + 4), self.u32(q + 8), self.u32(q + 12), self.u32(q + 20)) != (0x4F, 0xFFFFFFFF, 0, 0, kind): return False
-        return self._proc_trailer(L, trailer_rel)
+        fu, fn = trailer_rel
+        if fn and not self._proc_trailer(L, fn, 0x40 if fu else 0x38): return False
+        if fu and not self._undo_trailer(L, fu): return False
+        return True
 
     def _proc_entries(self, L, sig, name):
         q, entries = L + 0xe0, []
@@ -343,10 +358,69 @@ class RCode:
             if self.u32(q + 36) != p["type"] << 8: raise Refused(f"{name}: parameter entry {j} type word")
             entries.append((self.u16(q), self.u16(q + 2)))
             q += 0x38
-        if not entries: raise Refused(f"{name}: procedure without parameters (frame id unknown)")
-        frames = {fr for _, fr in entries}; slots = [sl for sl, _ in entries]
-        if len(frames) != 1 or len(set(slots)) != len(slots) or slots != sorted(slots) or min(slots) < 2: raise Refused(f"{name}: parameter slots/frames {entries}")
-        return entries, frames.pop(), q
+        frames = sorted({fr for _, fr in entries})
+        for fr in frames:
+            slots = [sl for sl, f_ in entries if f_ == fr]
+            if len(set(slots)) != len(slots) or slots != sorted(slots) or min(slots) < 2: raise Refused(f"{name}: parameter slots/frames {entries}")
+        if len(frames) > 2: raise Refused(f"{name}: parameter frames {frames}")
+        return entries, frames, q
+
+    def _undo_values(self, L, fu):
+        w0 = self.u32(L + fu); size = self.u32(L + fu + 0x2C)
+        p, end = L + w0 - 3, L + w0 - 3 + size - 1
+        if size < 1 or size > 0x10000 or end + 1 > len(self.d): raise Refused(f"{self._fname}: UNDO initial list size {size}")
+        if self.u8(end) != 0: raise Refused(f"{self._fname}: UNDO initial list terminator")
+        items = []
+        while p < end:
+            n = self.u8(p)
+            if n == 0xFD: items.append(("?",)); p += 1; continue
+            if p + 1 + n > end: raise Refused(f"{self._fname}: UNDO initial item overrun at {p}")
+            items.append((self.bytes_at(p + 1, n),)); p += 1 + n
+            if len(items) > 4096: raise Refused("UNDO initial list too long")
+        if p != end: raise Refused(f"{self._fname}: UNDO initial list size mismatch")
+        return items
+
+    def _undo_value(self, item, dtype):
+        if item == ("?",): return "?"
+        b = item[0]
+        if not b: return {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}[dtype]
+        if dtype == 4:
+            if len(b) > 8: raise Refused("UNDO INTEGER initial too long")
+            return str(int.from_bytes(b, "big", signed=True))
+        if dtype == 1: return '"' + b.decode("cp850").replace('"', '""') + '"'
+        if dtype == 3:
+            if len(b) != 1 or b[0] not in (0, 1): raise Refused("UNDO LOGICAL initial")
+            return "TRUE" if b[0] else "FALSE"
+        raise Refused(f"UNDO initial value for type {dtype} not supported")
+
+    def _proc_areas(self, L, trailers, entries, sig, name):
+        fu, fn = trailers; Fu, Fn = self._rec_frames; out = {}
+        if fn:
+            t = L + fn; tbl, f2 = self.u32(t + 16), self.u32(t + 8)
+            if f2 < tbl or (f2 - tbl) % 0x18: raise Refused(f"{name}: NO-UNDO variable table bounds")
+            out[Fn] = ("n", (f2 - tbl) // 0x18)
+        if fu: out[Fu] = ("u", len(self._undo_values(L, fu)))
+        for (slot, frame), p in zip(entries, sig["params"]):
+            if frame not in out: raise Refused(f"{name}: parameter {p['name']} in frame {frame} outside procedure areas {sorted(out)}")
+            if slot > out[frame][1] + 1: raise Refused(f"{name}: parameter {p['name']} slot {slot} beyond area")
+        return out
+
+    def _proc_inits(self, L, trailers, psig):
+        fu, fn = trailers; defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        uvals = self._undo_values(L, fu) if fu else []
+        tbl = L + self.u32(L + fn + 16) if fn else None
+        def value(frame, slot, dtype):
+            if self._frames[frame][0] == "n": return self._vt_value(tbl + 6 + 0x18 * (slot - 2), dtype)
+            if slot - 2 >= len(uvals): raise Refused(f"{self._fname}: UNDO slot {slot} without initial item")
+            return self._undo_value(uvals[slot - 2], dtype)
+        out = {}
+        for p in psig["params"]:
+            v = value(p["frame"], p["slot"], p["type"])
+            if v != defaults.get(p["type"]): out[(p["frame"], p["slot"])] = v
+        for (frame, slot), dtype in self._locals.items():
+            v = value(frame, slot, dtype)
+            if v != defaults.get(dtype): out[(frame, slot)] = v
+        return out
 
     def proc_base(self, name, sig, trailer_rel):
         first_line = self.line_entry(name)[0]
@@ -354,7 +428,7 @@ class RCode:
         for L in range(self.stmt_base, len(self.d) - 0xe0, 4):
             try:
                 if self.u32(L + 0x60) != 0x80017FFF or not self._proc_base_ok(L, trailer_rel): continue
-                _entries, _frame, start = self._proc_entries(L, sig, name)
+                _entries, _frames, start = self._proc_entries(L, sig, name)
                 old = self.stmt_base; self.stmt_base = L
                 try: line = self._line_at(start)
                 finally: self.stmt_base = old
@@ -368,18 +442,21 @@ class RCode:
         if getattr(self, "callees", None) is None: self.prepare_callees(self.signatures())
         _rec, trailer_rel = self.proc_record(name)
         L = self.proc_base(name, sig, trailer_rel)
-        entries, frame, start = self._proc_entries(L, sig, name)
+        entries, _frames, start = self._proc_entries(L, sig, name)
         saved = self.stmt_base; self.stmt_base = L
         try:
-            self._frame = frame
-            names = {slot: p["name"] for (slot, _fr), p in zip(entries, sig["params"])}
-            self._param_types = {slot: p["type"] for (slot, _fr), p in zip(entries, sig["params"])}
+            self._fname = name
+            self._frames = self._proc_areas(L, trailer_rel, entries, sig, name)
+            self._frame = None
+            names = {(fr, slot): p["name"] for (slot, fr), p in zip(entries, sig["params"])}
+            self._param_types = {(fr, slot): p["type"] for (slot, fr), p in zip(entries, sig["params"])}
             self._names, self._locals, self._fname, self._nparams = names, {}, name, 0
             self._proc = True
             self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
             self._statement_offsets = []
-            body, trailer = self._seq(start, None, 0)
-            if trailer != L + trailer_rel: raise Refused(f"{name}: body does not end at the record trailer")
+            body_end = L + (trailer_rel[0] if trailer_rel[0] else trailer_rel[1])
+            body, trailer = self._seq(start, None, 0, until=body_end)
+            if trailer != body_end: raise Refused(f"{name}: body does not end at the record trailer")
             if not body: raise Refused(f"{name}: empty procedure body")
             def check_reach(seq):
                 for j, st in enumerate(seq):
@@ -390,11 +467,12 @@ class RCode:
                         for _v, b in st[3]: check_reach([b])
                         if st[4] is not None: check_reach([st[4]])
             check_reach(body)
-            psig = {"params": [dict(p, slot=slot) for (slot, _fr), p in zip(entries, sig["params"])]}
-            inits = self._proc_variable_table(trailer, psig)
+            psig = {"params": [dict(p, slot=slot, frame=fr, area=self._frames[fr][0]) for (slot, fr), p in zip(entries, sig["params"])]}
+            inits = self._proc_inits(L, trailer_rel, psig)
+            areas = {k: self._frames[k[0]][0] for k in self._locals}
         finally:
-            self.stmt_base = saved; self._proc = False
-        return {"kind": "PROCEDURE", "name": name, "params": psig["params"], "locals": self._locals, "inits": inits, "body": body, "block": L, "labels": set(self._labels), "statement_offsets": list(self._statement_offsets)}
+            self.stmt_base = saved; self._proc = False; self._frames = None
+        return {"kind": "PROCEDURE", "name": name, "params": psig["params"], "locals": self._locals, "areas": areas, "inits": inits, "body": body, "block": L, "labels": set(self._labels), "statement_offsets": list(self._statement_offsets)}
 
     def _proc_variable_table(self, trailer, psig):
         f4 = self.stmt_base + self.u32(trailer + 16)
@@ -525,13 +603,29 @@ class RCode:
                 if begin > last: raise Refused(f"{self._fname}: block end overrun at {begin}")
             if len(out) > 512: raise Refused("statement list too long")
 
+    def _fk(self, frame, slot, why):
+        frames = getattr(self, "_frames", None)
+        if frames:
+            if frame not in frames: raise Refused(why)
+            lim = frames[frame][1]
+            if slot < 2 or slot > lim + 1: raise Refused(f"{why} (slot {slot} beyond area of {lim} variables)")
+            return (frame, slot)
+        if frame != getattr(self, "_frame", None): raise Refused(why)
+        return slot
+
+    def _new_local(self, key, dtype):
+        if isinstance(key, tuple):
+            area = self._frames[key[0]][0]
+            self._names[key] = f"{'lu' if area == 'u' else 'lv'}{key[1]}"
+        else: self._names[key] = f"lv{key}"
+        self._locals[key] = dtype
+
     def _target(self, slot, dtype):
         tname(dtype)
         expected = self._param_types.get(slot, self._locals.get(slot))
         if expected is not None and expected != dtype: raise Refused(f"ASSIGN target type mismatch for slot {slot}")
         if slot not in self._names:
-            self._names[slot] = f"lv{slot}"
-            self._locals[slot] = dtype
+            self._new_local(slot, dtype)
         return self._names[slot]
 
     def _at(self, pos):
@@ -584,8 +678,8 @@ class RCode:
                 return self._jump("LEAVE" if kind == 0xE880 else "NEXT", line, w4 >> 16), pos + 32
             raise Refused(f"{self._fname}: unsupported 0x4f variant {w4:#x}/{kind:#x} at {pos}")
         if full in (0x9D, 0x0800009D):
-            if self.u16(pos + 24) != self._frame: raise Refused(f"{self._fname}: ASSIGN target outside function frame at {pos}")
-            tgt = self._target(self.u16(pos + 20), self.u8(pos + 28))
+            key = self._fk(self.u16(pos + 24), self.u16(pos + 20), f"{self._fname}: ASSIGN target outside function frame at {pos}")
+            tgt = self._target(key, self.u8(pos + 28))
             return ("ASSIGN", line, tgt, self.expr(self.pool + self.u32(pos + 16), self._names)), pos + 56
         if full == 0x9C:
             n, ptr = self.u32(pos + 20), self.u32(pos + 12)
@@ -594,11 +688,11 @@ class RCode:
             pairs = []
             for j in range(n):
                 q = base + 0x30 * j
-                if self.u16(q + 10) != self._frame: raise Refused(f"{self._fname}: ASSIGN target outside function frame at {q}")
-                pairs.append((self.u32(q), self.u16(q + 8), self.u32(q + 12)))
+                key = self._fk(self.u16(q + 10), self.u32(q + 12), f"{self._fname}: ASSIGN target outside function frame at {q}")
+                pairs.append((self.u32(q), self.u16(q + 8), key))
             items = []
-            for (e, dtype, slot) in pairs:
-                tgt = self._target(slot, dtype)
+            for (e, dtype, key) in pairs:
+                tgt = self._target(key, dtype)
                 items.append((tgt, self.expr(self.pool + e, self._names)))
             return ("ASSIGNN", line, items), pos + 48
         if op == 0x9B:
@@ -718,20 +812,21 @@ class RCode:
         if self.u32(p) == 0x9D and self.u32(p + 56) == 0x0800009D and self.u32(p + 112) == 0x34:
             slot = self.u16(p + 20)
             if self.u16(p + 56 + 20) != slot: raise Refused("loop variable mismatch")
-            if self.u16(p + 24) != self._frame or self.u16(p + 56 + 24) != self._frame: raise Refused("loop variable outside function frame")
-            var = self._target(slot, self.u8(p + 28))
-            self._target(slot, self.u8(p + 56 + 28))
+            if self.u16(p + 24) != self.u16(p + 56 + 24): raise Refused("loop variable frame mismatch")
+            lkey = self._fk(self.u16(p + 24), slot, "loop variable outside function frame")
+            var = self._target(lkey, self.u8(p + 28))
+            self._target(lkey, self.u8(p + 56 + 28))
             init, inc, test = self.pool + self.u32(p + 16), self.pool + self.u32(p + 56 + 16), p + 112
             if self.u32(test + 4) != 0xFFFFFFFF or self.u32(test + 8) != 0: raise Refused("loop test record")
             cond = self.pool + self.u32(test + 12)
-            if self.u8(inc + 2) != 0x00 or self.u8(inc + 1) != 2 or self.u8(self._kid(inc, 0) + 2) != 0x22 or self.u16(self._kid(inc, 0) + 18) != slot:
+            if self.u8(inc + 2) != 0x00 or self.u8(inc + 1) != 2 or self.u8(self._kid(inc, 0) + 2) != 0x22 or self.u16(self._kid(inc, 0) + 18) != slot or self.u16(self._kid(inc, 0) + 16) != self.u16(p + 24):
                 raise Refused("loop increment shape")
             step = self.expr(self._kid(inc, 1), self._names)
             if self.u8(init + 2) != 0x01 or self.u8(init + 1) != 2 or self.expr(self._kid(init, 1), self._names) != step:
                 raise Refused("loop init shape")
             start = self.expr(self._kid(init, 0), self._names)
             want = 0x11 if step.startswith("-") else 0x12
-            if self.u8(cond + 2) != want or self.u8(self._kid(cond, 0) + 2) != 0x22 or self.u16(self._kid(cond, 0) + 18) != slot:
+            if self.u8(cond + 2) != want or self.u8(self._kid(cond, 0) + 2) != 0x22 or self.u16(self._kid(cond, 0) + 18) != slot or self.u16(self._kid(cond, 0) + 16) != self.u16(p + 24):
                 raise Refused("loop test shape")
             end = self.expr(self._kid(cond, 1), self._names)
             head, last, p = ("DOTO", var, start, end, step), self.u32(test + 20), test + 24
@@ -774,9 +869,14 @@ def render(fn):
     if fn.get("kind") == "PROCEDURE":
         modes = {1: "INPUT", 2: "OUTPUT", 3: "INPUT-OUTPUT"}
         out = [f"PROCEDURE {fn['name']}:"]
+        inits = fn.get("inits", {})
         for p in fn["params"]:
-            out.append(f"  DEFINE {modes[p['mode']]} PARAMETER {p['name']} AS {tname(p['type'])} NO-UNDO.")
-        out.extend(_render_body(fn, procedure=True).splitlines())
+            init = inits.get((p["frame"], p["slot"]))
+            out.append(f"  DEFINE {modes[p['mode']]} PARAMETER {p['name']} AS {tname(p['type'])}" + (" NO-UNDO" if p["area"] == "n" else "") + (f" INITIAL {init}" if init is not None else "") + ".")
+        for key in sorted(fn["locals"]):
+            area = fn["areas"][key]; init = inits.get(key); nm = f"{'lu' if area == 'u' else 'lv'}{key[1]}"
+            out.append(f"  DEFINE VARIABLE {nm} AS {tname(fn['locals'][key])}" + (" NO-UNDO" if area == "n" else "") + (f" INITIAL {init}" if init is not None else "") + ".")
+        out.extend(_render_body(dict(fn, locals={}, inits={}), procedure=True).splitlines())
         out.append("END PROCEDURE.")
         return "\n".join(out)
     return _render_body(fn)
