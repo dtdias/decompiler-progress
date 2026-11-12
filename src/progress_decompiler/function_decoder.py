@@ -1,22 +1,23 @@
-"""Porte da regra congelada v5 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v6 com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: fda7fe7e9865c250733309beed38365288eb13ef5a2ff2875b52f735a17f6c63.
+Regra original SHA-256: d1a00a7d0d7710cb75a2d7f3f5e5433ce524d9e827e40e2833ebcc4996bf1514.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v5"
-RULE_SHA256 = "fda7fe7e9865c250733309beed38365288eb13ef5a2ff2875b52f735a17f6c63"
+RULE_ID = "function-decoder-v6"
+RULE_SHA256 = "d1a00a7d0d7710cb75a2d7f3f5e5433ce524d9e827e40e2833ebcc4996bf1514"
 
 TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL"}
-UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING"}
+UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING", 0x48: "ASC", 0x47: "CHR", 0xa4: "LEFT-TRIM", 0xa5: "RIGHT-TRIM", 0x08: "ABSOLUTE", 0x21: "DECIMAL", 0x8a: "NUM-ENTRIES", 0x1a: "MONTH", 0x1b: "DAY", 0x1c: "YEAR", 0x1d: "WEEKDAY"}
 NARY = {0x16: ("SUBSTRING", 3), 0x18: ("INDEX", 2), 0xa6: ("REPLACE", 3)}
+NARY2 = {0x7a: "TRIM", 0x54: "ENTRY", 0x53: "LOOKUP", 0x55: "FILL", 0x7c: "R-INDEX", 0x0b: "ROUND", 0x0c: "TRUNCATE"}
 REVERSED_ARGS = {0xa6}  # REPLACE children are stored in reverse argument order (observed expr-17/expr-17b)
 
 
 def tname(t):
     if t not in TYPES: raise Refused(f"unsupported data type {t!r}")
     return TYPES[t]
-BIN = {0x00: "+", 0x01: "-", 0x02: "*", 0x03: "/", 0x0d: ">", 0x0e: "<", 0x0f: "=", 0x10: "<>", 0x11: ">=", 0x12: "<=", 0x14: "AND", 0x15: "OR", 0x27: "MODULO"}
+BIN = {0x00: "+", 0x01: "-", 0x02: "*", 0x03: "/", 0x0d: ">", 0x0e: "<", 0x0f: "=", 0x10: "<>", 0x11: ">=", 0x12: "<=", 0x14: "AND", 0x15: "OR", 0x27: "MODULO", 0x38: "BEGINS", 0x19: "MATCHES"}
 
 
 RECORD_SIZE = {0x4F: 32, 0x9B: 32, 0x9D: 56, 0x9C: 48}  # v3 flat sizes; v4 parses structurally
@@ -135,6 +136,8 @@ class RCode:
             return f"({a} {BIN[op]} {b})"
         if op == 0x13 and arity == 1: return f"NOT {self.expr(kids[0], names, depth + 1)}"
         if op in UNARY and arity == 1: return f"{UNARY[op]}({self.expr(kids[0], names, depth + 1)})"
+        if op == 0x05 and arity == 1: return f"(- {self.expr(kids[0], names, depth + 1)})"
+        if op in NARY2 and arity == 2: return NARY2[op] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in kids) + ")"
         if op in NARY and arity == NARY[op][1]:
             ordered = list(reversed(kids)) if op in REVERSED_ARGS else kids
             return NARY[op][0] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in ordered) + ")"
@@ -144,19 +147,67 @@ class RCode:
         r = self.stmt_base + v
         return 0 < v and r + 8 <= len(self.d) and self.u32(r) == 0x4F and self.u32(r + 4) == 0xFFFFFFFF
 
-    def block(self, name):
-        """Action block with fixed layout: name field align8(len+1)+8 bytes, then user(+4) sys2(+16) sys1(+20) sys3(+32)."""
+    def _fields_ok(self, x):
+        if x < 0 or x + 36 > len(self.d): return None
+        user, s2, s1, s3 = (self.u32(x + k) for k in (4, 16, 20, 32))
+        if s1 < s2 < s3 and all(self._is_sys(v) for v in (s1, s2, s3)) and user > s3: return user
+        return None
+
+    def _named_block(self, name):
         key = name.encode("cp850") + b"\x00"
         nf = ((len(key) + 7) // 8) * 8 + 8
         found = []
         for m in re.finditer(re.escape(key), self.bytes_at(self.A, self.sA)):
             b = self.A + m.start()
-            if b == 0 or self.u8(b - 1) != 0 or b + nf + 36 > len(self.d): continue
-            user, s2, s1, s3 = (self.u32(b + nf + k) for k in (4, 16, 20, 32))
-            if s1 < s2 < s3 and all(self._is_sys(v) for v in (s1, s2, s3)) and user > s3:
-                found.append((b, user))
-        if len(found) != 1: raise Refused(f"action block for {name}: {len(found)} valid candidates")
-        return found[0]
+            if b == 0 or self.u8(b - 1) != 0: continue
+            user = self._fields_ok(b + nf)
+            if user is not None: found.append((b, user))
+        return found
+
+    def name_position(self, name):
+        key = name.encode("cp850") + b"\x00"
+        hits = [self.A + m.start() for m in re.finditer(re.escape(key), self.bytes_at(self.A, self.sA))
+                if self.A + m.start() > 0 and self.u8(self.A + m.start() - 1) == 0]
+        if len(hits) != 1: raise Refused(f"name {name}: {len(hits)} positions in segment A")
+        return hits[0]
+
+    def line_entry(self, name):
+        key = name.encode("cp850") + b"\x00"
+        nf = ((len(key) + 7) // 8) * 8
+        lo, res = self.A + self.sA, []
+        for m in re.finditer(re.escape(key), self.bytes_at(lo, len(self.d) - lo)):
+            o = lo + m.start()
+            if o < 8: continue
+            cnt, idx = self.u32(o - 8), self.u32(o - 4)
+            if not (1 <= cnt <= 100000) or o + nf + 4 * cnt > len(self.d): continue
+            if any(self.bytes_at(o + len(key), nf - len(key))): continue
+            lines = [self.u32(o + nf + 4 * j) for j in range(cnt)]
+            if lines != sorted(lines) or len(set(lines)) != cnt or lines[0] == 0: continue
+            res.append(lines)
+        if len(res) != 1: raise Refused(f"line table entry for {name}: {len(res)} candidates")
+        return res[0]
+
+    def _structural_blocks(self):
+        if getattr(self, "_sblocks", None) is None:
+            self._sblocks = [x for x in range(self.A, self.A + self.sA - 40) if self._fields_ok(x) is not None]
+        return self._sblocks
+
+    def block(self, name):
+        nf = ((len(name.encode("cp850")) + 1 + 7) // 8) * 8 + 8
+        found = self._named_block(name)
+        if len(found) == 1: return found[0]
+        if found: raise Refused(f"action block for {name}: {len(found)} valid candidates")
+        self.name_position(name)
+        first = self.line_entry(name)[0]
+        named_fields = set()
+        for other in getattr(self, "_signames", []):
+            for b, _u in self._named_block(other):
+                named_fields.add(b + ((len(other.encode("cp850")) + 1 + 7) // 8) * 8 + 8)
+        cands = [x for x in self._structural_blocks() if x not in named_fields
+                 and self.u32(self.stmt_base + self._fields_ok(x) + 4) == first]
+        if len(cands) != 1: raise Refused(f"action block for {name}: {len(cands)} unnamed candidates for line {first}")
+        x = cands[0]
+        return (x - nf, self._fields_ok(x))
 
     def frame_id(self, name):
         """Function frame header at sys3+0x20: u16 tag 2, u16 frame id, u32 self-pointer at +0x18."""
@@ -169,10 +220,11 @@ class RCode:
         return self.u16(h + 2)
 
     def prepare_callees(self, sigs):
+        self._signames = list(sigs)
         blocks = []
         for n in sigs:
             try:
-                blocks.append((self.block(n)[0], n))
+                blocks.append((self.name_position(n), n))
             except Refused:
                 blocks.append((None, n))
         if any(b is None for b, _ in blocks):
@@ -262,7 +314,7 @@ class RCode:
     def _seq_loop(self, pos, last, depth, until, out):
         while True:
             if until is not None:
-                if pos == until or (pos + 0x80 == until and self._is_block_at(pos)): return out, pos
+                if pos == until or (pos + 0x80 == until and self._is_block_at(pos)) or self._at(pos) == until: return out, pos
                 if pos > until: raise Refused(f"{self._fname}: block end overrun at {pos}")
             elif last is None and self._is_trailer(pos): return out, pos
             begin = pos
@@ -283,6 +335,20 @@ class RCode:
             self._locals[slot] = dtype
         return self._names[slot]
 
+    def _at(self, pos):
+        q = self._inline_assign(pos)
+        return pos if q is None else q
+
+    def _inline_assign(self, pos):
+        rel, hits = pos - self.stmt_base, []
+        for n in range(1, 65):
+            q = pos + n * 0x30 + 0x10
+            if q + 24 > len(self.d): break
+            if self.u32(q) == 0x9C and self.u32(q + 8) == 0 and self.u32(q + 12) == rel and self.u32(q + 20) == n:
+                hits.append(q)
+        if len(hits) > 1: raise Refused(f"{self._fname}: ambiguous inline ASSIGN table at {pos}")
+        return hits[0] if hits else None
+
     def _kid(self, o, j): return o + self.u16(o + 8 + 2 * j)
 
     def _stmt(self, pos, depth):
@@ -293,6 +359,8 @@ class RCode:
         if self._is_block_at(pos): return self._block(pos, depth)
         if pos >= self.stmt_base + 0x80 and self.u32(pos) == 0x02 and self._is_block_at(pos - 0x80):
             return self._block(pos - 0x80, depth)
+        inline = self._inline_assign(pos)
+        if inline is not None: pos = inline
         full, line, zero = self.u32(pos), self.u32(pos + 4), self.u32(pos + 8)
         op, flags = full & 0xFFFF, full >> 16
         if zero != 0 or line in (0, 0xFFFFFFFF): raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
@@ -332,7 +400,7 @@ class RCode:
                 elif e: else_begin = self.stmt_base + e
                 then_s, after = self._block(frame, depth + 1, until=else_begin)
             else:
-                if self.stmt_base + t != pos + 32: raise Refused(f"{self._fname}: THEN target is not the next record")
+                if self.stmt_base + t not in (pos + 32, self._at(pos + 32)): raise Refused(f"{self._fname}: THEN target is not the next record")
                 then_s, after = self._stmt(pos + 32, depth + 1)
                 if then_s[0] in ("DO", "DOTO", "WHILE"): raise Refused("unexpected block as plain THEN")
             else_s = None
@@ -340,7 +408,7 @@ class RCode:
                 if self.stmt_base + e != after + 0x80 or not self._is_block_at(after): raise Refused(f"{self._fname}: ELSE block mismatch at {pos}")
                 else_s, after = self._block(after, depth + 1)
             elif e:
-                if self.stmt_base + e != after: raise Refused(f"{self._fname}: ELSE target mismatch at {pos}")
+                if self.stmt_base + e not in (after, self._at(after)): raise Refused(f"{self._fname}: ELSE target mismatch at {pos}")
                 else_s, after = self._stmt(after, depth + 1)
             return ("IF", line, cond, then_s, else_s), after
         raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
