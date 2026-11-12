@@ -106,6 +106,21 @@ class FunctionReconstructionEvidenceGateTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("PROGRESS_R_OPENEDGE_DLC"), "set PROGRESS_R_OPENEDGE_DLC to enable isolated OpenEdge compilation")
 class FunctionReconstructionOpenEdgeGateTests(unittest.TestCase):
+    def test_forward_holdout_reconstruction_compiles(self):
+        dlc = Path(os.environ["PROGRESS_R_OPENEDGE_DLC"])
+        source = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Documents/progress-r-evidence/holdout-21/artifacts/normal/k_fwd3/1/program.r"
+        self.assertTrue(source.is_file(), str(source))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result = InspectionService().inspect_one(InspectionRequest(
+                source, output_directory=root / "out",
+                openedge_config=OpenEdgeConfig(executable=dlc / "bin" / "_progres.exe", dlc=dlc, wrkdir=root),
+            ))
+            self.assertEqual("completed", result.status)
+            compilation = result.report["reconstruction"]["compilation"]
+            self.assertEqual("compiled", compilation["status"], compilation)
+            self.assertEqual(0, compilation["return_code"])
+
     def test_dvbb01_reconstruction_compiles_through_inspection_request(self):
         dlc = Path(os.environ["PROGRESS_R_OPENEDGE_DLC"])
         if not dlc.is_dir():

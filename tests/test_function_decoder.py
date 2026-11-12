@@ -15,8 +15,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-18" / "decode-rule-v5.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v5", path)
+    path = _evidence_root() / "expr-20" / "decode-rule-v6.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v6", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -204,6 +204,49 @@ class FunctionDecoderUnitTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaisesRegex(Refused, "not strictly increasing"):
                 rcode._stmt(offset, 0)
 
+    def test_forward_without_line_entry_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = b'\0Foo\0' + bytes(100)
+        rcode.A, rcode.sA = 0, 16
+        with self.assertRaisesRegex(Refused, 'line table entry for Foo: 0 candidates'):
+            rcode.block('Foo')
+
+    def test_forward_two_structural_candidates_are_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d = bytes(256)
+        rcode.stmt_base = 0
+        with patch.object(rcode, '_named_block', return_value=[]), patch.object(rcode, 'name_position', return_value=4), \
+             patch.object(rcode, 'line_entry', return_value=[1]), patch.object(rcode, '_structural_blocks', return_value=[1, 2]), \
+             patch.object(rcode, '_fields_ok', return_value=16), patch.object(rcode, 'u32', return_value=1):
+            with self.assertRaisesRegex(Refused, '2 unnamed candidates'):
+                rcode.block('Foo')
+
+    def test_duplicate_name_positions_are_refused(self):
+        rcode = RCode.__new__(RCode)
+        rcode.d, rcode.A, rcode.sA = b'\0Foo\0\0Foo\0', 0, 10
+        with self.assertRaisesRegex(Refused, '2 positions in segment A'):
+            rcode.name_position('Foo')
+
+    def test_ambiguous_inline_assign_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(256)
+        for n in (1, 2):
+            q = n * 0x30 + 0x10
+            data[q:q+4] = (0x9c).to_bytes(4, 'little')
+            data[q+20:q+24] = n.to_bytes(4, 'little')
+        rcode.d, rcode.stmt_base, rcode._fname = bytes(data), 0, 'F'
+        with self.assertRaisesRegex(Refused, 'ambiguous inline ASSIGN'):
+            rcode._inline_assign(0)
+
+    def test_entry_arity_three_is_refused(self):
+        rcode = RCode.__new__(RCode)
+        data = bytearray(64)
+        data[1:3] = bytes((3, 0x54))
+        data[6:8] = (32).to_bytes(2, 'little')
+        rcode.d, rcode.pool, rcode.sB = bytes(data), 0, 64
+        with self.assertRaisesRegex(Refused, 'opcode 0x54/3'):
+            rcode.expr(0, {})
+
 
 @unittest.skipUnless(os.environ.get("PROGRESS_R_EVIDENCE_GATE") == "1", "set PROGRESS_R_EVIDENCE_GATE=1 to read external evidence")
 class FunctionEvidenceGateTests(unittest.TestCase):
@@ -226,7 +269,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                 continue
             try:
                 function = rcode.function(name, sigs[0])
-                # v5 render accepts signature/declaration details in the same
+                # v6 render accepts signature/declaration details in the same
                 # returned function object; compare canonical ABL, not internals.
                 result = ("decoded", self.rule.render(function))
             except self.rule.Refused as exc:
@@ -242,12 +285,14 @@ class FunctionEvidenceGateTests(unittest.TestCase):
         evidence_files = []
         for dataset in ("expr-15", "expr-17", "expr-17b", "expr-18", "expr-18b", "expr-18c",
                         "expr-18d", "expr-18e", "expr-18f", "expr-18g", "holdout-17",
-                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b"):
+                        "holdout-18", "holdout-19", "holdout-20", "holdout-20b",
+                        "expr-20", "expr-20b", "expr-20c", "expr-20d", "holdout-21"):
             normal = root / dataset / "artifacts" / "normal"
             files = sorted(normal.glob("*/1/program.r"))
             evidence_files.extend(files)
         corpus = Path(__file__).resolve().parents[1] / "referencias"
-        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r")
+        names = ("dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
+                 "dvwm05.r", "es00121.r", "dvcr11.r")
         corpus_files = [corpus / name for name in names]
         missing = [str(path) for path in corpus_files if not path.is_file()]
         self.assertFalse(missing, f"missing reference R-code: {missing}")
