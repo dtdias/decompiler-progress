@@ -198,9 +198,18 @@ def build_documentary_reconstruction(
     function_items = function_items if isinstance(function_items, list) else []
     decoded_functions = [item for item in function_items if isinstance(item, dict) and item.get("status") == "decoded"]
     decoded_functions.sort(key=lambda item: item["block_offset"])
+    proc_decode = report.get("procedure_reconstruction")
+    proc_decode = proc_decode if isinstance(proc_decode, dict) else {}
+    proc_items = proc_decode.get("items")
+    proc_items = proc_items if isinstance(proc_items, list) else []
+    decoded_procedures = [item for item in proc_items if isinstance(item, dict) and item.get("status") == "decoded"]
+    decoded_procedures.sort(key=lambda item: item["block_offset"])
     for item in function_items:
         if isinstance(item, dict) and item.get("status") == "refused":
             warnings.append(f"Function {item.get('name', '?')} refused: {item.get('reason', 'unknown')}")
+    for item in proc_items:
+        if isinstance(item, dict) and item.get("status") == "refused":
+            warnings.append(f"Procedure {item.get('name', '?')} refused: {item.get('reason', 'unknown')}")
 
     lines = [
         "/* =====================================================================",
@@ -218,13 +227,14 @@ def build_documentary_reconstruction(
         "",
     ]
 
-    if decoded_functions:
-        lines[9] = " * Reconstructed functions below are partial, unvalidated ABL; other content is documentary."
+    if decoded_functions or decoded_procedures:
+        lines[9] = " * Reconstructed functions/procedures below are partial, unvalidated ABL; other content is documentary."
         lines[10] = " * Unknown instruction bodies are never fabricated."
         lines.extend([
-            f"/* FUNCTIONS RECONSTRUCTED BY {_cp850_metadata(functions.get('rule_id', '?'))} "
-            f"(rule sha256 {_cp850_metadata(functions.get('rule_sha256', '?'))}). "
-            "Each function below was decoded only from the .r; the rest of this file is documentary. */"
+            f"/* {'FUNCTIONS' if decoded_functions else 'PROCEDURES'} RECONSTRUCTED BY "
+            f"{_cp850_metadata(functions.get('rule_id') if decoded_functions else proc_decode.get('rule_id', '?'))} "
+            f"(rule sha256 {_cp850_metadata(functions.get('rule_sha256') if decoded_functions else proc_decode.get('rule_sha256', '?'))}). "
+            "Reconstructed code below was decoded only from the .r; the rest of this file is documentary. */"
         ])
         # OpenEdge resolves forward calls through declarations. Emit only the
         # decoded signatures, before any bodies; do not infer prototypes for
@@ -241,6 +251,18 @@ def build_documentary_reconstruction(
             lines.extend(abl.replace("\r\n", "\n").split("\n"))
         lines.append("")
 
+    if decoded_procedures:
+        lines.append(
+            f"/* PROCEDURES RECONSTRUCTED BY {_cp850_metadata(proc_decode.get('rule_id', '?'))} "
+            f"(rule sha256 {_cp850_metadata(proc_decode.get('rule_sha256', '?'))}); source offsets are absolute procedure code bases. */"
+        )
+        for item in decoded_procedures:
+            abl = item["abl"]
+            abl.encode("cp850", errors="strict")
+            lines.append(f"/* PROCEDURE provenance: offset={item['block_offset']} rule={_cp850_metadata(proc_decode.get('rule_id', '?'))} sha256={_cp850_metadata(proc_decode.get('rule_sha256', '?'))}. */")
+            lines.extend(abl.replace("\r\n", "\n").split("\n"))
+            lines.append("")
+
     if procedures:
         lines.extend(
             [
@@ -256,7 +278,9 @@ def build_documentary_reconstruction(
                 continue
             name = procedure.get("name")
             safe_name = str(name) if isinstance(name, str) and SAFE_PROCEDURE_NAME.fullmatch(name) else "UNKNOWN_PROCEDURE"
-            if decoded_functions:
+            if decoded_functions or decoded_procedures:
+                if any(item.get("name") == safe_name for item in decoded_procedures):
+                    continue
                 lines.append(
                     f"/* PROCEDURE {safe_name}: offset={_cp850_metadata(procedure.get('offset', '?'))} "
                     f"rule={_cp850_metadata(procedure.get('rule', '?'))} "
@@ -310,7 +334,7 @@ def build_documentary_reconstruction(
                 f"raw_hex={raw_hex} */"
             )
         )
-        if decoded_functions:
+        if decoded_functions or decoded_procedures:
             lines.append(f"/* {_comment_text(display)} */")
         else:
             lines.append(f"// {display}")
@@ -349,11 +373,12 @@ def build_documentary_reconstruction(
             "output_encoding": DEFAULT_OUTPUT_ENCODING,
             "line_ending": normalized_line_ending,
             "claim": (
-                "Decoded functions only; remaining program logic is not recovered."
-                if decoded_functions else
+                "Functional reconstruction only for the proven subset; remaining program logic is not recovered."
+                if decoded_functions or decoded_procedures else
                 "Observed text and structural procedure metadata only; executable source logic is unknown."
             ),
             "functions_decoded": len(decoded_functions),
+            "procedures_decoded": len(decoded_procedures),
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
             "source_hint": source_hint,

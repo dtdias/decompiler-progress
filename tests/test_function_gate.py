@@ -11,8 +11,10 @@ from unittest.mock import patch
 
 from progress_decompiler.function_gate import (
     build_harness,
+    build_program_harness,
     classify_results,
     extract_oracle_function,
+    extract_oracle_procedure,
     parse_harness_rows,
     parameter_vectors,
     rename_function_calls,
@@ -144,7 +146,7 @@ class ParameterVectorTests(unittest.TestCase):
     def test_decimal_and_date_vectors_are_deterministic(self):
         from progress_decompiler.function_gate import _parameter_types
 
-        self.assertEqual([(x,) for x in ("0", "1.5", "-2.75", "1000.125", "?")], parameter_vectors(["DECIMAL"]))
+        self.assertEqual([(x,) for x in ("0.0", "1.5", "-2.75", "1000.125", "?")], parameter_vectors(["DECIMAL"]))
         self.assertEqual([(x,) for x in ("1/1/2024", "2/29/2024", "12/31/1999", "?")], parameter_vectors(["DATE"]))
         self.assertEqual(["DECIMAL", "DATE"], _parameter_types("FUNCTION F RETURNS INTEGER (INPUT d AS DECIMAL, INPUT dt AS DATE): RETURN 1. END FUNCTION."))
 
@@ -170,8 +172,122 @@ class OracleExtractionTests(unittest.TestCase):
         )
         self.assertIsNone(extract_oracle_function(source, "ColorBGR"))
 
+    def test_extracts_and_rejects_ambiguous_procedure_definitions(self):
+        source = "PROCEDURE P: RETURN. END PROCEDURE."
+        self.assertEqual(source, extract_oracle_procedure(source, "P"))
+        self.assertIsNone(extract_oracle_procedure(source + "\n" + source, "P"))
+
+    def test_matches_procedure_oracle_from_unique_same_basename_w_source(self):
+        from progress_decompiler.function_gate import _select_oracle_path
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            r_code = root / "dvrt01a.r"
+            source_w = root / "dvrt01a.w"
+            unrelated_p = root / "dvrt01.p"
+            r_code.write_bytes(b"R-code")
+            source_text = "PROCEDURE time-string-to-int:\nEND PROCEDURE."
+            source_w.write_bytes(source_text.encode("cp850"))
+            unrelated_p.write_text("PROCEDURE other: END PROCEDURE.", encoding="cp850")
+            selected, candidates = _select_oracle_path(r_code, root)
+            self.assertEqual(source_w.resolve(), selected)
+            self.assertEqual([source_w.resolve()], candidates)
+            oracle = selected.read_bytes().decode("cp850")
+            self.assertEqual(source_text, extract_oracle_procedure(oracle, "time-string-to-int"))
+
+    def test_refuses_ambiguous_same_basename_p_and_w_oracles(self):
+        from progress_decompiler.function_gate import _select_oracle_path
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            r_code = root / "unit.r"
+            r_code.write_bytes(b"R-code")
+            (root / "unit.p").write_text("", encoding="cp850")
+            (root / "unit.w").write_text("", encoding="cp850")
+            selected, candidates = _select_oracle_path(r_code, root)
+            self.assertIsNone(selected)
+            self.assertEqual({(root / "unit.p").resolve(), (root / "unit.w").resolve()}, set(candidates))
+
 
 class HarnessTests(unittest.TestCase):
+    def test_procedure_harness_modes_return_value_vectors_and_reset(self):
+        procedure = ("PROCEDURE P:\nDEFINE INPUT PARAMETER a AS INTEGER NO-UNDO.\n"
+                     "DEFINE OUTPUT PARAMETER b AS INTEGER NO-UNDO.\n"
+                     "DEFINE INPUT-OUTPUT PARAMETER c AS INTEGER NO-UNDO.\nEND PROCEDURE.")
+        harness, vectors = build_program_harness(
+            "P", "PROCEDURE", [procedure], [procedure],
+            [{"name": "a", "mode": 1, "type": 4}, {"name": "b", "mode": 2, "type": 4},
+             {"name": "c", "mode": 3, "type": 4}], oracle_source=procedure,
+        )
+        self.assertEqual(parameter_vectors(["INTEGER", "INTEGER"]), vectors)
+        self.assertIn("RUN zz_reset_rv.", harness)
+        self.assertIn("RUN Rec_P (INPUT", harness)
+        self.assertIn("OUTPUT pv_1", harness)
+        self.assertIn("INPUT-OUTPUT pv_2", harness)
+        self.assertIn('"RV=" + (IF RETURN-VALUE = ? THEN "U" ELSE "V" + STRING(LENGTH(STRING(RETURN-VALUE)))', harness)
+        self.assertIn('(IF pv_1 = ? THEN "U" ELSE "V" + STRING(LENGTH(STRING(pv_1)))', harness)
+        self.assertNotIn('";"', harness)
+        self.assertNotIn('"<?>"', harness)
+
+    def test_framed_scalar_protocol_has_no_unknown_or_delimiter_collisions(self):
+        def frame(value):
+            return "U" if value is None else f"V{len(value)}:{value}"
+        self.assertNotEqual(frame("a;b") + frame("c"), frame("a") + frame("b;c"))
+        self.assertNotEqual(frame(None), frame("<?>"))
+        self.assertNotEqual(frame(""), frame(None))
+
+    def test_function_return_value_uses_unknown_and_length_frames(self):
+        function = "FUNCTION F RETURNS CHARACTER (): RETURN \"x\". END FUNCTION."
+        harness, _ = build_harness("F", function, function, [])
+        self.assertIn("rawR = STRING(Rec_F()).", harness)
+        self.assertIn('vR = (IF rawR = ? THEN "U" ELSE "V" + STRING(LENGTH(rawR)) + ":" + rawR).', harness)
+        self.assertNotIn('THEN "<?>"', harness)
+
+    def test_procedure_vectors_skip_output_only_parameters(self):
+        procedure = "PROCEDURE P: END PROCEDURE."
+        _harness, vectors = build_program_harness(
+            "P", "PROCEDURE", [procedure], [procedure],
+            [{"name": "out", "mode": 2, "type": 4}], oracle_source=procedure,
+        )
+        self.assertEqual([()], vectors)
+
+    def test_oracle_like_adaptation_tracks_only_supported_signatures(self):
+        from progress_decompiler.function_gate import adapt_oracle_procedure
+        source = "PROCEDURE P: DEFINE INPUT PARAMETER x LIKE table.field. END PROCEDURE."
+        adapted, names = adapt_oracle_procedure(source, "P", [{"name": "x", "type": 4}])
+        self.assertIn("PARAMETER x AS INTEGER", adapted)
+        self.assertEqual(["P.x"], names)
+        unchanged, names = adapt_oracle_procedure(source, "P", [{"name": "other", "type": 4}])
+        self.assertIn("x LIKE table.field", unchanged)
+        self.assertEqual([], names)
+
+    def test_timeout_timer_brackets_function_and_procedure_calls(self):
+        function = "FUNCTION F RETURNS INTEGER (): RETURN 1. END FUNCTION."
+        harness, _ = build_harness("F", function, function, [])
+        self.assertIn("DEFINE VARIABLE iT AS INT64 NO-UNDO.", harness)
+        self.assertEqual(2, harness.count("iT = ETIME."))
+        self.assertEqual(2, harness.count("IF ETIME - iT >= 2500 THEN"))
+        procedure = "PROCEDURE P: END PROCEDURE."
+        proc_harness, _ = build_program_harness("P", "PROCEDURE", [procedure], [procedure], [], oracle_source=procedure)
+        self.assertEqual(2, proc_harness.count("iT = ETIME."))
+        self.assertEqual(2, proc_harness.count("IF ETIME - iT >= 2500 THEN"))
+
+    def test_decoded_procedure_without_oracle_is_reported_without_harness(self):
+        from progress_decompiler.function_gate import _procedure_reachable_sources
+        procedure = {"name": "P", "status": "decoded", "abl": "PROCEDURE P: END PROCEDURE."}
+        rec, ora, missing, no_oracle, adapted = _procedure_reachable_sources("P", [], [procedure], "")
+        self.assertEqual(([], [], [], ["P"], []), (rec, ora, missing, no_oracle, adapted))
+
+    def test_procedure_decode_error_survives_empty_decode_result(self):
+        from progress_decompiler.function_gate import run_function_gate
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); corpus = root / "corpus"; corpus.mkdir()
+            source = corpus / "bad.r"; source.write_bytes(b"input")
+            config = OpenEdgeConfig(root / "compiler", root, root)
+            with patch("progress_decompiler.function_gate.openedge.validate_openedge_config"), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_functions", return_value=[]), \
+                 patch("progress_decompiler.function_gate.function_decoder.decode_procedures", side_effect=ValueError("procedure pool corrupt")):
+                result = run_function_gate([source], corpus_root=corpus, output_dir=root / "out", config=config)
+            self.assertEqual("ValueError: procedure pool corrupt", result["files"][0]["procedure_decode_error"])
+
     def test_harness_unreachable_warning_is_retained(self):
         from progress_decompiler.function_gate import _compiler_warnings
         warning = "Statement will not be reached. (15090)"
@@ -272,7 +388,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(len(vectors), harness.count("CATCH eO AS Progress.Lang.Error"))
         self.assertIn("END-OF-HARNESS", harness)
         self.assertEqual(2 * len(vectors), harness.count("DO STOP-AFTER 3 ON STOP UNDO, LEAVE:"))
-        self.assertEqual(2 * len(vectors), harness.count('= "TIMEOUT".'))
+        self.assertEqual(4 * len(vectors), harness.count('= "TIMEOUT".'))
         self.assertNotEqual([], vectors)
         self.assertLessEqual(len(vectors), 96)
 
@@ -417,6 +533,19 @@ class HarnessTests(unittest.TestCase):
                                   config=OpenEdgeConfig(root / "compiler", root, root),
                                   oracle_filename="../source.p")
 
+    def test_explicit_oracle_filename_rejects_non_source_extension(self):
+        from progress_decompiler.function_gate import run_function_gate
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            source = corpus / "input.r"
+            source.write_bytes(b"input")
+            with self.assertRaisesRegex(ValueError, r"\.p or \.w"):
+                run_function_gate([source], corpus_root=corpus, output_dir=root / "out",
+                                  config=OpenEdgeConfig(root / "compiler", root, root),
+                                  oracle_filename="source.txt")
+
 
 class FunctionGateDecisionTests(unittest.TestCase):
     """Exercise parsing and approval decisions with a mocked OpenEdge process."""
@@ -476,6 +605,13 @@ class FunctionGateDecisionTests(unittest.TestCase):
                 self.assertEqual("no-same", function["behaviour"])
                 self.assertGreater(function["counts"]["messages_equal"], 0)
                 self.assertEqual("SAME-ERROR" if value.startswith("ERR:") else "SAME", function["calls"][0]["status"])
+
+    def test_procedure_uses_same_silent_only_approval_rule_as_function(self):
+        from progress_decompiler.function_gate import _unit_behaviour
+        silent = [{"status": "SAME", "messages_rec": [], "messages_ora": []}]
+        matching_diagnostics = [{"status": "SAME", "messages_rec": ["warning"], "messages_ora": ["warning"]}]
+        self.assertEqual("same", _unit_behaviour(silent))
+        self.assertEqual("no-same", _unit_behaviour(matching_diagnostics))
 
     def test_different_messages_produce_diff(self):
         with tempfile.TemporaryDirectory() as temporary:

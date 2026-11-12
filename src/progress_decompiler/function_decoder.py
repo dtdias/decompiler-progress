@@ -1,11 +1,13 @@
-"""Porte da regra congelada v7 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v8 com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: 53719bbcb1285f0d74f07e60674161ec9f0e590903764ed08255fb1ef25aee76.
+Regra original SHA-256: FBECB1A4A74EE4DD8C9D41EFC36933D56BBBCA0AB99AC8AA36CBBB449A808ED7.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v7"
-RULE_SHA256 = "53719bbcb1285f0d74f07e60674161ec9f0e590903764ed08255fb1ef25aee76"
+RULE_ID = "function-decoder-v8"
+RULE_SHA256 = "FBECB1A4A74EE4DD8C9D41EFC36933D56BBBCA0AB99AC8AA36CBBB449A808ED7"
+MAX_EXPR_NODES = 1024
+MAX_EXPR_TEXT = 64 * 1024
 
 TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL"}
 UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING", 0x48: "ASC", 0x47: "CHR", 0xa4: "LEFT-TRIM", 0xa5: "RIGHT-TRIM", 0x08: "ABSOLUTE", 0x21: "DECIMAL", 0x8a: "NUM-ENTRIES", 0x1a: "MONTH", 0x1b: "DAY", 0x1c: "YEAR", 0x1d: "WEEKDAY"}
@@ -81,16 +83,38 @@ class RCode:
         return out
 
     def expr(self, o, names, depth=0):
+        """Decode one expression with bounded work; TXS string extent remains unproven (file-bounded only)."""
+        if depth == 0:
+            self._expr_budget = {"nodes": 0, "text": 0, "seen": set()}
+        budget = getattr(self, "_expr_budget", None)
+        if budget is None:
+            budget = self._expr_budget = {"nodes": 0, "text": 0, "seen": set()}
+        if o in budget["seen"]:
+            raise Refused(f"expression node revisited at {o}")
+        budget["seen"].add(o)
+        budget["nodes"] += 1
+        if budget["nodes"] > MAX_EXPR_NODES:
+            raise Refused("expression node budget exceeded")
+        result = self._expr_node(o, names, depth)
+        if len(result) > MAX_EXPR_TEXT - budget["text"]:
+            raise Refused("expression text budget exceeded")
+        budget["text"] += len(result)
+        return result
+
+    def _expr_node(self, o, names, depth=0):
         if depth > 64: raise Refused("expression too deep")
-        if not (self.pool <= o and o + 8 <= min(self.pool + self.sB, len(self.d))): raise Refused(f"node outside pool {o}")
+        pool_end = min(self.pool + self.sB, len(self.d))
+        if not (self.pool <= o and o + 8 <= pool_end): raise Refused(f"node outside pool {o}")
         size = self.u16(o + 6)
-        if size < 8 or o + size > min(self.pool + self.sB, len(self.d)): raise Refused(f"node outside pool {o}")
+        if size < 8 or o + size > pool_end: raise Refused(f"node outside pool {o}")
         rtype, arity, op = self.u8(o), self.u8(o + 1), self.u8(o + 2)
+        minima = {0x25: 24, 0x98: 24, 0x22: 24, 0xED: 0x1C}
+        if op in minima and size < minima[op]: raise Refused(f"truncated opcode {op:#x} node at {o}")
         if op == 0x25:
             dtype, flags = self.u8(o + 19), self.u16(o + 22)
-            size = self.u16(o + 6)
             if dtype == 5:
                 if flags == 0x02: return "?"
+                if size < 27: raise Refused(f"truncated decimal constant at {o}")
                 sign, nd, scale = self.u8(o + 24), self.u8(o + 25), self.u8(o + 26)
                 if sign not in (0, 1) or 27 + nd > size or scale > nd and nd: raise Refused(f"decimal constant at {o}")
                 raw_digits = self.bytes_at(o + 27, nd)
@@ -101,26 +125,40 @@ class RCode:
                 txt = ip + ("." + fp if scale else "")
                 return ("-" if sign == 0 else "") + txt
             if flags & 0x02: return "?"
-            if dtype == 4: return str(self.i64(o + 24))
-            if dtype == 3: return "TRUE" if self.u8(o + 24) else "FALSE"
+            if dtype == 4:
+                if size < 32: raise Refused(f"truncated integer constant at {o}")
+                return str(self.i64(o + 24))
+            if dtype == 3:
+                if size < 25: raise Refused(f"truncated logical constant at {o}")
+                return "TRUE" if self.u8(o + 24) else "FALSE"
             raise Refused(f"constant type {dtype:#x}")
         if op == 0xED:
             if arity != 3: raise Refused(f"call arity {arity}")
-            size = self.u16(o + 6)
             callee, nargs = self.u32(o + 0x10), self.u32(o + 0x18)
+            if nargs and size < 0x40: raise Refused(f"truncated call argument table at {o}")
             if callee >= len(self.callees): raise Refused(f"call to unknown function index {callee}")
             args, a = [], o + 0x40
             for j in range(nargs):
+                if a + 8 > o + size: raise Refused(f"call argument outside node at {o}")
+                arg_size = self.u16(a + 6)
+                if arg_size < 8 or a + arg_size > o + size: raise Refused(f"call argument outside node at {o}")
                 args.append(self.expr(a, names, depth + 1))
-                a += self.u16(a + 6)
+                a += arg_size
                 if j < nargs - 1:
+                    if a + 0x20 > o + size: raise Refused(f"call argument mode outside node at {a}")
                     if self.u32(a) != 1: raise Refused(f"call argument mode {self.u32(a)} at {a}")
                     a += 0x20
             if (a if nargs else o + 0x20) != o + size: raise Refused(f"call node size mismatch at {o}")
             return f"{self.callees[callee]}(" + ", ".join(args) + ")"
         if op == 0x98:
+            if self.txs < 0: raise Refused(f"text segment missing for string at {o}")
             s = self.txs + self.u32(o + 16)
-            return '"' + self.bytes_at(s, self.u32(o + 20)).decode("cp850").replace('"', '""') + '"'
+            length = self.u32(o + 20)
+            if s < self.txs + 4 or s > len(self.d) or length > len(self.d) - s:
+                raise Refused(f"string outside text segment at {o}")
+            if length > MAX_EXPR_TEXT - getattr(self, "_expr_budget", {"text": 0})["text"]:
+                raise Refused("expression text budget exceeded")
+            return '"' + self.bytes_at(s, length).decode("cp850").replace('"', '""') + '"'
         if op == 0x22:
             if self.u16(o + 16) != getattr(self, "_frame", None): raise Refused(f"reference outside function frame at {o}")
             slot = self.u16(o + 18)
@@ -130,7 +168,32 @@ class RCode:
                 names[slot] = f"lv{slot}"
                 self._locals[slot] = self.u16(o + 20)
             return names[slot]
-        kids = [o + self.u16(o + 8 + 2 * j) for j in range(arity)]
+        supported_children = (
+            (op in BIN and arity == 2) or
+            (op == 0x13 and arity == 1) or
+            (op in UNARY and arity == 1) or
+            (op == 0x05 and arity == 1) or
+            (op in NARY2 and arity == 2) or
+            (op in NARY and arity == NARY[op][1])
+        )
+        if not supported_children: raise Refused(f"opcode {op:#x}/{arity} at {o}")
+        if size < 8 + 2 * arity: raise Refused(f"truncated child table at {o}")
+        kids = []
+        child_ranges = []
+        for j in range(arity):
+            child = o + self.u16(o + 8 + 2 * j)
+            if child == o or child < o + 8 + 2 * arity or child + 8 > o + size:
+                raise Refused(f"child outside node at {o}")
+            child_size = self.u16(child + 6)
+            if child_size < 8 or child + child_size > o + size:
+                raise Refused(f"child outside node at {o}")
+            if child <= o < child + child_size:
+                raise Refused(f"child contains parent node at {o}")
+            child_ranges.append((child, child + child_size))
+            kids.append(child)
+        child_ranges.sort()
+        if any(left[1] > right[0] for left, right in zip(child_ranges, child_ranges[1:])):
+            raise Refused(f"overlapping child nodes at {o}")
         if op in BIN and arity == 2:
             a, b = (self.expr(x, names, depth + 1) for x in kids)
             return f"({a} {BIN[op]} {b})"
@@ -218,6 +281,130 @@ class RCode:
         if self.u16(h) != 2 or self.u32(h + 0x18) != s3 + 0x20:
             raise Refused(f"frame header for {name} not found")
         return self.u16(h + 2)
+
+    PMODE = {1: (1, "INPUT"), 2: (2, "OUTPUT"), 3: (4, "INPUT-OUTPUT")}
+
+    def proc_signatures(self):
+        out = {}
+        for m in re.finditer(rb"(?<=\x00)PROC ([A-Za-z0-9_\-]+) ([^\x00]*)\x00", self.d):
+            name = m.group(1).decode("cp850")
+            raw = m.group(2).decode("cp850")
+            parts = raw.split(",")
+            if len(parts) < 2 or parts[1] != "": raise Refused(f"procedure signature {m.group(2)!r}")
+            params = []
+            plist = parts[2:]
+            if plist == [""]: plist = []
+            for p in plist:
+                f = p.split()
+                if len(f) != 4: raise Refused(f"procedure param spec {p!r}")
+                try: params.append({"mode": int(f[0]), "name": f[1], "type": int(f[2]), "extent": int(f[3])})
+                except ValueError as error: raise Refused(f"procedure param spec {p!r}") from error
+            out.setdefault(name, []).append({"params": params, "raw": raw})
+        return out
+
+    def proc_record(self, name):
+        key = name.encode("cp850") + b"\x00"
+        nf = ((len(key) + 7) // 8) * 8
+        a0 = self.A + self.k
+        hits = []
+        for m in re.finditer(re.escape(key), self.bytes_at(a0, self.sA)):
+            h = a0 + m.start()
+            if h == 0 or self.u8(h - 1) != 0 or h + nf + 24 > a0 + self.sA: continue
+            if self.u32(h + nf + 4) == h - self.stmt_base + 4: hits.append(h)
+        if len(hits) != 1: raise Refused(f"procedure {name}: {len(hits)} name records")
+        f = [self.u32(hits[0] + nf + 4 * j) for j in range(6)]
+        if f[3] != 0 or f[4] != 0 or f[5] == 0: raise Refused(f"procedure {name}: record shape {[hex(x) for x in f]} (only NO-UNDO shape supported)")
+        return hits[0], f[5]
+
+    def _proc_trailer(self, L, rel):
+        o = L + rel
+        if rel <= 0 or o + 20 > len(self.d): return False
+        f0, f1, f2, f3, f4 = (self.u32(o + 4 * j) for j in range(5))
+        return f1 == 0 and f4 == rel + 0x38 and f0 > f3 > f2 > f4
+
+    def _proc_base_ok(self, L, trailer_rel):
+        if L + 0xe0 > len(self.d) or self.u32(L + 0x60) != 0x80017FFF: return False
+        for j, kind in enumerate((0xE865, 0xF752, 0xE5F6)):
+            q = L + 0x80 + 0x20 * j
+            if (self.u32(q), self.u32(q + 4), self.u32(q + 8), self.u32(q + 12), self.u32(q + 20)) != (0x4F, 0xFFFFFFFF, 0, 0, kind): return False
+        return self._proc_trailer(L, trailer_rel)
+
+    def _proc_entries(self, L, sig, name):
+        q, entries = L + 0xe0, []
+        for j, p in enumerate(sig["params"]):
+            if p["extent"] != 0 or p["mode"] not in self.PMODE: raise Refused(f"{name}: unsupported parameter {p}")
+            tname(p["type"])
+            if q + 0x38 > len(self.d): raise Refused(f"{name}: parameter entry {j} out of bounds")
+            if self.u32(q + 24) != q - L: raise Refused(f"{name}: parameter entry {j} self pointer")
+            last = j == len(sig["params"]) - 1
+            nxt = self.u32(q + 12)
+            if nxt != (0 if last else q - L + 0x48): raise Refused(f"{name}: parameter entry {j} next pointer {nxt:#x}")
+            if self.u8(q + 7) != p["type"] or self.u32(q + 20) != self.PMODE[p["mode"]][0]: raise Refused(f"{name}: parameter entry {j} type/mode mismatch")
+            if self.u32(q + 36) != p["type"] << 8: raise Refused(f"{name}: parameter entry {j} type word")
+            entries.append((self.u16(q), self.u16(q + 2)))
+            q += 0x38
+        if not entries: raise Refused(f"{name}: procedure without parameters (frame id unknown)")
+        frames = {fr for _, fr in entries}; slots = [sl for sl, _ in entries]
+        if len(frames) != 1 or len(set(slots)) != len(slots) or slots != sorted(slots) or min(slots) < 2: raise Refused(f"{name}: parameter slots/frames {entries}")
+        return entries, frames.pop(), q
+
+    def proc_base(self, name, sig, trailer_rel):
+        first_line = self.line_entry(name)[0]
+        cands = []
+        for L in range(self.stmt_base, len(self.d) - 0xe0, 4):
+            try:
+                if self.u32(L + 0x60) != 0x80017FFF or not self._proc_base_ok(L, trailer_rel): continue
+                _entries, _frame, start = self._proc_entries(L, sig, name)
+                old = self.stmt_base; self.stmt_base = L
+                try: line = self._line_at(start)
+                finally: self.stmt_base = old
+                if line == first_line: cands.append(L)
+            except Refused:
+                continue
+        if len(cands) != 1: raise Refused(f"procedure {name}: {len(cands)} code base candidates")
+        return cands[0]
+
+    def procedure(self, name, sig):
+        if getattr(self, "callees", None) is None: self.prepare_callees(self.signatures())
+        _rec, trailer_rel = self.proc_record(name)
+        L = self.proc_base(name, sig, trailer_rel)
+        entries, frame, start = self._proc_entries(L, sig, name)
+        saved = self.stmt_base; self.stmt_base = L
+        try:
+            self._frame = frame
+            names = {slot: p["name"] for (slot, _fr), p in zip(entries, sig["params"])}
+            self._param_types = {slot: p["type"] for (slot, _fr), p in zip(entries, sig["params"])}
+            self._names, self._locals, self._fname, self._nparams = names, {}, name, 0
+            self._proc = True
+            self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
+            self._statement_offsets = []
+            body, trailer = self._seq(start, None, 0)
+            if trailer != L + trailer_rel: raise Refused(f"{name}: body does not end at the record trailer")
+            if not body: raise Refused(f"{name}: empty procedure body")
+            def check_reach(seq):
+                for j, st in enumerate(seq):
+                    if st[0] in ("RETURN", "PRETURN", "LEAVE", "NEXT") and j != len(seq) - 1: raise Refused(f"{name}: unreachable statement after {st[0]} (line {st[1]})")
+                    if st[0] in ("DO", "DOTO", "WHILE", "REPEAT"): check_reach(st[3])
+                    elif st[0] == "IF": check_reach([st[3]]); check_reach([st[4]] if st[4] is not None else [])
+                    elif st[0] == "CASE":
+                        for _v, b in st[3]: check_reach([b])
+                        if st[4] is not None: check_reach([st[4]])
+            check_reach(body)
+            psig = {"params": [dict(p, slot=slot) for (slot, _fr), p in zip(entries, sig["params"])]}
+            inits = self._proc_variable_table(trailer, psig)
+        finally:
+            self.stmt_base = saved; self._proc = False
+        return {"kind": "PROCEDURE", "name": name, "params": psig["params"], "locals": self._locals, "inits": inits, "body": body, "block": L, "labels": set(self._labels), "statement_offsets": list(self._statement_offsets)}
+
+    def _proc_variable_table(self, trailer, psig):
+        f4 = self.stmt_base + self.u32(trailer + 16)
+        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        for p in psig["params"]: self._vt_value(f4 + 6 + 0x18 * (p["slot"] - 2), p["type"])
+        inits = {}
+        for slot, dtype in self._locals.items():
+            val = self._vt_value(f4 + 6 + 0x18 * (slot - 2), dtype)
+            if val != defaults.get(dtype): inits[slot] = val
+        return inits
 
     def prepare_callees(self, sigs):
         self._signames = list(sigs)
@@ -378,7 +565,21 @@ class RCode:
         if zero != 0 or line in (0, 0xFFFFFFFF): raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
         if full == 0x4F:
             e, w4, kind = self.u32(pos + 12), self.u32(pos + 16), self.u32(pos + 20)
-            if w4 == 0xFFFF and kind == 0xE880: return ("RETURN", line, self.expr(self.pool + e, self._names)), pos + 32
+            if w4 == 0xFFFF and kind == 0xE880:
+                if getattr(self, "_proc", False):
+                    if not e: return ("PRETURN", line, None), pos + 32
+                    n = self.pool + e
+                    pool_end = min(self.pool + self.sB, len(self.d))
+                    if not self.pool <= n or n + 8 > pool_end:
+                        raise Refused(f"{self._fname}: return expression node outside pool {n}")
+                    node_op = self.u8(n + 2)
+                    if node_op == 0x25:
+                        if n + 0x20 > pool_end or self.u16(n + 6) != 0x20:
+                            raise Refused(f"{self._fname}: return expression node outside pool {n}")
+                        if self.u8(n + 19) == 1 and self.u16(n + 22) == 0 and not any(self.bytes_at(n + 24, 8)):
+                            return ("PRETURN", line, None), pos + 32
+                    return ("PRETURN", line, self.expr(n, self._names)), pos + 32
+                return ("RETURN", line, self.expr(self.pool + e, self._names)), pos + 32
             if (w4 & 0xFFFF) == 0xFFFF and (w4 >> 16) >= 1 and e == 0 and kind in (0xE880, 0xE881):
                 return self._jump("LEAVE" if kind == 0xE880 else "NEXT", line, w4 >> 16), pos + 32
             raise Refused(f"{self._fname}: unsupported 0x4f variant {w4:#x}/{kind:#x} at {pos}")
@@ -570,8 +771,20 @@ class RCode:
 
 
 def render(fn):
+    if fn.get("kind") == "PROCEDURE":
+        modes = {1: "INPUT", 2: "OUTPUT", 3: "INPUT-OUTPUT"}
+        out = [f"PROCEDURE {fn['name']}:"]
+        for p in fn["params"]:
+            out.append(f"  DEFINE {modes[p['mode']]} PARAMETER {p['name']} AS {tname(p['type'])} NO-UNDO.")
+        out.extend(_render_body(fn, procedure=True).splitlines())
+        out.append("END PROCEDURE.")
+        return "\n".join(out)
+    return _render_body(fn)
+
+
+def _render_body(fn, procedure=False):
     ps = ", ".join(f"INPUT {p['name']} AS {tname(p['type'])}" for p in fn["params"])
-    out = [f"FUNCTION {fn['name']} RETURNS {tname(fn['ret'])} ({ps}):"]
+    out = [] if procedure else [f"FUNCTION {fn['name']} RETURNS {tname(fn['ret'])} ({ps}):"]
     for slot, t in sorted(fn["locals"].items()):
         init = fn.get("inits", {}).get(slot)
         out.append(f"  DEFINE VARIABLE lv{slot} AS {tname(t)} NO-UNDO" + (f" INITIAL {init}" if init is not None else "") + ".")
@@ -579,6 +792,7 @@ def render(fn):
         pad = "  " * ind
         k = s[0]
         if k == "RETURN": out.append(f"{pad}RETURN {s[2]}.")
+        elif k == "PRETURN": out.append(f"{pad}RETURN" + (f" {s[2]}" if s[2] is not None else "") + ".")
         elif k in ("LEAVE", "NEXT"): out.append(f"{pad}{k}" + (f" {s[2]}" if s[2] else "") + ".")
         elif k == "ASSIGN": out.append(f"{pad}{s[2]} = {s[3]}.")
         elif k == "ASSIGNN": out.append(f"{pad}ASSIGN " + " ".join(f"{t} = {e}" for t, e in s[2]) + ".")
@@ -617,7 +831,7 @@ def render(fn):
         else:
             raise Refused(f"cannot render {k}")
     for st in fn["body"]: emit(st, 1)
-    out.append("END FUNCTION.")
+    if not procedure: out.append("END FUNCTION.")
     return "\n".join(out)
 
 
@@ -638,5 +852,24 @@ def decode_functions(data: bytes) -> list[dict]:
             except Refused as e:
                 result.update(status="refused", reason=str(e))
         results.append(result)
+    results.sort(key=lambda item: (item["block_offset"] is None, item["block_offset"] or 0))
+    return results
+
+
+def decode_procedures(data: bytes) -> list[dict]:
+    r = RCode(data)
+    results = []
+    for name, signatures in r.proc_signatures().items():
+        item = {"name": name, "block_offset": None, "statement_offsets": []}
+        if len(signatures) != 1:
+            item.update(status="refused", reason="duplicate signatures")
+        else:
+            try:
+                proc = r.procedure(name, signatures[0])
+                item.update(status="decoded", abl=render(proc), block_offset=proc["block"],
+                             statement_offsets=proc["statement_offsets"], parameters=proc["params"])
+            except Refused as error:
+                item.update(status="refused", reason=str(error))
+        results.append(item)
     results.sort(key=lambda item: (item["block_offset"] is None, item["block_offset"] or 0))
     return results

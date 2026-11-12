@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
   <img src="https://img.shields.io/badge/release-v0.1.1%20pre--release-f59e0b" alt="v0.1.1 pre-release" />
-  <img src="https://img.shields.io/badge/tests-531%20passing-047857" alt="531 tests passing" />
+  <img src="https://img.shields.io/badge/tests-566%20(9%20opt--in%20skipped)-047857" alt="566 tests; 9 opt-in skipped" />
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@ Progress R-Code Inspector reads the `.r` as untrusted data, never executing it, 
 
 | Inspect | Document | Reconstruct |
 | --- | --- | --- |
-| Segments, procedure/function records, signatures, OpenEdge 12.2 version signature and a JSON report with provenance. | CP850 `.p` source (CRLF or LF) with recovered text and annotated metadata, with no silent encoding conversion. | User functions and the `ASSIGN var = literal.` family decoded from the binary, with optional compilation and behaviour validation. |
+| Segments, procedure/function records, signatures, OpenEdge 12.2 version signature and a JSON report with provenance. | CP850 `.p` source (CRLF or LF) with recovered text and annotated metadata, with no silent encoding conversion. | Functions, internal `NO-UNDO` procedures (`INPUT`/`OUTPUT`/`INPUT-OUTPUT` parameters, RETURN with or without a value), and `ASSIGN var = literal.` family decoded from the binary, with optional compilation and behaviour validation. |
 
 ### Flow
 
@@ -56,8 +56,8 @@ flowchart LR
   B --> C[Structural inspection]
   C --> D[JSON report<br/>with provenance]
   C --> E[Documentary .p<br/>CP850]
-  C --> F{Function in the<br/>proven domain?}
-  F -- yes --> G[Decoder v7<br/>reconstructed ABL]
+  C --> F{FUNCTION/PROCEDURE<br/>in the proven domain?}
+  F -- yes --> G[Decoder v8<br/>reconstructed ABL]
   F -- no --> H[Explicit refusal<br/>with reason]
   G --> I[Compile with OpenEdge<br/>optional]
 ```
@@ -74,7 +74,7 @@ flowchart LR
 
 ## Functional reconstruction
 
-Function decoder **v7** (OpenEdge 12.2, normal profile). Each rule was derived on our own synthetic programs, frozen by hash, and only then evaluated on independent sets.
+Decoder **v8** (OpenEdge 12.2, normal profile), including the tested FUNCTION subset and internal `NO-UNDO` procedures. Rules were derived on synthetic programs, frozen by hash, and evaluated on independent sets.
 
 **Supported:**
 
@@ -87,18 +87,19 @@ Function decoder **v7** (OpenEdge 12.2, normal profile). Each rule was derived o
 - Unary `-` operator and multiple assignments in any position.
 - Calls between functions, including `FORWARD` declarations.
 - `INTEGER`, `CHARACTER`, `LOGICAL`, `DECIMAL` and `DATE` constants, and local variables with `INITIAL`.
-- Frame checks: references outside the function frame (globals) are refused.
+- Frame checks: references outside the function/procedure frame (globals) are refused.
+- Internal `NO-UNDO` procedures with `INPUT`, `OUTPUT` or `INPUT-OUTPUT` parameters and `RETURN` with or without a value, in tested cases.
 
 **Evidence:**
 
 | Set | Result |
 | --- | --- |
-| Independent corpus | 19 functions reconstructed from the `.r` alone, compiled with OpenEdge 12.2: **578/578 calls identical** to the original source, 0 differences; +1 function without `.p` oracle, unvalidated; 1 function refused |
-| Pre-frozen v7 holdout | 309/309 identical calls, 7 correct refusals, 0 false acceptances |
+| Independent corpus | **812/812 SAME**, 0 DIFF: functions + 8 procedures with an oracle; 15 `no_oracle` (14 included `pi-seta-return-value` procedures + `dvcr11:limpa-texto`, a function without a matching basename), unvalidated |
+| Pre-frozen v8 holdout | 14 cases; 8 decoded units (7 procedures + 1 helper function), **121 SAME / 0 DIFF**; `Pv` decoded without an oracle, unvalidated; 10 procedures refused (7 negatives: global, `RUN`, no `NO-UNDO`, no parameters, `EXTENT`, `MESSAGE`, `ON ERROR`; 3 conservative refusals), 0 false acceptances |
 
 ```mermaid
 flowchart LR
-  R[Input .r] --> D[Decoder v7]
+  R[Input .r] --> D[Decoder v8]
   D --> P[Reconstructed ABL]
   O[Original .p<br/>oracle only] --> H
   P --> H[Generated harness<br/>OpenEdge batch]
@@ -116,7 +117,7 @@ flowchart TD
   U[CLI / PySide6 desktop] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>bounded reading]
   S --> P[procedure_records + procedure_targets<br/>structure]
-  S --> F[function_decoder<br/>decoder v7]
+  S --> F[function_decoder<br/>decoder v8: FUNCTION/PROCEDURE]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>CP850 .p]
   S --> R[report<br/>JSON with provenance]
@@ -186,7 +187,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Current suite: 531 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
+Current suite: 566 tests. Tests that need local evidence or a real OpenEdge are opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -207,8 +208,8 @@ Current suite: 531 tests. Tests that need local evidence or a real OpenEdge are 
 
 ## Scope notes
 
-- Not a general decompiler. Procedures, the main block, database access (`FOR EACH`, `FIND`, buffers), explicit `ON ERROR`, `ON ENDKEY` and `ON STOP` handlers, `TRANSACTION`, single-line `DO` blocks, global/shared variables, `EXTENT`, `OUTPUT` parameters, the MIN-SIZE profile and many builtins are refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
-- v0.1.0 was withdrawn: it incorrectly translated `IF … THEN DO` blocks without `ELSE` containing 3 or more statements. v0.1.1 includes the correction (decoder v7).
+- Not a general decompiler. Procedures without parameters, without `NO-UNDO`, `RUN`, and global references are refused; internal `NO-UNDO` procedures accept `INPUT`/`OUTPUT`/`INPUT-OUTPUT` only in the proven subset. `Pv` (`PRIVATE`) decoded but was not validated: oracle selection regex does not match `PROCEDURE x PRIVATE:`, leaving no gate oracle. The main block, database access (`FOR EACH`, `FIND`, buffers), explicit `ON ERROR`, `ON ENDKEY` and `ON STOP` handlers, `TRANSACTION`, single-line `DO` blocks, global/shared variables, `EXTENT`, `OUTPUT` parameters in FUNCTION, the MIN-SIZE profile and many builtins remain refused. `ENTRY`/`LOOKUP` with delimiter, `NUM-ENTRIES` with delimiter, `LOGICAL()`, and `FUNCTION … IN SUPER` are also refused.
+- Pre-release v0.1.1 corresponds to decoder v7; v8 describes current source, not a new publication. Phase 1 remains open.
 - Behaviour equivalence is shown only for the tested input vectors.
 - The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.1 is a pre-release.
 
