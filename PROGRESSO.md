@@ -6,15 +6,18 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
-- Etapa 23: decoder v8 acrescenta procedures internas `NO-UNDO` com parâmetros
-  `INPUT`/`OUTPUT`/`INPUT-OUTPUT` e `RETURN` com ou sem valor, nos casos testados.
-  Holdout-23: 14 casos; 8 unidades decodificadas (7 procedures e 1 função auxiliar),
-  121 SAME, 0 DIFF; `Pv` decodificada sem oráculo, não validada; 10 procedures
-  recusadas (7 negativos esperados: global, RUN, sem `NO-UNDO`, sem parâmetro,
-  `EXTENT`, `MESSAGE`, `ON ERROR`; 3 conservadoras), 0 aceitações indevidas.
-  Corpus: 812 SAME, 0 DIFF; 22 procedures decodificadas; 15 `no_oracle` = 14
-  procedures `pi-seta-return-value` de includes + função `dvcr11:limpa-texto`.
+- Etapa 24: decoder v9 acrescenta procedures internas com/sem `NO-UNDO`, áreas
+  UNDO/NO-UNDO e `INITIAL` de parâmetros/locais (`INTEGER`, `CHARACTER`,
+  `LOGICAL`, `?`) nas duas áreas; aceita procedure sem parâmetro. Holdout-24:
+  86 SAME, 0 DIFF; 7 recusas corretas, incluindo 1 conservadora (`h_mix`),
+  0 aceitações indevidas. Corpus: 882 SAME, 0 DIFF; 25 procedures decodificadas;
+  17 `no_oracle` = 15 anteriores + `es0001ttrp`/`es0002rp` sem fonte.
+  v8 em `main` descartava `INITIAL` de parâmetro (repro `expr-24e/pi_out`/`pi_chr`);
+  corrigido na v9. Release v0.1.1 corresponde à v7 e não contém procedures.
   Ver §3 e `docs/progresso-historico.md`; Fase 1 continua aberta, sem promoção.
+- Etapa 23: decoder v8 acrescentou procedures internas `NO-UNDO`; falsa tradução
+  de `INITIAL` de parâmetro corrigida na Etapa 24. Holdout-23 e corpus originais,
+  hashes e limites registrados em `docs/progresso-historico.md`.
 - Etapa 22: retirada de v0.1.0 e preparação de pré-release v0.1.1 com decoder
   v7 eram decisão do dono; remoção/publicação cabem ao planner.
 - Etapa 21: decoder v7 corrige falsa tradução em IF THEN DO sem ELSE com três
@@ -316,24 +319,27 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       A v7 acrescenta CASE com WHEN/OR/OTHERWISE, ramos DO e aninhamento, além
       de REPEAT, REPEAT WHILE e REPEAT TO com handlers padrão, nos casos testados.
       Isso não é prova exaustiva de cada combinação ou de cada opcode.
-- [x] Etapa 23, nos casos testados: procedures internas `NO-UNDO` com
-      parâmetros `INPUT`, `OUTPUT` ou `INPUT-OUTPUT` e `RETURN` com ou sem
-      valor. Holdout v8: 14 casos, 8 unidades decodificadas (7 procedures +
-      1 função auxiliar), 121 SAME/0 DIFF; 10 recusas (7 negativas esperadas:
-      global, RUN, sem NO-UNDO, sem parâmetro, EXTENT, MESSAGE, ON ERROR; 3
-      conservadoras), 0 aceitações indevidas; Pv decodificada sem oráculo e não
-      validada. Corpus: 812 SAME/0 DIFF, incluindo funções e procedures com
-      oráculo. Isso não amplia a prova a procedures em geral.
+- [x] Etapa 24, nos casos testados: procedures internas com/sem `NO-UNDO`, áreas
+      UNDO/NO-UNDO, parâmetros e locais com `INITIAL` (`INTEGER`, `CHARACTER`,
+      `LOGICAL`, `?`) e procedure sem parâmetro. Holdout-24: 86 SAME/0 DIFF,
+      7 recusas (inclui 1 conservadora `h_mix`), 0 aceitações indevidas. Recusados:
+      globais, `RUN`, `EXTENT`, `INITIAL DATE/DECIMAL` em área UNDO e função com
+      local UNDO. Corpus: 882 SAME/0 DIFF; 25 procedures decodificadas;
+      `es0001rp:calcula-linhas` validada; 17 `no_oracle` (15 anteriores + dois
+      sem fonte). v8 em `main` descartava INITIAL de parâmetro; release v0.1.1
+      usa v7 e não contém procedures. Falsa tradução v8 não ocorreu na release.
+      Isso não prova recuperação geral de procedures. Hashes e limites no histórico.
 - [ ] Identidade e limites gerais de corpos de funções e seus descritores;
       a tabela candidata não é admitida como mapa geral de ranges.
 - [ ] Limites e formato gerais de instruções, e opcode/operandos de ASSIGN
       fora das famílias controladas.
 - [ ] Candidato segmentar de `REPEAT loop` em `directory:1`; ainda sem
       identificação de opcode, limite ou operandos.
-- [ ] Procedures sem parâmetro, sem `NO-UNDO`, `RUN` e referências globais permanecem
-      recusados; recuperação geral de corpos de procedures não está provada.
-      `Pv` (`PRIVATE`) foi decodificada, mas não validada: regex do oráculo não casa
-      `PROCEDURE x PRIVATE:`, logo gate não tem oráculo.
+- [ ] `EXTENT`, `RUN`, globais, `INITIAL DATE/DECIMAL` em área UNDO e função com
+      local UNDO permanecem recusados no decoder de procedures. A recuperação geral
+      de corpos de procedures não está provada. `INITIAL` em `NO-UNDO` para DATE/
+      DECIMAL não integra a prova. Falsa tradução v8 de INITIAL de parâmetro em
+      `main` foi corrigida na v9; release v0.1.1 (v7) não inclui procedures.
 - [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.
 - [ ] Recuperação geral de procedures, bloco principal e banco; FOR EACH/REPEAT FOR,
       REPEAT/DO com ON ERROR/ENDKEY/STOP explícitos, TRANSACTION, bloco DO em

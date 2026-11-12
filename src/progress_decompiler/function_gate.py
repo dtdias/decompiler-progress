@@ -24,7 +24,7 @@ from .samples import assert_safe_output_directory
 
 VECTORS = {
     "INTEGER": ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6"),
-    "CHARACTER": ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?"),
+    "CHARACTER": ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?", '"' + 'a' * 40 + '"', '"' + 'b c' * 40 + '"', '"' + 'z' * 260 + '"'),
     "LOGICAL": ("TRUE", "FALSE", "?"),
     "DECIMAL": ("0.0", "1.5", "-2.75", "1000.125", "?"),
     "DATE": ("1/1/2024", "2/29/2024", "12/31/1999", "?"),
@@ -56,10 +56,67 @@ def extract_oracle_function(source: str, name: str) -> str | None:
 
 
 def extract_oracle_procedure(source: str, name: str) -> str | None:
-    if not IDENTIFIER.fullmatch(name): return None
-    pattern = rf"\bPROCEDURE\s+{re.escape(name)}\s*:.*?END\s+PROCEDURE\s*\."
-    matches = list(re.finditer(pattern, source, re.I | re.S))
-    return matches[0].group(0) if len(matches) == 1 else None
+    if not IDENTIFIER.fullmatch(name):
+        return None
+
+    mask = _code_mask(source)
+    terminators = re.compile(r"([.:])(?=\s|$)")
+    header = re.compile(r"(?i)PROCEDURE\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+PRIVATE)?")
+    declarations: list[tuple[int, int, str]] = []
+    command_start = 0
+    for terminator in terminators.finditer(mask):
+        text = mask[command_start:terminator.start()]
+        leading = len(text) - len(text.lstrip())
+        command = text.strip()
+        header_match = header.fullmatch(command)
+        if header_match:
+            header_start = command_start + leading
+            line_start = mask.rfind("\n", 0, header_start) + 1
+            if not mask[line_start:header_start].strip(" \t"):
+                declarations.append((header_start, terminator.end(), header_match.group(1)))
+        command_start = terminator.end()
+
+    block_word = re.compile(r"(?i)(?<![\w:.-])(?:DO|REPEAT|FOR|CASE)(?![\w-])")
+    routine_command = re.compile(r"(?i)^(?:PROCEDURE|FUNCTION)(?![\w-])")
+    end_command = re.compile(r"(?i)^END(?![\w-])(?:\s+(PROCEDURE|CASE)(?![\w-]))?\s*$")
+    matches: list[str] = []
+    for start, body_start, procedure_name in declarations:
+        if procedure_name.casefold() != name.casefold():
+            continue
+        depth = 1
+        command_start = body_start
+        end = None
+        for terminator in terminators.finditer(mask, body_start):
+            command = mask[command_start:terminator.start()].strip()
+            marker = terminator.group(1)
+            if routine_command.match(command):
+                return None
+            if marker == ":":
+                if not command:
+                    return None
+                if re.fullmatch(r"[\w-]+", command) and not block_word.search(command):
+                    command_start = terminator.end()
+                    continue
+                if block_word.search(command):
+                    depth += 1
+                else:
+                    return None
+            else:
+                ending = end_command.fullmatch(command)
+                if ending:
+                    depth -= 1
+                    if depth < 0:
+                        return None
+                    if depth == 0:
+                        if ending.group(1) and ending.group(1).casefold() == "case":
+                            return None
+                        end = terminator.end()
+                        break
+            command_start = terminator.end()
+        if end is None:
+            return None
+        matches.append(source[start:end])
+    return matches[0] if len(matches) == 1 else None
 
 
 def _code_mask(source: str) -> str:
@@ -141,7 +198,7 @@ def adapt_oracle_procedure(source: str, name: str, parameters: list[dict]) -> tu
     types = {str(p["name"]).casefold(): function_decoder.TYPES.get(p["type"])
              for p in parameters if function_decoder.TYPES.get(p["type"])}
     adapted = []
-    pattern = re.compile(r"(\bDEF(?:INE)?\s+(?:INPUT|OUTPUT|INPUT-OUTPUT)\s+PARAM(?:ETER)?\s+)([\w-]+)\s+LIKE\s+[\w.-]+", re.I)
+    pattern = re.compile(r"(\bDEF(?:INE)?\s+(?:INPUT|OUTPUT|INPUT-OUTPUT)\s+PARAM(?:ETER)?\s+)([\w-]+)\s+LIKE\s+[\w-]+(?:\.[\w-]+)?", re.I)
     def replace(match):
         param_name = match.group(2)
         type_name = types.get(param_name.casefold())
@@ -300,10 +357,11 @@ def build_program_harness(name: str, kind: str, reconstructed_sources: list[str]
                 frames = [_framed_value_expression("RETURN-VALUE")]
                 frames.extend(_framed_value_expression(pvar) for pvar in output_values)
                 collect = f'{var} = "RV=" + ' + " + ".join(frames) + "."
+                run_args = " (" + ", ".join(actual) + ")" if actual else ""
                 lines.extend([f'PUT UNFORMATTED "CALL|{name}|{index}|{side}" SKIP.', f'{var} = "TIMEOUT".',
                               "iT = ETIME.", "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:",
                               "  DO ON ERROR UNDO, THROW:", *["    " + x for x in setup], "    RUN zz_reset_rv.",
-                              f"    RUN {prefix}{name} (" + ", ".join(actual) + ").", "    " + collect,
+                              f"    RUN {prefix}{name}{run_args}.", "    " + collect,
                               f'    CATCH e AS Progress.Lang.Error: {var} = "ERR:" + STRING(e:GetMessageNum(1)). END CATCH.',
                               "  END.", "END.", f'IF ETIME - iT >= 2500 THEN {var} = "TIMEOUT".'])
             lines.append(f'PUT STREAM sRes UNFORMATTED "@@{name}|{index}|" STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".')
