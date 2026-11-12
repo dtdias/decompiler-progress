@@ -114,7 +114,7 @@ def run_self_test(
         "result_class": result.result_class,
         "source_encoding": "cp850",
         "source_sha256": sha256(raw).hexdigest(),
-        "claim": "structural inspection with documentary source; no functional decompilation",
+        "claim": "structural inspection with documentary source; functional reconstruction only for the proven subset, refused otherwise",
     }
     _write_result(output_directory, payload)
     if stdout is not None:

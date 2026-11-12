@@ -19,6 +19,32 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class ReconstructionTests(unittest.TestCase):
+    def test_decoded_function_forward_prototypes_precede_all_bodies(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "sample.p"
+            report = {
+                "r_code": "sample.r",
+                "r_code_metadata": {"sha256": "abc", "size": 1, "text_evidence": []},
+                "procedures": [],
+                "functions": {
+                    "rule_id": "test", "rule_sha256": "def",
+                    "items": [
+                        {"status": "decoded", "name": "first", "block_offset": 1,
+                         "abl": "FUNCTION first RETURNS INTEGER ():\n  RETURN second().\nEND FUNCTION."},
+                        {"status": "decoded", "name": "second", "block_offset": 2,
+                         "abl": "FUNCTION second RETURNS INTEGER ():\n  RETURN 2.\nEND FUNCTION."},
+                        {"status": "refused", "name": "unknown", "block_offset": 3},
+                    ],
+                },
+            }
+            source = write_documentary_reconstruction(output, report).source
+
+        prototype1 = "FUNCTION first RETURNS INTEGER () FORWARD."
+        prototype2 = "FUNCTION second RETURNS INTEGER () FORWARD."
+        self.assertLess(source.index(prototype1), source.index("FUNCTION first RETURNS INTEGER ():"))
+        self.assertLess(source.index(prototype2), source.index("FUNCTION first RETURNS INTEGER ():"))
+        self.assertNotIn("FUNCTION unknown", source)
+
     def test_cli_line_ending_override_and_invalid_value(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
