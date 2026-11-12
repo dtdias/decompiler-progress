@@ -6,10 +6,11 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 22: dono decidiu retirar v0.1.0 e preparar pré-release v0.1.1 com
+  decoder v7. Remoção e publicação cabem ao planner; Fase 1 continua aberta.
 - Etapa 21: decoder v7 corrige falsa tradução em IF THEN DO sem ELSE com três
   ou mais comandos, presente na v5 da release v0.1.0 e na v6 anterior em dev.
-  `dvcs05b`/`dvcs05c:fnNatExcluida` foram afetadas. A decisão do dono sobre a
-  release v0.1.0 permanece pendente. Corpus: 578 SAME, 0 DIFF; holdout-22:
+  `dvcs05b`/`dvcs05c:fnNatExcluida` foram afetadas. Corpus: 578 SAME, 0 DIFF; holdout-22:
   309 SAME, 0 DIFF, sete recusas e nenhuma aceitação indevida. Escopo §3;
   detalhes e hashes no histórico.
 - Etapa 20: decoder v6 cobre FORWARD, ASSIGN múltiplo inline e builtins

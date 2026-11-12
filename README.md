@@ -16,12 +16,12 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
-  <img src="https://img.shields.io/badge/release-v0.1.0%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.0" />
+  <img src="https://img.shields.io/badge/release-v0.1.1%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.1" />
   <img src="https://img.shields.io/badge/testes-531%20OK-047857" alt="531 testes passando" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0">Baixar v0.1.0</a>
+  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1">Baixar v0.1.1</a>
   &nbsp;·&nbsp;
   <a href="#início-rápido">Início rápido</a>
   &nbsp;·&nbsp;
@@ -149,7 +149,7 @@ O código vive em [`src/progress_decompiler/`](src/progress_decompiler/). Perfis
 
 ### Usar o binário
 
-Baixe na [release v0.1.0](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.0) o instalador `progress-r-inspector-setup.exe` ou o portátil `progress-r-inspector.exe`. Confira os hashes em `SHA256SUMS.txt`.
+Baixe na [release v0.1.1](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1) o instalador `progress-r-inspector-setup.exe` ou o portátil `progress-r-inspector.exe`. Confira os hashes em `SHA256SUMS.txt`.
 
 ### Rodar do código
 
@@ -172,7 +172,7 @@ Na aplicação desktop, executável e versão do OpenEdge ficam nas configuraç�
 ### Gerar o instalador
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.1
 ```
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
@@ -208,9 +208,9 @@ Suíte atual: 531 testes. Testes que exigem evidências locais ou OpenEdge real 
 ## Notas de escopo
 
 - Não é um descompilador geral. Procedures, bloco principal, acesso a banco (`FOR EACH`, `FIND`, buffers), handlers explícitos `ON ERROR`, `ON ENDKEY` e `ON STOP`, `TRANSACTION`, blocos `DO` de linha única, variáveis globais/shared, `EXTENT`, parâmetros `OUTPUT`, perfil MIN-SIZE e muitos builtins são recusados. Também são recusados `ENTRY`/`LOOKUP` com delimitador, `NUM-ENTRIES` com delimitador, `LOGICAL()` e `FUNCTION … IN SUPER`.
-- A v0.1.0 tem uma tradução incorreta conhecida em blocos `IF … THEN DO` sem `ELSE` com 3 ou mais comandos; corrigida no código atual (decoder v7).
+- A v0.1.0 foi retirada: tinha uma tradução incorreta em blocos `IF … THEN DO` sem `ELSE` com 3 ou mais comandos. A v0.1.1 traz a correção (decoder v7).
 - A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
-- O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.0 é pré-release.
+- O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.1 é pré-release.
 
 ---
 
