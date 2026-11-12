@@ -26,7 +26,7 @@ VECTORS = {
     "INTEGER": ("0", "1", "-1", "7", "255", "-30", "2147483647", "?", "2", "3", "4", "5", "6"),
     "CHARACTER": ('""', '"x"', '"  abc  "', '"?"', '" a b "', '"N/A"', "?"),
     "LOGICAL": ("TRUE", "FALSE", "?"),
-    "DECIMAL": ("0", "1.5", "-2.75", "1000.125", "?"),
+    "DECIMAL": ("0.0", "1.5", "-2.75", "1000.125", "?"),
     "DATE": ("1/1/2024", "2/29/2024", "12/31/1999", "?"),
 }
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
@@ -51,6 +51,13 @@ def extract_oracle_function(source: str, name: str) -> str | None:
     if not IDENTIFIER.fullmatch(name):
         return None
     pattern = rf"\bFUNCTION\s+{re.escape(name)}\s+RETURNS(?:(?!FORWARD)[^.])*?:.*?END\s+FUNCTION\s*\."
+    matches = list(re.finditer(pattern, source, re.I | re.S))
+    return matches[0].group(0) if len(matches) == 1 else None
+
+
+def extract_oracle_procedure(source: str, name: str) -> str | None:
+    if not IDENTIFIER.fullmatch(name): return None
+    pattern = rf"\bPROCEDURE\s+{re.escape(name)}\s*:.*?END\s+PROCEDURE\s*\."
     matches = list(re.finditer(pattern, source, re.I | re.S))
     return matches[0].group(0) if len(matches) == 1 else None
 
@@ -113,6 +120,37 @@ def rename_function_calls(source: str, names: list[str], prefix: str) -> str:
     return source
 
 
+def rename_program_symbols(source: str, names: list[str], prefix: str) -> str:
+    """Rename function calls, FUNCTION/PROCEDURE declarations, and RUN targets."""
+    if not names: return source
+    alternatives = _name_pattern(names)
+    token = re.compile(rf"(?<![A-Za-z0-9_-])({alternatives})(?![A-Za-z0-9_-])", re.I)
+    mask = _code_mask(source)
+    edits = []
+    for match in token.finditer(mask):
+        before = mask[:match.start()].rstrip()
+        after = mask[match.end():]
+        if re.search(r"\b(?:RUN|FUNCTION|PROCEDURE)$", before, re.I) or re.match(r"\s*\(", after):
+            edits.append(match.span(1))
+    for start, end in reversed(edits): source = source[:start] + prefix + source[start:end] + source[end:]
+    return source
+
+
+def adapt_oracle_procedure(source: str, name: str, parameters: list[dict]) -> tuple[str, list[str]]:
+    """Replace PARAMETER LIKE with decoder-signature AS types; other field attrs remain unverified."""
+    types = {str(p["name"]).casefold(): function_decoder.TYPES.get(p["type"])
+             for p in parameters if function_decoder.TYPES.get(p["type"])}
+    adapted = []
+    pattern = re.compile(r"(\bDEF(?:INE)?\s+(?:INPUT|OUTPUT|INPUT-OUTPUT)\s+PARAM(?:ETER)?\s+)([\w-]+)\s+LIKE\s+[\w.-]+", re.I)
+    def replace(match):
+        param_name = match.group(2)
+        type_name = types.get(param_name.casefold())
+        if type_name is None: return match.group(0)
+        adapted.append(f"{name}.{param_name}")
+        return f"{match.group(1)}{param_name} AS {type_name}"
+    return pattern.sub(replace, source), adapted
+
+
 def _forward_declarations(sources: list[str], names: list[str], prefix: str) -> list[str]:
     """Build prototypes so mutually-referencing definitions compile in either order."""
     declarations = []
@@ -156,31 +194,146 @@ def build_harness(name: str, reconstructed: str, oracle: str, parameter_types: l
     ora_forwards = [rename_function_calls(raw_oracle[m.start():m.end()], ora_names, "Ora_")
                     for m in re.finditer(pattern, masked, re.I | re.S)
                     if m.group(1).casefold() in {n.casefold() for n in ora_names}]
-    lines = ["DEFINE VARIABLE vR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+    lines = ["DEFINE VARIABLE iT AS INT64 NO-UNDO.",
+             "DEFINE VARIABLE vR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
              "DEFINE VARIABLE vO AS CHARACTER CASE-SENSITIVE NO-UNDO.",
-              "DEFINE STREAM sRes.", *rec_forwards, *ora_forwards, rec, ora,
+             "DEFINE VARIABLE rawR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE VARIABLE rawO AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+               "DEFINE STREAM sRes.", *rec_forwards, *ora_forwards, rec, ora,
              'OUTPUT STREAM sRes TO VALUE(ENTRY(1, SESSION:PARAMETER, "|")).',
              'OUTPUT TO VALUE(ENTRY(2, SESSION:PARAMETER, "|")).']
     for i, args in enumerate(vectors):
         joined = ", ".join(args)
-        lines += [f'PUT UNFORMATTED "CALL|{name}|{i}|REC" SKIP.', 'vR = "TIMEOUT".',
+        lines += [f'PUT UNFORMATTED "CALL|{name}|{i}|REC" SKIP.', 'vR = "TIMEOUT".', "iT = ETIME.",
                   "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:", "  DO ON ERROR UNDO, THROW:",
-                  f'  vR = STRING(Rec_{name}({joined})). IF vR = ? THEN vR = "<?>".',
+                  f'  rawR = STRING(Rec_{name}({joined})).',
+                  '  vR = (IF rawR = ? THEN "U" ELSE "V" + STRING(LENGTH(rawR)) + ":" + rawR).',
                   '  CATCH eR AS Progress.Lang.Error: vR = "ERR:" + STRING(eR:GetMessageNum(1)). END CATCH.',
-                  "  END.", "END.",
-                  f'PUT UNFORMATTED "CALL|{name}|{i}|ORA" SKIP.', 'vO = "TIMEOUT".',
+                  "  END.", "END.", 'IF ETIME - iT >= 2500 THEN vR = "TIMEOUT".',
+                  f'PUT UNFORMATTED "CALL|{name}|{i}|ORA" SKIP.', 'vO = "TIMEOUT".', "iT = ETIME.",
                   "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:", "  DO ON ERROR UNDO, THROW:",
-                  f'  vO = STRING(Ora_{name}({joined})). IF vO = ? THEN vO = "<?>".',
+                  f'  rawO = STRING(Ora_{name}({joined})).',
+                  '  vO = (IF rawO = ? THEN "U" ELSE "V" + STRING(LENGTH(rawO)) + ":" + rawO).',
                   '  CATCH eO AS Progress.Lang.Error: vO = "ERR:" + STRING(eO:GetMessageNum(1)). END CATCH.',
-                  "  END.", "END.",
-                  'IF vR = ? THEN vR = "<?>". IF vO = ? THEN vO = "<?>".',
+                  "  END.", "END.", 'IF ETIME - iT >= 2500 THEN vO = "TIMEOUT".',
                   f'PUT STREAM sRes UNFORMATTED "@@{name}|{i}|" STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".']
+    lines += ['PUT STREAM sRes UNFORMATTED "END-OF-HARNESS" SKIP.', "OUTPUT STREAM sRes CLOSE.", "OUTPUT CLOSE.", "QUIT."]
+    return "\n".join(lines) + "\n", vectors
+
+
+def _unit_name(source: str) -> tuple[str, str]:
+    match = re.search(r"\b(FUNCTION|PROCEDURE)\s+([A-Za-z][A-Za-z0-9_-]*)\b", _code_mask(source), re.I)
+    if match is None: raise ValueError("function/procedure declaration missing")
+    return match.group(2), match.group(1).upper()
+
+
+def _framed_value_expression(expression: str) -> str:
+    """Encode unknown as U; known scalar as V<len>:value after STRING conversion."""
+    value = f"STRING({expression})"
+    return f'(IF {expression} = ? THEN "U" ELSE "V" + STRING(LENGTH({value})) + ":" + {value})'
+
+
+def _unit_behaviour(calls: list[dict]) -> str:
+    """Match FUNCTION gate policy: equal diagnostics alone never approve SAME."""
+    if any(call["status"] == "DIFF" for call in calls):
+        return "diff"
+    if any(call["status"] == "SAME" and not call["messages_rec"] and not call["messages_ora"] for call in calls):
+        return "same"
+    return "no-same"
+
+
+def build_program_harness(name: str, kind: str, reconstructed_sources: list[str], oracle_sources: list[str],
+                          parameters: list[dict] | list[str], *, oracle_source: str) -> tuple[str, list[tuple[str, ...]]]:
+    """Build behavior harness for one decoded FUNCTION or internal PROCEDURE."""
+    names_rec = [_unit_name(source)[0] for source in reconstructed_sources]
+    names_ora = [_unit_name(source)[0] for source in oracle_sources]
+    rec = "\n\n".join(rename_program_symbols(s, names_rec, "Rec_") for s in reconstructed_sources)
+    ora = "\n\n".join(rename_program_symbols(s, names_ora, "Ora_") for s in oracle_sources)
+    rec_functions = [s for s in reconstructed_sources if _unit_name(s)[1] == "FUNCTION"]
+    ora_functions = [s for s in oracle_sources if _unit_name(s)[1] == "FUNCTION"]
+    rec_names = [_unit_name(s)[0] for s in rec_functions]
+    ora_names = [_unit_name(s)[0] for s in ora_functions]
+    rec_forwards = _forward_declarations(rec_functions, rec_names, "Rec_") if rec_functions else []
+    oracle_mask = _code_mask(oracle_source)
+    ora_forwards = [rename_program_symbols(oracle_source[m.start():m.end()], ora_names, "Ora_")
+                    for m in re.finditer(r"\bFUNCTION\s+[\w-]+\s+RETURNS[^.:]*?FORWARD\s*\.", oracle_mask, re.I | re.S)
+                    if re.search(r"\bFUNCTION\s+([\w-]+)", m.group(0), re.I).group(1).casefold() in {n.casefold() for n in ora_names}]
+    lines = ["DEFINE VARIABLE iT AS INT64 NO-UNDO.",
+             "DEFINE VARIABLE vR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE VARIABLE vO AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE VARIABLE rawR AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE VARIABLE rawO AS CHARACTER CASE-SENSITIVE NO-UNDO.",
+             "DEFINE STREAM sRes.", *rec_forwards, *ora_forwards, rec, ora,
+             'OUTPUT STREAM sRes TO VALUE(ENTRY(1, SESSION:PARAMETER, "|")).',
+             'OUTPUT TO VALUE(ENTRY(2, SESSION:PARAMETER, "|")).']
+    if kind == "FUNCTION":
+        types = [str(value).upper() for value in parameters]
+        vectors = parameter_vectors(types)
+        for index, args in enumerate(vectors):
+            joined = ", ".join(args)
+            for side, prefix, var in (("REC", "Rec_", "vR"), ("ORA", "Ora_", "vO")):
+                raw = "rawR" if side == "REC" else "rawO"
+                lines.extend([f'PUT UNFORMATTED "CALL|{name}|{index}|{side}" SKIP.', f'{var} = "TIMEOUT".',
+                              "iT = ETIME.", "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:",
+                              "  DO ON ERROR UNDO, THROW:",
+                              f'    {raw} = STRING({prefix}{name}({joined})).',
+                              f'    {var} = (IF {raw} = ? THEN "U" ELSE "V" + STRING(LENGTH({raw})) + ":" + {raw}).',
+                              f'    CATCH e AS Progress.Lang.Error: {var} = "ERR:" + STRING(e:GetMessageNum(1)). END CATCH.',
+                              "  END.", "END.", f'IF ETIME - iT >= 2500 THEN {var} = "TIMEOUT".'])
+            lines.append(f'PUT STREAM sRes UNFORMATTED "@@{name}|{index}|" STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".')
+    elif kind == "PROCEDURE":
+        params = parameters
+        input_params = [p for p in params if p["mode"] in (1, 3)]
+        vectors = parameter_vectors([function_decoder.TYPES[p["type"]] for p in input_params]) if input_params else [()]
+        pvars = [f"pv_{i}" for i in range(len(params))]
+        for j, p in enumerate(params): lines.insert(0, f"DEFINE VARIABLE {pvars[j]} AS {function_decoder.TYPES[p['type']]} NO-UNDO.")
+        for index, args in enumerate(vectors):
+            for side, prefix, var in (("REC", "Rec_", "vR"), ("ORA", "Ora_", "vO")):
+                arg_iter = iter(args); setup, actual, output_values = [], [], []
+                for j, p in enumerate(params):
+                    if p["mode"] == 1: actual.append(f"INPUT {next(arg_iter)}")
+                    elif p["mode"] == 3:
+                        value = next(arg_iter); setup.append(f"{pvars[j]} = {value}.")
+                        actual.append(f"INPUT-OUTPUT {pvars[j]}"); output_values.append(pvars[j])
+                    else:
+                        setup.append(f"{pvars[j]} = ?."); actual.append(f"OUTPUT {pvars[j]}"); output_values.append(pvars[j])
+                frames = [_framed_value_expression("RETURN-VALUE")]
+                frames.extend(_framed_value_expression(pvar) for pvar in output_values)
+                collect = f'{var} = "RV=" + ' + " + ".join(frames) + "."
+                lines.extend([f'PUT UNFORMATTED "CALL|{name}|{index}|{side}" SKIP.', f'{var} = "TIMEOUT".',
+                              "iT = ETIME.", "DO STOP-AFTER 3 ON STOP UNDO, LEAVE:",
+                              "  DO ON ERROR UNDO, THROW:", *["    " + x for x in setup], "    RUN zz_reset_rv.",
+                              f"    RUN {prefix}{name} (" + ", ".join(actual) + ").", "    " + collect,
+                              f'    CATCH e AS Progress.Lang.Error: {var} = "ERR:" + STRING(e:GetMessageNum(1)). END CATCH.',
+                              "  END.", "END.", f'IF ETIME - iT >= 2500 THEN {var} = "TIMEOUT".'])
+            lines.append(f'PUT STREAM sRes UNFORMATTED "@@{name}|{index}|" STRING(LENGTH(vR)) "|" vR "|" STRING(LENGTH(vO)) "|" vO "~n".')
+        output_index = lines.index('OUTPUT STREAM sRes TO VALUE(ENTRY(1, SESSION:PARAMETER, "|")).')
+        lines[output_index:output_index] = ['PROCEDURE zz_reset_rv:', '  RETURN "<none>".', 'END PROCEDURE.']
+    else:
+        raise ValueError(f"unsupported unit kind: {kind}")
     lines += ['PUT STREAM sRes UNFORMATTED "END-OF-HARNESS" SKIP.', "OUTPUT STREAM sRes CLOSE.", "OUTPUT CLOSE.", "QUIT."]
     return "\n".join(lines) + "\n", vectors
 
 
 def _hash(data: bytes) -> str:
     return sha256(data).hexdigest()
+
+
+def _select_oracle_path(path: Path, corpus_root: Path, oracle_filename: str | None = None) -> tuple[Path | None, list[Path]]:
+    """Select only unique same-basename .p/.w source; never guess among candidates."""
+    if oracle_filename is not None:
+        selected = path.parent / oracle_filename
+        return (selected, [selected]) if selected.is_file() else (None, [])
+    try:
+        relative = path.resolve().relative_to(corpus_root.resolve())
+        candidates = [corpus_root / relative.with_suffix(ext) for ext in (".p", ".w")]
+        candidates = [candidate for candidate in candidates if candidate.is_file()]
+    except ValueError:
+        candidates = [candidate for candidate in corpus_root.rglob("*")
+                      if candidate.is_file() and candidate.stem.casefold() == path.stem.casefold()
+                      and candidate.suffix.casefold() in (".p", ".w")]
+    candidates = sorted(set(candidate.resolve() for candidate in candidates), key=lambda candidate: str(candidate).casefold())
+    return (candidates[0], candidates) if len(candidates) == 1 else (None, candidates)
 
 
 def _compiler_warnings(stdout: str, stderr: str) -> list[str]:
@@ -352,13 +505,123 @@ def _dependency_sources(name: str, decoded: list[dict], oracle_source: str,
     return rec_sources, ora_sources, sorted(missing, key=str.casefold)
 
 
+def _procedure_reachable_sources(name: str, decoded_functions: list[dict], decoded_procedures: list[dict],
+                                 oracle_source: str) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """Return reachable REC/ORA unit sources, undecoded deps, missing oracles, LIKE adaptations."""
+    known_functions = [item["name"] for item in decoded_functions]
+    known_procedures = [item["name"] for item in decoded_procedures]
+    known_names = list(dict.fromkeys([*known_functions, *known_procedures]))
+    decoded_by_name = {item["name"].casefold(): ("FUNCTION", item) for item in decoded_functions if item["status"] == "decoded"}
+    decoded_by_name.update({item["name"].casefold(): ("PROCEDURE", item) for item in decoded_procedures if item["status"] == "decoded"})
+    all_functions = {item["name"].casefold(): item for item in decoded_functions}
+    all_procedures = {item["name"].casefold(): item for item in decoded_procedures}
+    oracle_functions = {key: source for key, item in all_functions.items()
+                        if (source := extract_oracle_function(oracle_source, item["name"])) is not None}
+    oracle_procedures = {key: source for key, item in all_procedures.items()
+                         if (source := extract_oracle_procedure(oracle_source, item["name"])) is not None}
+
+    def references(source: str) -> set[str]:
+        refs = set(_known_calls(source, known_functions))
+        if known_procedures:
+            refs.update(m.group(1).casefold() for m in re.finditer(
+                rf"\bRUN\s+({_name_pattern(known_procedures)})(?![A-Za-z0-9_-])", _code_mask(source), re.I
+            ))
+        return refs
+
+    pending, seen = [name.casefold()], set()
+    rec, ora, missing_decoded, no_oracle, adapted = {}, {}, set(), set(), []
+    while pending:
+        key = pending.pop()
+        if key in seen: continue
+        seen.add(key)
+        decoded_unit = decoded_by_name.get(key)
+        if decoded_unit is None:
+            missing_decoded.add(key); continue
+        kind, item = decoded_unit
+        oracle_unit = (oracle_functions if kind == "FUNCTION" else oracle_procedures).get(key)
+        if oracle_unit is None:
+            no_oracle.add(item["name"]); continue
+        if kind == "PROCEDURE":
+            oracle_unit, changed = adapt_oracle_procedure(oracle_unit, item["name"], item.get("parameters", []))
+            adapted.extend(changed)
+        rec[key], ora[key] = item["abl"], oracle_unit
+        pending.extend(sorted((references(item["abl"]) | references(oracle_unit)) - seen))
+    ordered = sorted(rec, key=lambda key: decoded_by_name[key][1].get("block_offset") or 0)
+    rec_sources = [rec[key] for key in ordered]
+    ora_sources = [ora[key] for key in ordered]
+    return rec_sources, ora_sources, sorted(missing_decoded), sorted(no_oracle), adapted
+
+
+def _run_procedure_harness(item: dict, *, decoded_functions: list[dict], decoded_procedures: list[dict],
+                           oracle_source: str | None, out: Path, work: Path, config: openedge.OpenEdgeConfig,
+                           compilation: dict, stop_on_failure: bool = False) -> None:
+    if oracle_source is None:
+        item.update(behaviour="no-oracle", no_oracle=[item["name"]]); return
+    rec_sources, ora_sources, missing, no_oracle, adapted = _procedure_reachable_sources(
+        item["name"], decoded_functions, decoded_procedures, oracle_source
+    )
+    if missing:
+        item.update(behaviour="dependency-not-decoded", dependencies=missing); return
+    if no_oracle:
+        item.update(behaviour="no-oracle", no_oracle=no_oracle); return
+    if compilation.get("status") != "compiled":
+        item["behaviour"] = "compile-failed"; return
+    harness, vectors = build_program_harness(item["name"], "PROCEDURE", rec_sources, ora_sources,
+                                             item.get("parameters", []), oracle_source=oracle_source)
+    harness_bytes = _p_bytes(harness)
+    harness_path = work / "harness.p"; harness_path.write_bytes(harness_bytes)
+    (out / f"{item['name']}-harness.p").write_bytes(harness_bytes)
+    item["harness_sha256"] = _hash(harness_bytes)
+    item["oracle_adapted_like"] = adapted
+    result_path, messages_path = work / "result.txt", work / "messages.txt"
+    result_path.unlink(missing_ok=True); messages_path.unlink(missing_ok=True)
+    environment = os.environ.copy()
+    environment.update(DLC=str(config.dlc), WRKDIR=str(config.wrkdir),
+                       PATH=str(config.dlc / "bin") + os.pathsep + environment.get("PATH", ""), PROPATH=str(work))
+    args = [str(config.executable), "-b", "-p", str(harness_path), "-param", str(result_path) + "|" + str(messages_path),
+            "-T", str(work / "temp"), "-cpinternal", "IBM850", "-cpstream", "IBM850"]
+    try:
+        process = subprocess.run(args, cwd=work, env=environment, capture_output=True,
+                                 timeout=config.timeout_seconds, check=False, shell=False)
+    except subprocess.TimeoutExpired as error:
+        item.update(behaviour="run-failed", reason="harness timeout")
+        if stop_on_failure: raise RuntimeError(f"{item['name']}: run-failed: harness timeout") from error
+        return
+    item["run_return_code"] = process.returncode
+    item["run_stdout"] = process.stdout.decode("cp850", errors="replace")[-4000:]
+    item["run_stderr"] = process.stderr.decode("cp850", errors="replace")[-4000:]
+    item["compiler_warnings"] = _compiler_warnings(item["run_stdout"], item["run_stderr"])
+    result_bytes = result_path.read_bytes() if result_path.is_file() else b""
+    message_rows = messages_path.read_text(encoding="cp850").splitlines() if messages_path.is_file() else []
+    try:
+        if process.returncode: raise ValueError(f"harness exit code {process.returncode}")
+        messages = parse_messages(message_rows, item["name"], len(vectors))
+        item["calls"] = parse_harness_bytes(result_bytes, vectors, messages, item["name"])
+    except (ValueError, KeyError) as error:
+        item.update(behaviour="run-failed", reason=str(error), rows=result_bytes.decode("cp850", errors="replace"), message_rows=message_rows)
+        if stop_on_failure: raise RuntimeError(f"{item['name']}: run-failed: {error}; raw rows: {result_bytes!r}; raw messages: {message_rows!r}") from error
+        return
+    item["counts"] = {status: sum(call["status"] == status for call in item["calls"])
+                      for status in ("SAME", "SAME-ERROR", "DIFF")}
+    item["counts"]["messages_equal"] = sum(call["messages_equal"] for call in item["calls"])
+    item["counts"]["same_without_messages"] = sum(
+        call["status"] == "SAME" and not call["messages_rec"] and not call["messages_ora"]
+        for call in item["calls"]
+    )
+    item["behaviour"] = _unit_behaviour(item["calls"])
+    if stop_on_failure and item["counts"]["DIFF"]:
+        raise RuntimeError(f"{item['name']}: DIFF: " + repr([call for call in item["calls"] if call["status"] == "DIFF"]))
+
+
 def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                       config: openedge.OpenEdgeConfig, oracle_filename: str | None = None,
                       stop_on_failure: bool = False) -> dict:
     if oracle_filename is not None and (not oracle_filename or oracle_filename in (".", "..") or
-                                        "/" in oracle_filename or "\\" in oracle_filename or
-                                        Path(oracle_filename).name != oracle_filename):
+                                         "/" in oracle_filename or "\\" in oracle_filename or
+                                         Path(oracle_filename).name != oracle_filename):
         raise ValueError("oracle_filename must be a single filename")
+    if oracle_filename is not None and Path(oracle_filename).suffix.casefold() not in (".p", ".w"):
+        raise ValueError("oracle_filename must use .p or .w source extension")
     corpus_root = corpus_root.resolve()
     output_dir = output_dir.resolve()
     assert_safe_output_directory(output_dir, corpus_root)
@@ -367,35 +630,52 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
     summary = {"rule_id": function_decoder.RULE_ID, "rule_sha256": function_decoder.RULE_SHA256, "files": []}
     for path in sorted((Path(p).resolve() for p in paths), key=str):
         data = path.read_bytes()
-        entry = {"r_code": str(path), "r_sha256": _hash(data), "functions": []}
+        entry = {"r_code": str(path), "r_sha256": _hash(data), "functions": [], "procedures": [],
+                 "no_oracle": [], "oracle_adapted_like": []}
         try:
             items = function_decoder.decode_functions(data)
         except Exception as error:
             entry.update(status="refused", reason=f"{type(error).__name__}: {error}")
             summary["files"].append(entry)
             continue
-        if not items:
+        try:
+            procedure_items = function_decoder.decode_procedures(data)
+        except Exception as error:
+            entry["procedure_decode_error"] = f"{type(error).__name__}: {error}"
+            procedure_items = []
+        if not items and not procedure_items:
+            if "procedure_decode_error" in entry:
+                summary["files"].append(entry)
             continue
         entry["functions"] = [dict(item) for item in items]
+        entry["procedures"] = [dict(item) for item in procedure_items]
         summary["files"].append(entry)
         decoded = [item for item in entry["functions"] if item["status"] == "decoded"]
-        if not decoded:
-            continue
+        decoded_procedures = [item for item in entry["procedures"] if item["status"] == "decoded"]
+        if not decoded and not decoded_procedures: continue
         try:
             relative = path.relative_to(corpus_root)
-            oracle_path = (path.parent / oracle_filename) if oracle_filename is not None else corpus_root / relative.with_suffix(".p")
         except ValueError:
             if oracle_filename is not None:
                 raise ValueError("explicit oracle filename requires R-code within the corpus")
             relative = Path(f"external-{_hash(str(path).encode('utf-8'))[:16]}") / path.name
-            candidates = sorted(corpus_root.rglob(path.stem + ".p"))
-            oracle_path = candidates[0] if len(candidates) == 1 else None
+        oracle_path, oracle_candidates = _select_oracle_path(path, corpus_root, oracle_filename)
+        entry["oracle_path"] = str(oracle_path) if oracle_path is not None else None
+        entry["oracle_candidates"] = [str(candidate) for candidate in oracle_candidates]
+        if len(oracle_candidates) > 1:
+            entry["oracle_selection"] = "ambiguous"
+        elif oracle_path is None:
+            entry["oracle_selection"] = "unmatched"
+        else:
+            entry["oracle_selection"] = "unique-basename"
         out = output_dir / relative.parent / relative.stem
         out.mkdir(parents=True, exist_ok=False)
         decoded_ordered = sorted(decoded, key=lambda item: item["block_offset"])
+        procedures_ordered = sorted(decoded_procedures, key=lambda item: item["block_offset"])
         decoded_names = [item["name"] for item in decoded_ordered]
         prototypes = _forward_declarations([item["abl"] for item in decoded_ordered], decoded_names, "")
-        source = "\n\n".join([*prototypes, *(item["abl"] for item in decoded_ordered)]) + "\n"
+        source = "\n\n".join([*prototypes, *(item["abl"] for item in decoded_ordered),
+                                *(item["abl"] for item in procedures_ordered)]) + "\n"
         source_bytes = _p_bytes(source)
         out_source = out / f"{path.stem}-reconstructed.p"
         out_source.write_bytes(source_bytes)
@@ -418,6 +698,7 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                 oracle = extract_oracle_function(oracle_source, item["name"]) if oracle_source is not None else None
                 if oracle is None:
                     item["behaviour"] = "no-oracle"
+                    entry["no_oracle"].append(item["name"])
                     continue
                 try:
                     rec_sources, ora_sources, missing = _dependency_sources(
@@ -426,6 +707,7 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                     )
                 except ValueError as error:
                     item.update(behaviour="no-oracle", reason=str(error))
+                    entry["no_oracle"].append(item["name"])
                     continue
                 if missing:
                     item.update(behaviour="dependency-not-decoded", dependencies=missing)
@@ -487,13 +769,47 @@ def run_function_gate(paths: list[Path], *, corpus_root: Path, output_dir: Path,
                     continue
                 item["counts"] = {status: sum(call["status"] == status for call in item["calls"]) for status in ("SAME", "SAME-ERROR", "DIFF")}
                 item["counts"]["messages_equal"] = sum(call["messages_equal"] for call in item["calls"])
-                item["counts"]["same_without_messages"] = sum(call["status"] == "SAME" and not call["messages_rec"] and not call["messages_ora"] for call in item["calls"])
-                item["behaviour"] = "diff" if item["counts"]["DIFF"] else "same" if item["counts"]["same_without_messages"] else "no-same"
+                item["counts"]["same_without_messages"] = sum(
+                    call["status"] == "SAME" and not call["messages_rec"] and not call["messages_ora"]
+                    for call in item["calls"]
+                )
+                item["behaviour"] = _unit_behaviour(item["calls"])
                 if stop_on_failure and item["counts"]["DIFF"]:
                     raise RuntimeError(f"{path}: {item['name']}: DIFF: " + repr([call for call in item['calls'] if call['status'] == 'DIFF']))
-    statuses = Counter(item["status"] for entry in summary["files"] for item in entry["functions"])
-    behaviours = Counter(item.get("behaviour") for entry in summary["files"] for item in entry["functions"] if item["status"] == "decoded")
-    calls = Counter(call["status"] for entry in summary["files"] for item in entry["functions"] for call in item.get("calls", []))
-    summary["totals"] = {"files_with_decoded": sum(any(item["status"] == "decoded" for item in entry["functions"]) for entry in summary["files"]), "functions": dict(statuses), "refused_reasons": dict(Counter(item.get("reason", "unknown") for entry in summary["files"] for item in entry["functions"] if item["status"] == "refused")), "behaviours": dict(behaviours), "calls": {status: calls[status] for status in ("SAME", "SAME-ERROR", "DIFF")}, "messages_equal": sum(call["messages_equal"] for entry in summary["files"] for item in entry["functions"] for call in item.get("calls", [])), "compilations": dict(Counter(entry["compilation"]["status"] for entry in summary["files"] if "compilation" in entry))}
+            for item in decoded_procedures:
+                item.update(calls=[], compiler_warnings=[])
+                try:
+                    _run_procedure_harness(item, decoded_functions=entry["functions"],
+                                           decoded_procedures=entry["procedures"], oracle_source=oracle_source,
+                                           out=out, work=work, config=config, compilation=compilation,
+                                           stop_on_failure=stop_on_failure)
+                except (KeyError, ValueError, UnicodeEncodeError) as error:
+                    item.update(behaviour="unsupported", reason=str(error))
+                for adapted_name in item.get("oracle_adapted_like", []):
+                    if adapted_name not in entry["oracle_adapted_like"]:
+                        entry["oracle_adapted_like"].append(adapted_name)
+                if item.get("behaviour") == "no-oracle":
+                    entry["no_oracle"].extend(item.get("no_oracle", [item["name"]]))
+    all_functions = [item for entry in summary["files"] for item in entry.get("functions", [])]
+    all_procedures = [item for entry in summary["files"] for item in entry.get("procedures", [])]
+    all_units = all_functions + all_procedures
+    all_calls = [call for item in all_units for call in item.get("calls", [])]
+    statuses = Counter(item["status"] for item in all_functions)
+    procedure_statuses = Counter(item["status"] for item in all_procedures)
+    behaviours = Counter(item.get("behaviour") for item in all_units if item["status"] == "decoded")
+    calls = Counter(call["status"] for call in all_calls)
+    no_oracle = sorted({(entry["r_code"], name) for entry in summary["files"] for name in entry.get("no_oracle", [])})
+    adaptations = sorted({(entry["r_code"], name) for entry in summary["files"] for name in entry.get("oracle_adapted_like", [])})
+    summary["oracle_adaptation_limit"] = "LIKE-to-AS preserves signature type only; field-derived INITIAL/FORMAT inheritance is not validated."
+    summary["totals"] = {
+        "files_with_decoded": sum(any(item["status"] == "decoded" for item in [*entry.get("functions", []), *entry.get("procedures", [])]) for entry in summary["files"]),
+        "functions": dict(statuses), "procedures": dict(procedure_statuses),
+        "refused_reasons": dict(Counter(item.get("reason", "unknown") for item in all_units if item["status"] == "refused")),
+        "behaviours": dict(behaviours), "calls": {status: calls[status] for status in ("SAME", "SAME-ERROR", "DIFF")},
+        "messages_equal": sum(call["messages_equal"] for call in all_calls),
+        "no_oracle": [{"r_code": path, "unit": name} for path, name in no_oracle],
+        "oracle_adapted_like": [{"r_code": path, "parameter": name} for path, name in adaptations],
+        "compilations": dict(Counter(entry["compilation"]["status"] for entry in summary["files"] if "compilation" in entry)),
+    }
     write_bytes_atomically(output_dir / "gate-summary.json", (json.dumps(summary, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     return summary
