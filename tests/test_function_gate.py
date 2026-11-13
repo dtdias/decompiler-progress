@@ -397,6 +397,16 @@ class HarnessTests(unittest.TestCase):
         rec, ora, missing, no_oracle, adapted = _procedure_reachable_sources("P", [], [procedure], "")
         self.assertEqual(([], [], [], ["P"], []), (rec, ora, missing, no_oracle, adapted))
 
+    def test_run_dependency_on_refused_procedure_is_not_reported_validated(self):
+        from progress_decompiler.function_gate import _procedure_reachable_sources
+        caller = {"name": "Caller", "status": "decoded", "abl": "PROCEDURE Caller:\n  RUN Missing.\nEND PROCEDURE."}
+        missing_proc = {"name": "Missing", "status": "refused", "reason": "unsupported body"}
+        oracle = "PROCEDURE Caller:\n  RUN Missing.\nEND PROCEDURE."
+        rec, ora, missing, no_oracle, _adapted = _procedure_reachable_sources(
+            "Caller", [], [caller, missing_proc], oracle)
+        self.assertEqual(["missing"], missing)
+        self.assertEqual([], no_oracle)
+
     def test_procedure_decode_error_survives_empty_decode_result(self):
         from progress_decompiler.function_gate import run_function_gate
         with tempfile.TemporaryDirectory() as temporary:
