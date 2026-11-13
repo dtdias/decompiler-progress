@@ -1,10 +1,12 @@
 # Progresso — Progress R-Code Decompiler
 
-Atualizado: 2026-11-12.
+Atualizado: 2026-11-13.
 Documento de continuidade para o agente de Build.
 Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
+
+- Etapa 26 (`stage/26-phase1-gate`): revisão RF-01..08/RF-16 e MVP §11; suíte 613 testes OK (10 skipped), incluindo prova `matador.r` em dois processos/seed hashes. Build PyInstaller/Inno Setup, self-test e homologação Sandbox passaram. **Gate Fase 1 atendido — auditoria supervisor: APROVADO COM RESSALVAS (2026-11-13).** Ressalvas: Sandbox Windows 11 somente, sem Win10/CI limpa; binários não assinados; cancelamento entre fases; codepage pode ser desconhecido; teste pula sem corpus; imports PyInstaller ausentes são opcionais, sem cobertura comprovada de todos caminhos. Promoção `main` liberada conforme gate auditado. Gate geral de descompilação funcional continua NÃO atingido; produto = inspetor/reconstrutor parcial.
 
 - Etapa 25: decoder v10 adiciona `RUN` interno restrito, builtin `RETURN-VALUE`
   e procedures sem áreas. Regra congelada SHA-256
@@ -94,7 +96,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   e ao subconjunto FUNCTION descrito em §3.
   O produto segue inspetor/reconstrutor parcial.
 - Integração: `dev` (merge mais recente: PR #67, `stage/8-openedge-validation`).
-  `main` só é promovido após o gate da Fase 1.
+  `main` pode ser promovida após gate Fase 1 auditado; auditoria 2026-11-13 aprovada com ressalvas, ver estado atual acima.
 - Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
