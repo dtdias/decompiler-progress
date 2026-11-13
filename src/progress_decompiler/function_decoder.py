@@ -1,11 +1,11 @@
-"""Porte da regra congelada v9 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v10 com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: 2B24F0AEB0D348EAA39191F61190507ED79F2E0A52195C818F81CC50DF2B6D21.
+Regra original SHA-256: 8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v9"
-RULE_SHA256 = "2B24F0AEB0D348EAA39191F61190507ED79F2E0A52195C818F81CC50DF2B6D21"
+RULE_ID = "function-decoder-v10"
+RULE_SHA256 = "8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
@@ -86,6 +86,7 @@ class RCode:
         """Decode one expression with bounded work; TXS string extent remains unproven (file-bounded only)."""
         if depth == 0:
             self._expr_budget = {"nodes": 0, "text": 0, "seen": set()}
+            self._expr_type_cache = {}
         budget = getattr(self, "_expr_budget", None)
         if budget is None:
             budget = self._expr_budget = {"nodes": 0, "text": 0, "seen": set()}
@@ -96,9 +97,141 @@ class RCode:
         if budget["nodes"] > MAX_EXPR_NODES:
             raise Refused("expression node budget exceeded")
         result = self._expr_node(o, names, depth)
+        expected = self._infer_expr_type(o, names, depth)
+        if expected is not None and not self._type_compatible(self.u8(o), expected):
+            raise Refused(f"expression result type {self.u8(o)} != inferred type {expected} at {o}")
         if len(result) > MAX_EXPR_TEXT - budget["text"]:
             raise Refused("expression text budget exceeded")
         budget["text"] += len(result)
+        return result
+
+    @staticmethod
+    def _type_compatible(external, expected):
+        return external == expected or (external == 5 and expected == 4)
+
+    def _infer_expr_type(self, o, names, depth=0):
+        cache = getattr(self, "_expr_type_cache", None)
+        if cache is None:
+            cache = self._expr_type_cache = {}
+        if o in cache:
+            return cache[o]
+        if depth > 64:
+            raise Refused("expression too deep during type inference")
+        op, arity = self.u8(o + 2), self.u8(o + 1)
+        children = []
+        if op == 0xED:
+            ix = self.u32(o + 0x10)
+            if ix >= len(getattr(self, "callees", [])):
+                raise Refused(f"call to unknown function index {ix}")
+            callee = self.callees[ix]
+            result = getattr(self, "_callee_rets", {}).get(callee)
+            if result is None:
+                raise Refused(f"call return signature unavailable for {callee}")
+        elif op == 0x25:
+            result = self.u8(o + 19)
+        elif op == 0x22:
+            key = self._fk(self.u16(o + 16), self.u16(o + 18), f"reference outside function frame at {o}")
+            payload = self.u16(o + 20)
+            declared = (getattr(self, "_param_types", {}) or {}).get(key,
+                        (getattr(self, "_locals", {}) or {}).get(key))
+            if declared is None:
+                # First local reference establishes its declared type in v10.
+                declared = payload
+            if payload != declared:
+                raise Refused(f"reference payload type {payload} != declared type {declared} at {o}")
+            result = declared
+        elif op == 0x98:
+            result = 1
+        elif op == 0xC3 and arity == 0:
+            result = 1
+        else:
+            if op in BIN or op in UNARY or op in NARY or op in NARY2 or op in (0x13, 0x05):
+                children = [o + self.u16(o + 8 + 2 * j) for j in range(arity)]
+                child_types = [self._infer_expr_type(child, names, depth + 1) for child in children]
+            else:
+                child_types = []
+            if op in (0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12):
+                if len(child_types) == 2:
+                    a, b = child_types
+                    if a is not None and b is not None and not ((a in (4, 5) and b in (4, 5)) or a == b):
+                        raise Refused(f"comparison operands have incompatible types {a} and {b} at {o}")
+                result = 3
+            elif op in (0x13, 0x14, 0x15):
+                if any(t is not None and t != 3 for t in child_types):
+                    raise Refused(f"logical operator operand is not LOGICAL at {o}")
+                result = 3
+            elif op in (0x38, 0x19):
+                result = 3
+            elif op == 0x00 and len(child_types) == 2:
+                a, b = child_types
+                if a == b == 1:
+                    result = 1
+                elif a in (4, 5) and b in (4, 5):
+                    result = 4 if a == b == 4 else 5
+                elif (a, b) in ((2, 4), (4, 2)):
+                    result = 2
+                else:
+                    if a is not None and b is not None:
+                        raise Refused(f"+ operands have unsupported types {a} and {b} at {o}")
+                    result = None
+            elif op == 0x01 and len(child_types) == 2:
+                a, b = child_types
+                if a in (4, 5) and b in (4, 5):
+                    result = 4 if a == b == 4 else 5
+                elif (a, b) == (2, 4):
+                    result = 2
+                elif a is not None and b is not None:
+                    raise Refused(f"- operands have unsupported types {a} and {b} at {o}")
+                else:
+                    result = None
+            elif op == 0x02 and len(child_types) == 2:
+                a, b = child_types
+                if a in (4, 5) and b in (4, 5):
+                    result = 4 if a == b == 4 else 5
+                elif a is not None and b is not None:
+                    raise Refused(f"* operands have unsupported types {a} and {b} at {o}")
+                else:
+                    result = None
+            elif op == 0x03 and len(child_types) == 2:
+                a, b = child_types
+                if a not in (4, 5) or b not in (4, 5):
+                    if a is not None and b is not None:
+                        raise Refused(f"/ operands have unsupported types {a} and {b} at {o}")
+                result = 5
+            elif op == 0x27:
+                result = 4
+            elif op == 0x05 and len(child_types) == 1:
+                result = child_types[0]
+            elif op in UNARY:
+                name = UNARY[op]
+                if name in ("TRIM", "CAPS", "LC", "STRING", "CHR", "LEFT-TRIM", "RIGHT-TRIM"):
+                    result = 1
+                elif name in ("LENGTH", "INTEGER", "ASC", "NUM-ENTRIES", "MONTH", "DAY", "YEAR", "WEEKDAY"):
+                    result = 4
+                elif name == "DECIMAL":
+                    result = 5
+                elif name == "ABSOLUTE":
+                    result = child_types[0] if child_types else None
+                else:
+                    result = None
+            elif op in NARY:
+                result = {"SUBSTRING": 1, "INDEX": 4, "REPLACE": 1}.get(NARY[op][0])
+            elif op in NARY2:
+                name = NARY2[op]
+                if name in ("TRIM", "ENTRY", "FILL"):
+                    result = 1
+                elif name in ("LOOKUP", "R-INDEX"):
+                    result = 4
+                elif name == "ROUND":
+                    result = 5
+                elif name == "TRUNCATE":
+                    # Frozen-v10 corpus has one DECIMAL-signature node with INTEGER root; do not tighten.
+                    result = self.u8(o)
+                else:
+                    result = None
+            else:
+                result = None
+        cache[o] = result
         return result
 
     def _expr_node(self, o, names, depth=0):
@@ -113,30 +246,39 @@ class RCode:
         if op == 0x25:
             dtype, flags = self.u8(o + 19), self.u16(o + 22)
             if dtype == 5:
-                if flags == 0x02: return "?"
+                if flags == 0x02:
+                    self._check_expr_payload_type("constant", rtype, dtype)
+                    return "?"
                 if size < 27: raise Refused(f"truncated decimal constant at {o}")
                 sign, nd, scale = self.u8(o + 24), self.u8(o + 25), self.u8(o + 26)
                 if sign not in (0, 1) or 27 + nd > size or scale > nd and nd: raise Refused(f"decimal constant at {o}")
                 raw_digits = self.bytes_at(o + 27, nd)
                 digits = "".join(str(x) for x in raw_digits)
                 if any(x > 9 for x in raw_digits): raise Refused(f"decimal digit at {o}")
+                self._check_expr_payload_type("constant", rtype, dtype)
                 if nd == 0: return "0.0"
                 ip, fp = (digits[:nd - scale] or "0"), digits[nd - scale:]
                 txt = ip + ("." + fp if scale else "")
                 return ("-" if sign == 0 else "") + txt
-            if flags & 0x02: return "?"
+            if flags & 0x02:
+                self._check_expr_payload_type("constant", rtype, dtype)
+                return "?"
             if dtype == 4:
                 if size < 32: raise Refused(f"truncated integer constant at {o}")
+                self._check_expr_payload_type("constant", rtype, dtype)
                 return str(self.i64(o + 24))
             if dtype == 3:
                 if size < 25: raise Refused(f"truncated logical constant at {o}")
+                self._check_expr_payload_type("constant", rtype, dtype)
                 return "TRUE" if self.u8(o + 24) else "FALSE"
             raise Refused(f"constant type {dtype:#x}")
+        if op == 0xC3 and arity == 0: return "RETURN-VALUE"
         if op == 0xED:
             if arity != 3: raise Refused(f"call arity {arity}")
             callee, nargs = self.u32(o + 0x10), self.u32(o + 0x18)
             if nargs and size < 0x40: raise Refused(f"truncated call argument table at {o}")
             if callee >= len(self.callees): raise Refused(f"call to unknown function index {callee}")
+            expected_type = getattr(self, "_callee_rets", {}).get(self.callees[callee])
             args, a = [], o + 0x40
             for j in range(nargs):
                 if a + 8 > o + size: raise Refused(f"call argument outside node at {o}")
@@ -149,6 +291,10 @@ class RCode:
                     if self.u32(a) != 1: raise Refused(f"call argument mode {self.u32(a)} at {a}")
                     a += 0x20
             if (a if nargs else o + 0x20) != o + size: raise Refused(f"call node size mismatch at {o}")
+            if expected_type is not None and not self._type_compatible(rtype, expected_type):
+                raise Refused(f"call result type {rtype} != signature type {expected_type}")
+            if expected_type is None:
+                raise Refused(f"call return signature unavailable for {self.callees[callee]}")
             return f"{self.callees[callee]}(" + ", ".join(args) + ")"
         if op == 0x98:
             if self.txs < 0: raise Refused(f"text segment missing for string at {o}")
@@ -158,8 +304,12 @@ class RCode:
                 raise Refused(f"string outside text segment at {o}")
             if length > MAX_EXPR_TEXT - getattr(self, "_expr_budget", {"text": 0})["text"]:
                 raise Refused("expression text budget exceeded")
+            if rtype != 1:
+                raise Refused(f"string result type {rtype} != CHARACTER type 1")
             return '"' + self.bytes_at(s, length).decode("cp850").replace('"', '""') + '"'
         if op == 0x22:
+            dtype = self.u16(o + 20)
+            self._check_expr_payload_type("reference", rtype, dtype)
             key = self._fk(self.u16(o + 16), self.u16(o + 18), f"reference outside function frame at {o}")
             slot = key[1] if isinstance(key, tuple) else key
             if key not in names:
@@ -204,6 +354,12 @@ class RCode:
             ordered = list(reversed(kids)) if op in REVERSED_ARGS else kids
             return NARY[op][0] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in ordered) + ")"
         raise Refused(f"opcode {op:#x}/{arity} at {o}")
+
+    @staticmethod
+    def _check_expr_payload_type(kind, external, internal):
+        # Intentional v10 tightening: only preflight-observed DECIMAL←INTEGER promotion allowed.
+        if external != internal and (external, internal) != (5, 4):
+            raise Refused(f"{kind} root type {external} != payload type {internal}")
 
     def _is_sys(self, v):
         r = self.stmt_base + v
@@ -314,12 +470,16 @@ class RCode:
         h = hits[0]
         if h + nf + 96 > a0 + self.sA: raise Refused(f"procedure {name}: record crosses segment A")
         f = [self.u32(h + nf + 4 * j) for j in range(6)]
-        if f[3] != 0 or (f[4] == 0 and f[5] == 0) or (f[4] and f[5] and f[4] >= f[5]):
+        f8, f11 = self.u32(h + nf + 32), self.u32(h + nf + 44)
+        if f[3] != 0 or (f[4] and f[5] and f[4] >= f[5]):
             raise Refused(f"procedure {name}: record shape {[hex(x) for x in f]}")
+        if f[4] == 0 and f[5] == 0 and (f[2] or f11 or f8 < 0xE0):
+            raise Refused(f"procedure {name}: area-less record shape")
         fu_id, fn_id, areas = self.u16(h + nf + 78), self.u16(h + nf + 80), self.u16(h + nf + 84)
         if areas != (1 if f[4] else 0) + (1 if f[5] else 0): raise Refused(f"procedure {name}: area count {areas}")
         if f[4] and f[5] and fu_id == fn_id: raise Refused(f"procedure {name}: equal area frames")
         self._rec_frames = (fu_id if f[4] else None, fn_id if f[5] else None)
+        self._rec_end = f8
         return h, (f[4], f[5])
 
     def _proc_trailer(self, L, rel, gap=0x38):
@@ -343,6 +503,103 @@ class RCode:
         if fn and not self._proc_trailer(L, fn, 0x40 if fu else 0x38): return False
         if fu and not self._undo_trailer(L, fu): return False
         return True
+
+    def _run_words(self, p, n):
+        if p < self.stmt_base or p + 4 * n > len(self.d):
+            raise Refused(f"{self._fname}: RUN structure out of bounds at {p}")
+        return [self.u32(p + 4 * j) for j in range(n)]
+
+    def _run_name(self, e):
+        o = self.pool + e
+        pool_end = min(self.pool + self.sB, len(self.d))
+        if e == 0 or e >= self.sB or o < self.pool or o + 0x20 > pool_end:
+            raise Refused(f"{self._fname}: RUN name node bounds")
+        if self.u8(o) != 1:
+            raise Refused(f"{self._fname}: RUN name root type {self.u8(o)} != CHARACTER type 1")
+        if self.u8(o + 1) != 1 or self.u8(o + 2) != 0x25 or self.u8(o + 19) != 1 or self.u16(o + 22) != 0:
+            raise Refused(f"{self._fname}: RUN target is not a constant name")
+        size, n = self.u16(o + 6), self.u16(o + 16)
+        if n == 0 or 24 + n > size or o + size > pool_end:
+            raise Refused(f"{self._fname}: RUN name length")
+        return self.d[o + 24:o + 24 + n].decode("cp850")
+
+    def _run(self, pos, line):
+        rel = lambda q: q - self.stmt_base
+        w = self._run_words(pos, 14)
+        if w[5] or w[6] or w[7] or w[8] != 1 or any(w[9:14]):
+            raise Refused(f"{self._fname}: RUN record shape at {pos}")
+        p = pos + 0x38
+        if rel(p) != w[3]: raise Refused(f"{self._fname}: RUN name evaluation pointer at {pos}")
+        ev = self._run_words(p, 6)
+        if ev[0] != 0x33 or ev[1] != 0xFFFFFFFF or ev[2] or ev[4]:
+            raise Refused(f"{self._fname}: RUN name evaluation record at {p}")
+        target = self._run_name(ev[3])
+        procs = getattr(self, "_proc_sigs", None)
+        if procs is None:
+            procs = self._proc_sigs = self.proc_signatures()
+        hits = [n for n in procs if n.lower() == target.lower()]
+        if len(hits) != 1 or len(procs[hits[0]]) != 1:
+            raise Refused(f"{self._fname}: RUN target {target!r} is not exactly one internal procedure")
+        callee = hits[0]
+        cparams = procs[callee][0]["params"]
+        if not cparams and w[4]: raise Refused(f"{self._fname}: RUN {callee} has arguments but the signature has none")
+        links = [ev[5]]
+        p += 0x18
+        args, expect = [], w[4]
+        k = 1
+        while k <= len(cparams):
+            if k > 64: raise Refused("RUN argument list too long")
+            if rel(p) != expect: raise Refused(f"{self._fname}: RUN argument {k} descriptor pointer at {p}")
+            dw = self._run_words(p, 10)
+            mode = dw[0]
+            if mode not in (1, 2, 4) or dw[1] != rel(p + 0x28) or dw[3] or dw[4] or (dw[5] & 0xFFFF) or any(dw[6:10]):
+                raise Refused(f"{self._fname}: RUN argument {k} descriptor at {p}")
+            if dw[2] != (0 if mode == 1 else rel(p + 0x40)):
+                raise Refused(f"{self._fname}: RUN argument {k} store pointer at {p}")
+            atype = dw[5] >> 16
+            tname(atype)
+            q = p + 0x28
+            ew = self._run_words(q, 6)
+            if ew[0] != 0x33 or ew[1] != 0xFFFFFFFF or ew[2] or ew[4] or ew[3] == 0:
+                raise Refused(f"{self._fname}: RUN argument {k} evaluation at {q}")
+            links.append(ew[5])
+            o = self.pool + ew[3]
+            # Intentional stricter-than-frozen-v10 check: reject implicit root-type coercion.
+            if self.u8(o) != atype:
+                raise Refused(f"{self._fname}: RUN argument {k} expression type {self.u8(o)} != descriptor type {atype}")
+            if mode == 1:
+                text = self.expr(o, self._names)
+                p = q + 0x18
+            else:
+                if o + 24 > len(self.d) or self.d[o + 2] != 0x22:
+                    raise Refused(f"{self._fname}: RUN OUTPUT argument {k} is not a variable")
+                text = self.expr(o, self._names)
+                st = self._run_words(q + 0x18, 12)
+                if st[:3] != [0x24, line, 0] or st[3] != rel(q + 0x48) or st[4:12] != [0, 1, 0, 0xFFFF, 0, 0x4FF, 0, 0]:
+                    raise Refused(f"{self._fname}: RUN argument {k} store record at {q + 0x18}")
+                bw = self._run_words(q + 0x48, 16)
+                slot, rtype = self.u16(o + 18), self.u16(o + 20)
+                if (bw[0] != 0x2000 or bw[1] not in (atype, 1 << 16 | atype) or bw[2] != slot
+                        or bw[3] or bw[4] or bw[5] != slot << 16 or any(bw[6:12]) or bw[13] or bw[14] or ew[5]):
+                    raise Refused(f"{self._fname}: RUN argument {k} store block at {q + 0x48}")
+                if rtype != atype:
+                    raise Refused(f"{self._fname}: RUN argument {k} target type {rtype} != {atype}")
+                links[-1] = bw[15]
+                p = q + 0x18 + 0x30 + 0x40
+            args.append((mode, atype, text))
+            expect = links[k - 1] if k - 1 < len(links) else 0
+            k += 1
+        for j, lk in enumerate(links):
+            if j + 2 > len(args) and lk and lk < rel(p):
+                raise Refused(f"{self._fname}: RUN argument link points inside the statement")
+        if len(args) != len(cparams):
+            raise Refused(f"{self._fname}: RUN {callee} with {len(args)} arguments, signature has {len(cparams)}")
+        mmap = {1: 1, 2: 2, 3: 4}
+        for (mode, atype, _text), cp in zip(args, cparams):
+            if mmap.get(cp["mode"]) != mode or cp["type"] != atype or cp["extent"] != 0:
+                raise Refused(f"{self._fname}: RUN {callee} argument does not match the callee signature")
+        kw = {1: "INPUT", 2: "OUTPUT", 4: "INPUT-OUTPUT"}
+        return ("RUN", line, callee, [(kw[m], text) for m, _atype, text in args]), p
 
     def _proc_entries(self, L, sig, name):
         q, entries = L + 0xe0, []
@@ -454,7 +711,7 @@ class RCode:
             self._proc = True
             self._blockid, self._stack, self._labels, self._ends = 0, [], set(), []
             self._statement_offsets = []
-            body_end = L + (trailer_rel[0] if trailer_rel[0] else trailer_rel[1])
+            body_end = L + (trailer_rel[0] or trailer_rel[1] or self._rec_end)
             body, trailer = self._seq(start, None, 0, until=body_end)
             if trailer != body_end: raise Refused(f"{name}: body does not end at the record trailer")
             if not body: raise Refused(f"{name}: empty procedure body")
@@ -486,6 +743,7 @@ class RCode:
 
     def prepare_callees(self, sigs):
         self._signames = list(sigs)
+        self._callee_rets = {name: entries[0]["ret"] for name, entries in sigs.items() if len(entries) == 1}
         blocks = []
         for n in sigs:
             try:
@@ -719,6 +977,7 @@ class RCode:
                 else_s, after = self._stmt(after, depth + 1)
             return ("IF", line, cond, then_s, else_s), after
         if full == 0x70: return self._case(pos, line, depth)
+        if full == 0x2F: return self._run(pos, line)
         raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
 
     def _line_at(self, pos):
@@ -892,6 +1151,7 @@ def _render_body(fn, procedure=False):
         pad = "  " * ind
         k = s[0]
         if k == "RETURN": out.append(f"{pad}RETURN {s[2]}.")
+        elif k == "RUN": out.append(f"{pad}RUN {s[2]}" + (" (" + ", ".join(f"{m} {t}" for m, t in s[3]) + ")" if s[3] else "") + ".")
         elif k == "PRETURN": out.append(f"{pad}RETURN" + (f" {s[2]}" if s[2] is not None else "") + ".")
         elif k in ("LEAVE", "NEXT"): out.append(f"{pad}{k}" + (f" {s[2]}" if s[2] else "") + ".")
         elif k == "ASSIGN": out.append(f"{pad}{s[2]} = {s[3]}.")
@@ -967,9 +1227,37 @@ def decode_procedures(data: bytes) -> list[dict]:
             try:
                 proc = r.procedure(name, signatures[0])
                 item.update(status="decoded", abl=render(proc), block_offset=proc["block"],
-                             statement_offsets=proc["statement_offsets"], parameters=proc["params"])
+                             statement_offsets=proc["statement_offsets"], parameters=proc["params"],
+                             run_dependencies=_run_dependencies(proc["body"]))
             except Refused as error:
                 item.update(status="refused", reason=str(error))
         results.append(item)
+    decoded = {item["name"].casefold() for item in results if item["status"] == "decoded"}
+    for item in results:
+        if item["status"] != "decoded": continue
+        missing = sorted((name for name in item.get("run_dependencies", []) if name.casefold() not in decoded),
+                         key=str.casefold)
+        if missing: item["missing_dependencies"] = missing
     results.sort(key=lambda item: (item["block_offset"] is None, item["block_offset"] or 0))
     return results
+
+
+def _run_dependencies(body: list[tuple]) -> list[str]:
+    found = set()
+
+    def visit(statement):
+        if not isinstance(statement, tuple) or not statement: return
+        kind = statement[0]
+        if kind == "RUN":
+            found.add(statement[2])
+        elif kind in ("DO", "DOTO", "WHILE", "REPEAT"):
+            for child in statement[3]: visit(child)
+        elif kind == "IF":
+            visit(statement[3])
+            if statement[4] is not None: visit(statement[4])
+        elif kind == "CASE":
+            for _values, child in statement[3]: visit(child)
+            if statement[4] is not None: visit(statement[4])
+
+    for statement in body: visit(statement)
+    return sorted(found, key=str.casefold)
