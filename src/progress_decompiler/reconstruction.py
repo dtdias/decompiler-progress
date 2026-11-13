@@ -204,12 +204,19 @@ def build_documentary_reconstruction(
     proc_items = proc_items if isinstance(proc_items, list) else []
     decoded_procedures = [item for item in proc_items if isinstance(item, dict) and item.get("status") == "decoded"]
     decoded_procedures.sort(key=lambda item: item["block_offset"])
+    missing_run_dependencies = {
+        item["name"]: sorted(set(item.get("missing_dependencies", [])), key=str.casefold)
+        for item in decoded_procedures
+        if isinstance(item.get("missing_dependencies"), list) and item["missing_dependencies"]
+    }
     for item in function_items:
         if isinstance(item, dict) and item.get("status") == "refused":
             warnings.append(f"Function {item.get('name', '?')} refused: {item.get('reason', 'unknown')}")
     for item in proc_items:
         if isinstance(item, dict) and item.get("status") == "refused":
             warnings.append(f"Procedure {item.get('name', '?')} refused: {item.get('reason', 'unknown')}")
+    for name, dependencies in sorted(missing_run_dependencies.items(), key=lambda pair: pair[0].casefold()):
+        warnings.append(f"Procedure {name} has missing RUN dependencies: {', '.join(dependencies)}")
 
     lines = [
         "/* =====================================================================",
@@ -379,6 +386,7 @@ def build_documentary_reconstruction(
             ),
             "functions_decoded": len(decoded_functions),
             "procedures_decoded": len(decoded_procedures),
+            "procedure_dependencies_missing": missing_run_dependencies,
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
             "source_hint": source_hint,

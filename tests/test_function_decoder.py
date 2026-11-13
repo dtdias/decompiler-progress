@@ -16,8 +16,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-24" / "decode-rule-v9.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v9", path)
+    path = _evidence_root() / "expr-25" / "decode-rule-v10.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v10", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -35,6 +35,7 @@ EVIDENCE_DATASET_MINIMUMS = {
     "holdout-22": 12, "expr-23": 9, "expr-23b": 8, "holdout-23": 14,
     "expr-24": 8, "expr-24b": 7, "expr-24c": 6, "expr-24d": 12,
     "expr-24e": 4, "holdout-24": 14,
+    "expr-25": 9, "expr-25b": 8, "expr-25c": 3, "holdout-25": 12,
 }
 REFERENCE_RCODE_NAMES = (
     "dvbb01.r", "dvcs05b.r", "dvcs05c.r", "dvpd01t.r", "dvcd14.r",
@@ -190,6 +191,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         pos, n = 16, 72
         for offset, value in ((0, 0x4F), (4, 1), (8, 0), (12, 8), (16, 0xFFFF), (20, 0xE880)):
             data[pos + offset:pos + offset + 4] = value.to_bytes(4, "little")
+        data[n] = 1
         data[n + 2] = 0x98
         data[n + 6:n + 8] = (24).to_bytes(2, "little")
         data[n + 16:n + 20] = (4).to_bytes(4, "little")
@@ -242,6 +244,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         rcode = RCode(bytes(data))
         rcode.sB = 256
         o = rcode.pool
+        data[o] = 5
         data[o + 1] = 0
         data[o + 2] = 0x25
         data[o + 6:o + 8] = (30).to_bytes(2, "little")
@@ -420,6 +423,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         def tree(level):
             if level == 0:
                 leaf = bytearray(24)
+                leaf[0] = 5
                 leaf[2] = 0x25
                 leaf[6:8] = (24).to_bytes(2, "little")
                 leaf[19] = 5
@@ -427,7 +431,7 @@ class FunctionDecoderUnitTests(unittest.TestCase):
                 return leaf
             children = [tree(level - 1) for _ in range(3)]
             node = bytearray(14)
-            node[1], node[2] = 3, 0x16
+            node[0], node[1], node[2] = 1, 3, 0x16
             offset = 14
             for index, child in enumerate(children):
                 node[8 + 2 * index:10 + 2 * index] = offset.to_bytes(2, "little")
@@ -636,7 +640,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
             with self.subTest(file=str(path)):
                 self._compare_file(path)
 
-    def test_procedures_match_frozen_v9_and_corpus_inventory(self):
+    def test_procedures_match_frozen_v10_and_corpus_inventory(self):
         root = _evidence_root()
         by_dataset = _require_evidence_files(self, root)
         files = [path for paths in by_dataset.values() for path in paths]
@@ -646,7 +650,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
         self.assertFalse(missing, f"missing/empty named corpus R-code: {missing}")
         files.extend(path for path in corpus.rglob("*.r") if b"\x00PROC " in path.read_bytes())
         self.assertTrue(files, "no procedure R-code evidence found")
-        decoded = 0
+        frozen_corpus_decoded = set()
         for path in sorted(set(files)):
             data = path.read_bytes(); oracle = self.rule.RCode(data)
             sigs = oracle.proc_signatures()
@@ -660,10 +664,14 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                     expected = ("decoded", self.rule.render(oracle.procedure(name, entries[0])))
                 except self.rule.Refused as exc:
                     expected = ("refused", str(exc))
+                if expected[0] == "decoded" and path.is_relative_to(corpus):
+                    frozen_corpus_decoded.add((path.stem.casefold(), name.casefold()))
                 got = (item["status"], item.get("abl") if item["status"] == "decoded" else item.get("reason"))
                 with self.subTest(file=str(path), procedure=name): self.assertEqual(expected, got)
-                decoded += item["status"] == "decoded" and path.is_relative_to(corpus)
-        self.assertEqual(25, decoded, "expected 25 corpus procedures decoded")
+        self.assertEqual(28, len(frozen_corpus_decoded),
+                         "frozen v10 rule must derive 28 decoded corpus procedures")
+        self.assertTrue({("dvcs04", "main"), ("dvcs04at", "main"),
+                         ("es00121", "pi-excel-estilo")} <= frozen_corpus_decoded)
 
     def test_expr24e_pi_out_and_pi_chr_render_parameter_initial(self):
         root = _evidence_root() / "expr-24e" / "artifacts" / "normal"
