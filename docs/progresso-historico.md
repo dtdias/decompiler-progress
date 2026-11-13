@@ -1,5 +1,15 @@
 # Progresso — histórico de sessões
 
+## 2026-11-13 — stage/26-phase1-gate — gate atendido
+
+- Arquivos: `docs/phase-1-verification.md`, `PROGRESSO.md`.
+- Auditoria RF-01..08/RF-16 e MVP §11; alinhadas evidências atuais: detector informa assinatura 12.2; configuração CRLF coberta.
+- Suíte atual: `Ran 613 tests in 153.238s`; `OK (skipped=10)`. Build release e allowlist passaram. EXE 45,942,277 bytes SHA-256 `a85e9e50bd9834e804a76bd58e14edc02b499ece76eef2d19886ced7d5c81176`; instalador 47,836,151 bytes SHA-256 `1737d1005b147f69e41912389cbaaf21621aeb60dfea4c0f3b9f495003aa7bdf`.
+- Self-test EXE local: sintético, status pass, metadata, CP850. Retentativa Sandbox com timeout ferramenta 1,200,000 ms passou para instalador SHA-256 `1737d1005b147f69e41912389cbaaf21621aeb60dfea4c0f3b9f495003aa7bdf`; install/self-test/GUI/uninstall/diretório removido; validator exit 0. `homologation.json` SHA-256 `a6a0d4fe6e04022835036196e833c0cb2beb4acb5bec65cd2c25f0064ca8d152`.
+- Gate Fase 1 atendido — auditoria supervisor: APROVADO COM RESSALVAS (2026-11-13). Ressalvas: Sandbox Windows 11 apenas/sem Win10; binários sem assinatura; sem CI limpa; cancelamento entre fases; codepage pode ser desconhecido; teste de repetibilidade pula sem corpus; imports PyInstaller ausentes são opcionais, sem cobertura comprovada de todo caminho. Descompilação funcional geral NÃO atingida; produto = inspetor/reconstrutor parcial.
+- Evidência bruta e manifesto: `C:\Users\daniel_trajano\Documents\progress-r-evidence\phase1-homologation-20261113\`; detalhes/hash do manifesto listados no relatório final.
+- Correção após REPROVADO (rodada 2): `tests/test_phase1_acceptance.py:192` executa `referencias/matador.r` em dois processos CLI, `PYTHONHASHSEED=1` e `2`; ambos confirmam 12 procedures. Compara JSON parseado/bytes e `.p` bytes/SHA-256; nenhum campo normalizado. Suíte completa: `Ran 613 tests in 153.238s`; `OK (skipped=10)`. Nenhum `src/` alterado; build/homologação vigentes.
+
 ## 2026-11-11 — stage/14-function-frames — derivação exploratória
 
 84 compilações sintéticas, 14 casos × 2 perfis × 3 repetições, com mesmo
