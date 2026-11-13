@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
   <img src="https://img.shields.io/badge/release-v0.1.1%20pr%C3%A9--release-f59e0b" alt="Pré-release v0.1.1" />
-  <img src="https://img.shields.io/badge/testes-588%20(10%20opt--in%20ignorados)-047857" alt="588 testes; 10 opt-in ignorados" />
+  <img src="https://img.shields.io/badge/testes-612%20(10%20opt--in%20ignorados)-047857" alt="612 testes; 10 opt-in ignorados" />
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ flowchart LR
   C --> D[Relatório JSON<br/>com proveniência]
   C --> E[Fonte .p documental<br/>CP850]
   C --> F{FUNCTION/PROCEDURE<br/>no domínio provado?}
-  F -- sim --> G[Decoder v9<br/>ABL reconstruído]
+  F -- sim --> G[Decoder v10<br/>ABL reconstruído]
   F -- não --> H[Recusa explícita<br/>com motivo]
   G --> I[Compilar com OpenEdge<br/>opcional]
 ```
@@ -74,7 +74,7 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder **v9** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
+Decoder **v10** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
 
 **Suportado:**
 
@@ -89,6 +89,10 @@ Decoder **v9** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e pro
 - Constantes `INTEGER`, `CHARACTER`, `LOGICAL`, `DECIMAL` e `DATE`, e variáveis locais com `INITIAL`.
 - Verificação de frame: referências fora do frame da função/procedure (globais) são recusadas.
 - Procedures internas com ou sem `NO-UNDO`, parâmetros `INPUT`, `OUTPUT`, `INPUT-OUTPUT`, procedures sem parâmetros e `RETURN` com ou sem valor, nos casos testados.
+- `RUN` de procedure interna identificada por nome CHARACTER constante, com `INPUT`, `OUTPUT` e `INPUT-OUTPUT` compatíveis; `RETURN-VALUE` sem argumentos; procedure sem áreas de variáveis, nos casos testados. Dependências para procedures não reconstruídas ficam registradas e não são validadas.
+- Cada argumento `RUN` também exige tipo do nó raiz igual ao tipo do descritor. Endurecimento intencional além da regra congelada v10; scanner nos conjuntos de igualdade e corpus encontrou 0 divergências.
+- Constantes `0x25` e referências `0x22` aceitam tipo externo igual ao interno ou promoção `(5,4)` DECIMAL←INTEGER observada no preflight; demais pares recusados. Desvio intencional além da v10, somente mais recusas.
+- Expressões string exigem raiz CHARACTER; chamadas exigem tipo de retorno compatível com assinatura. Tipos internos de constantes/referências não são universalmente comparados à raiz: preflight encontrou exceções nos artefatos.
 - `INITIAL` de parâmetros e locais em áreas UNDO e NO-UNDO: `INTEGER`, `CHARACTER`, `LOGICAL` e `?`, no subconjunto validado.
 - Áreas UNDO/NO-UNDO e frames explícitos identificados no registro da procedure; referências globais são recusadas.
 
@@ -96,12 +100,12 @@ Decoder **v9** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e pro
 
 | Conjunto | Resultado |
 | --- | --- |
-| Corpus independente | **882/882 SAME**, 0 DIFF; 25 procedures decodificadas, incluindo `es0001rp:calcula-linhas`; 17 `no_oracle` (15 anteriores + `es0001ttrp` e `es0002rp` sem fonte) |
-| Holdout-24 v9 | **86/86 SAME**, 0 DIFF; 7 recusas corretas, 0 aceitações indevidas; 1 recusa conservadora (`h_mix`) |
+| Corpus independente v10 | **882/882 SAME**, 0 DIFF; 28 procedures decodificadas. Três novas (`dvcs04:main`, `dvcs04at:main`, `es00121:pi-excel-estilo`) têm dependências RUN ausentes e não foram validadas; 18 `no_oracle` |
+| Holdout-25 v10 | **352/352 SAME**, 0 DIFF; 10 recusas, incluindo 4 conservadoras de STORE para destino UNDO em procedure NO-UNDO |
 
 ```mermaid
 flowchart LR
-  R[.r de entrada] --> D[Decoder v9]
+  R[.r de entrada] --> D[Decoder v10]
   D --> P[ABL reconstruído]
   O[.p original<br/>só oráculo] --> H
   P --> H[Harness gerado<br/>OpenEdge batch]
@@ -119,7 +123,7 @@ flowchart TD
   U[CLI / Desktop PySide6] --> S[inspection_service]
   S --> B[binary_reader + segments<br/>leitura com limites]
   S --> P[procedure_records + procedure_targets<br/>estrutura]
-  S --> F[function_decoder<br/>decoder v8: FUNCTION/PROCEDURE]
+  S --> F[function_decoder<br/>decoder v10: FUNCTION/PROCEDURE]
   S --> A[assign_decoder<br/>ASSIGN literal]
   S --> E[encoding + reconstruction<br/>.p CP850]
   S --> R[report<br/>JSON com proveniência]
@@ -184,12 +188,12 @@ Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-se
 
 ```powershell
 $env:PYTHONPATH = "src"; $env:QT_QPA_PLATFORM = "offscreen"
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -p "test_*.py" -v
 python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte atual: 588 testes; 10 opt-in ignorados. Testes que exigem evidências locais ou OpenEdge real são opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=...`). No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão: 612 testes; `OK (skipped=10)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com ambos configurados: 612 testes; `OK (skipped=1)`. Igualdade opt-in do decoder v10 (`PROGRESS_R_EVIDENCE_GATE=1`): 56 testes; `OK`. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -210,7 +214,7 @@ Suíte atual: 588 testes; 10 opt-in ignorados. Testes que exigem evidências loc
 
 ## Notas de escopo
 
-- Não é um descompilador geral. Procedures com/sem `NO-UNDO`, `INITIAL` restrito e sem parâmetros são aceitas apenas no subconjunto provado. `EXTENT`, `RUN`, referências globais, `INITIAL DATE/DECIMAL` em área UNDO e função com local UNDO permanecem recusados; `h_mix` é recusa conservadora. Recuperação geral de procedures não provada. A v8 em `main` descartava `INITIAL` de parâmetro (corrigido na v9); release v0.1.1 usa v7 e não contém procedures. Permanecem fora do domínio bloco principal, banco (`FOR EACH`, `FIND`, buffers), handlers explícitos, `TRANSACTION`, `DO` de linha única, globais/shared, parâmetros `OUTPUT` em FUNCTION, perfil MIN-SIZE e builtins não testados.
+- Não é um descompilador geral. Procedures com/sem `NO-UNDO`, `INITIAL` restrito, sem parâmetros/áreas e `RUN` interno são aceitos apenas no subconjunto provado. `RUN` externo, dinâmico/VALUE, por handle, `NO-ERROR`, incompatibilidade/conversão de tipos, `EXTENT`, referências globais, `INITIAL DATE/DECIMAL` em área UNDO e função com local UNDO permanecem recusados. As três novas procedures do corpus com dependências RUN ausentes não foram validadas. Recuperação geral de procedures não provada. A v8 em `main` descartava `INITIAL` de parâmetro (corrigido na v9); release v0.1.1 usa v7 e não contém procedures. Permanecem fora do domínio bloco principal, banco (`FOR EACH`, `FIND`, buffers), handlers explícitos, `TRANSACTION`, `DO` de linha única, globais/shared, parâmetros `OUTPUT` em FUNCTION, perfil MIN-SIZE e builtins não testados.
 - A v0.1.1 corresponde ao decoder v7; não contém suporte a procedures. Fase 1 segue aberta.
 - A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
 - O gate da Fase 1 ainda está aberto: falta a homologação da instalação em Windows limpo. Por isso a v0.1.1 é pré-release.
