@@ -82,6 +82,21 @@ class FunctionReconstructionTests(unittest.TestCase):
         self.assertEqual(1, result.metadata["procedures_decoded"])
         self.assertIn("Functional reconstruction only for the proven subset", result.metadata["claim"])
 
+    def test_missing_run_dependency_is_recorded_in_documentary_p_metadata(self):
+        report = {
+            "functions": {"items": []},
+            "procedure_reconstruction": {"rule_id": "function-decoder-v10", "rule_sha256": "f" * 64, "items": [
+                {"name": "Caller", "status": "decoded", "block_offset": 20,
+                 "abl": "PROCEDURE Caller:\n  RUN Missing.\nEND PROCEDURE.",
+                 "run_dependencies": ["Missing"], "missing_dependencies": ["Missing"]},
+            ]},
+            "procedures": [],
+            "r_code_metadata": {"text_evidence": []},
+        }
+        result = build_documentary_reconstruction(report)
+        self.assertIn("Procedure Caller has missing RUN dependencies: Missing", result.source)
+        self.assertEqual({"Caller": ["Missing"]}, result.metadata["procedure_dependencies_missing"])
+
     def test_refused_function_decode_is_reported_without_breaking_inspection(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
