@@ -5,7 +5,11 @@ requirement to the tests that cover it.
 """
 
 import os
+import hashlib
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -185,6 +189,54 @@ class DesktopAcceptanceTests(unittest.TestCase):
 
 
 class OutputAcceptanceTests(unittest.TestCase):
+    def test_mvp_reports_are_reproducible(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            input_path = Path(__file__).resolve().parents[1] / "referencias" / "matador.r"
+            if not input_path.is_file():
+                self.skipTest(f"required read-only corpus fixture missing: {input_path}")
+
+            reports = []
+            sources = []
+            for output_name, hash_seed in (("first", "1"), ("second", "2")):
+                output = root / output_name
+                output.mkdir()
+                env = os.environ.copy()
+                env.update(
+                    PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+                    PYTHONHASHSEED=hash_seed,
+                    QT_QPA_PLATFORM="offscreen",
+                )
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "progress_decompiler.cli",
+                        "--r-code",
+                        str(input_path),
+                        "--output",
+                        str(output / "report.json"),
+                        "--source-output",
+                        str(output / "source.p"),
+                    ],
+                    cwd=Path(__file__).resolve().parents[1],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+                reports.append((output / "report.json").read_bytes())
+                sources.append((output / "source.p").read_bytes())
+
+            # No fields normalized: both processes inspect same immutable input path;
+            # output paths are not serialized. Compare all JSON values and bytes.
+            self.assertEqual(12, len(json.loads(reports[0])["procedures"]))
+            self.assertEqual(json.loads(reports[0]), json.loads(reports[1]))
+            self.assertEqual(reports[0], reports[1])
+            self.assertEqual(sources[0], sources[1])
+            self.assertEqual(hashlib.sha256(sources[0]).hexdigest(), hashlib.sha256(sources[1]).hexdigest())
+
     def test_rf06_emitted_source_keeps_accented_characters_as_cp850_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
