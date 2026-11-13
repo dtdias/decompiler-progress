@@ -6,6 +6,8 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 27: release 0.2.0 preparada, pendente publicação.
+
 - Etapa 26 (`stage/26-phase1-gate`): revisão RF-01..08/RF-16 e MVP §11; suíte 613 testes OK (10 skipped), incluindo prova `matador.r` em dois processos/seed hashes. Build PyInstaller/Inno Setup, self-test e homologação Sandbox passaram. **Gate Fase 1 atendido — auditoria supervisor: APROVADO COM RESSALVAS (2026-11-13).** Ressalvas: Sandbox Windows 11 somente, sem Win10/CI limpa; binários não assinados; cancelamento entre fases; codepage pode ser desconhecido; teste pula sem corpus; imports PyInstaller ausentes são opcionais, sem cobertura comprovada de todos caminhos. Promoção `main` liberada conforme gate auditado. Gate geral de descompilação funcional continua NÃO atingido; produto = inspetor/reconstrutor parcial.
 
 - Etapa 25: decoder v10 adiciona `RUN` interno restrito, builtin `RETURN-VALUE`
