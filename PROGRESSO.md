@@ -1,20 +1,43 @@
 # Progresso — Progress R-Code Decompiler
 
-Atualizado: 2026-11-11.
+Atualizado: 2026-11-13.
 Documento de continuidade para o agente de Build.
 Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 26 (`stage/26-phase1-gate`): revisão RF-01..08/RF-16 e MVP §11; suíte 613 testes OK (10 skipped), incluindo prova `matador.r` em dois processos/seed hashes. Build PyInstaller/Inno Setup, self-test e homologação Sandbox passaram. **Gate Fase 1 atendido — auditoria supervisor: APROVADO COM RESSALVAS (2026-11-13).** Ressalvas: Sandbox Windows 11 somente, sem Win10/CI limpa; binários não assinados; cancelamento entre fases; codepage pode ser desconhecido; teste pula sem corpus; imports PyInstaller ausentes são opcionais, sem cobertura comprovada de todos caminhos. Promoção `main` liberada conforme gate auditado. Gate geral de descompilação funcional continua NÃO atingido; produto = inspetor/reconstrutor parcial.
+
+- Etapa 25: decoder v10 adiciona `RUN` interno restrito, builtin `RETURN-VALUE`
+  e procedures sem áreas. Regra congelada SHA-256
+  `8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421`.
+  Igualdade opt-in: três conjuntos v10 + holdout-25 e corpus passaram; corpus
+  decodifica 28 procedures (25 anteriores + `dvcs04:main`, `dvcs04at:main`,
+  `es00121:pi-excel-estilo`). Estas 3 têm `RUN` para procedures não reconstruídas,
+  registradas como dependências ausentes e não validadas. Gate corpus: 882 SAME,
+  0 DIFF. Holdout-25: 352 SAME, 0 DIFF; 10 recusas, quatro conservadoras em
+  blocos destino UNDO dentro de procedure NO-UNDO. R2g usa `lower()` e exige RUN
+  raiz=descritor. R3 verifica tipos efetivos inferidos em operadores lógicos,
+  comparações e aritmética coberta. R4 exige raiz CHARACTER e payload CHARACTER
+  em nomes constantes de `RUN`, forma validada e limites do pool. Preflight:
+  278 nós de nome avaliados em corpus, holdout-25 e `expr-25*`; 274 constantes
+  `(raiz=1,payload=1)`, 4 expressões não constantes já recusadas; zero divergência
+  entre nós associados a procedures decodificadas. Gate R4 vs R2g/R3: zero mudança
+  de status/motivo; corpus 882 SAME/0 DIFF, holdout 352 SAME/0 DIFF. Em
+  constantes/referências, aceita igualdade de tipo ou par
+  externo/interno `(5,4)` somente; preflight: 840 arquivos, 1007 constantes/16
+  divergências e 1358 referências/4 divergências, todas no par permitido. Strings
+  CHARACTER; calls iguais ao retorno da assinatura. Desvio intencional v10, apenas
+  mais recusas. Nomes RUN internos não reconstruídos aceitos estruturalmente e
+  listados em `missing_dependencies`; comportamento não validado. Ver §3 e
+  histórico; Fase 1 aberta, sem promoção.
 - Etapa 24: decoder v9 acrescenta procedures internas com/sem `NO-UNDO`, áreas
   UNDO/NO-UNDO e `INITIAL` de parâmetros/locais (`INTEGER`, `CHARACTER`,
   `LOGICAL`, `?`) nas duas áreas; aceita procedure sem parâmetro. Holdout-24:
   86 SAME, 0 DIFF; 7 recusas corretas, incluindo 1 conservadora (`h_mix`),
-  0 aceitações indevidas. Corpus: 882 SAME, 0 DIFF; 25 procedures decodificadas;
-  17 `no_oracle` = 15 anteriores + `es0001ttrp`/`es0002rp` sem fonte.
+  0 aceitações indevidas. Corpus: 882 SAME, 0 DIFF; 25 procedures decodificadas.
   v8 em `main` descartava `INITIAL` de parâmetro (repro `expr-24e/pi_out`/`pi_chr`);
   corrigido na v9. Release v0.1.1 corresponde à v7 e não contém procedures.
-  Ver §3 e `docs/progresso-historico.md`; Fase 1 continua aberta, sem promoção.
 - Etapa 23: decoder v8 acrescentou procedures internas `NO-UNDO`; falsa tradução
   de `INITIAL` de parâmetro corrigida na Etapa 24. Holdout-23 e corpus originais,
   hashes e limites registrados em `docs/progresso-historico.md`.
@@ -73,7 +96,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
   e ao subconjunto FUNCTION descrito em §3.
   O produto segue inspetor/reconstrutor parcial.
 - Integração: `dev` (merge mais recente: PR #67, `stage/8-openedge-validation`).
-  `main` só é promovido após o gate da Fase 1.
+  `main` pode ser promovida após gate Fase 1 auditado; auditoria 2026-11-13 aprovada com ressalvas, ver estado atual acima.
 - Fase 0 foi fechada após probe nativo sem Evidence retornada; Fase 1 adiciona
   saída documental sem abrir o gate de opcode.
 - O corpus expandido e seus gates estruturais permanecem preservados.
@@ -326,18 +349,36 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
       globais, `RUN`, `EXTENT`, `INITIAL DATE/DECIMAL` em área UNDO e função com
       local UNDO. Corpus: 882 SAME/0 DIFF; 25 procedures decodificadas;
       `es0001rp:calcula-linhas` validada; 17 `no_oracle` (15 anteriores + dois
-      sem fonte). v8 em `main` descartava INITIAL de parâmetro; release v0.1.1
-      usa v7 e não contém procedures. Falsa tradução v8 não ocorreu na release.
-      Isso não prova recuperação geral de procedures. Hashes e limites no histórico.
+       sem fonte). v8 em `main` descartava INITIAL de parâmetro; release v0.1.1
+       usa v7 e não contém procedures. Falsa tradução v8 não ocorreu na release.
+       Isso não prova recuperação geral de procedures. Hashes e limites no histórico.
+- [x] Etapa 25, nos casos testados: `RUN` para procedure interna por nome
+       constante, assinatura e argumentos `INPUT`/`OUTPUT`/`INPUT-OUTPUT` compatíveis;
+       `RETURN-VALUE` como builtin sem argumentos; procedure sem área de variáveis.
+       `RUN` externo, dinâmico/VALUE, handle e NO-ERROR, conversões e formatos não
+       suportados continuam recusados. Corpus: 882 SAME/0 DIFF; 28 procedures
+       decodificadas; três novas com dependências RUN ausentes, não validadas.
+        Holdout-25: 352 SAME/0 DIFF; 10 recusas, quatro conservadoras em STORE de
+        destino. Evidências, hashes e limites em `docs/progresso-historico.md`.
+         R3 verifica tipos efetivos de operadores sob regra v10 congelada; R4
+         exige raiz CHARACTER (1), payload CHARACTER (1), forma de constante e
+         limites do pool para nome RUN. Preflight: 278 avaliações, 274 pares (1,1),
+         4 nós não constantes já recusados; 0 divergências entre decodificados.
+         R4 vs R2g/R3: zero mudanças de status/motivo. Hardening R1 exige tipo de resultado do nó raiz igual ao tipo do descritor
+        em cada argumento RUN; regra congelada v10 não continha essa checagem.
+        Scanner prévio nos conjuntos de igualdade/corpus encontrou 0 incompatibilidades.
 - [ ] Identidade e limites gerais de corpos de funções e seus descritores;
       a tabela candidata não é admitida como mapa geral de ranges.
 - [ ] Limites e formato gerais de instruções, e opcode/operandos de ASSIGN
       fora das famílias controladas.
 - [ ] Candidato segmentar de `REPEAT loop` em `directory:1`; ainda sem
       identificação de opcode, limite ou operandos.
-- [ ] `EXTENT`, `RUN`, globais, `INITIAL DATE/DECIMAL` em área UNDO e função com
+- [ ] `EXTENT`, `RUN` externo/dinâmico, globais,
+      `INITIAL DATE/DECIMAL` em área UNDO e função com
       local UNDO permanecem recusados no decoder de procedures. A recuperação geral
-      de corpos de procedures não está provada. `INITIAL` em `NO-UNDO` para DATE/
+       RUN interno para procedure não reconstruída pode ser aceito estruturalmente;
+       dependência aparece em `missing_dependencies`, sem validação comportamental.
+       Recuperação geral de corpos de procedures não está provada. `INITIAL` em `NO-UNDO` para DATE/
       DECIMAL não integra a prova. Falsa tradução v8 de INITIAL de parâmetro em
       `main` foi corrigida na v9; release v0.1.1 (v7) não inclui procedures.
 - [ ] Decoder geral por perfil, AST/IR geral e reconstrução de fluxo completo.

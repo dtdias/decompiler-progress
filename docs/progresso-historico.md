@@ -1,5 +1,15 @@
 # Progresso — histórico de sessões
 
+## 2026-11-13 — stage/26-phase1-gate — gate atendido
+
+- Arquivos: `docs/phase-1-verification.md`, `PROGRESSO.md`.
+- Auditoria RF-01..08/RF-16 e MVP §11; alinhadas evidências atuais: detector informa assinatura 12.2; configuração CRLF coberta.
+- Suíte atual: `Ran 613 tests in 153.238s`; `OK (skipped=10)`. Build release e allowlist passaram. EXE 45,942,277 bytes SHA-256 `a85e9e50bd9834e804a76bd58e14edc02b499ece76eef2d19886ced7d5c81176`; instalador 47,836,151 bytes SHA-256 `1737d1005b147f69e41912389cbaaf21621aeb60dfea4c0f3b9f495003aa7bdf`.
+- Self-test EXE local: sintético, status pass, metadata, CP850. Retentativa Sandbox com timeout ferramenta 1,200,000 ms passou para instalador SHA-256 `1737d1005b147f69e41912389cbaaf21621aeb60dfea4c0f3b9f495003aa7bdf`; install/self-test/GUI/uninstall/diretório removido; validator exit 0. `homologation.json` SHA-256 `a6a0d4fe6e04022835036196e833c0cb2beb4acb5bec65cd2c25f0064ca8d152`.
+- Gate Fase 1 atendido — auditoria supervisor: APROVADO COM RESSALVAS (2026-11-13). Ressalvas: Sandbox Windows 11 apenas/sem Win10; binários sem assinatura; sem CI limpa; cancelamento entre fases; codepage pode ser desconhecido; teste de repetibilidade pula sem corpus; imports PyInstaller ausentes são opcionais, sem cobertura comprovada de todo caminho. Descompilação funcional geral NÃO atingida; produto = inspetor/reconstrutor parcial.
+- Evidência bruta e manifesto: `C:\Users\daniel_trajano\Documents\progress-r-evidence\phase1-homologation-20261113\`; detalhes/hash do manifesto listados no relatório final.
+- Correção após REPROVADO (rodada 2): `tests/test_phase1_acceptance.py:192` executa `referencias/matador.r` em dois processos CLI, `PYTHONHASHSEED=1` e `2`; ambos confirmam 12 procedures. Compara JSON parseado/bytes e `.p` bytes/SHA-256; nenhum campo normalizado. Suíte completa: `Ran 613 tests in 153.238s`; `OK (skipped=10)`. Nenhum `src/` alterado; build/homologação vigentes.
+
 ## 2026-11-11 — stage/14-function-frames — derivação exploratória
 
 84 compilações sintéticas, 14 casos × 2 perfis × 3 repetições, com mesmo
@@ -1225,6 +1235,129 @@ parâmetro, sem `NO-UNDO`, `RUN` e referências globais seguem recusados. `Pv`
 (`PRIVATE`) foi decodificada, mas sem oráculo e não validada: regex de seleção
 não casa `PROCEDURE x PRIVATE:`. Resultados não demonstram descompilação geral;
 produto continua reconstrutor parcial e Fase 1 permanece aberta, sem promoção ou release.
+
+## 2026-11-12 — stage/25-run — Etapa 25: decoder v10 (RUN interno, RETURN-VALUE, procedures sem área)
+
+Regra derivada em `expr-25`, `expr-25b` e `expr-25c`; patch v10 sobre v9.
+Descoberta: o link dos argumentos pode encadear registros avaliáveis depois do
+fim do comando; 18 casos do corpus antes recusados como `dangling` passaram a
+ser aceitos estruturalmente. Parser `RUN` permanece restrito a nome CHARACTER
+constante que identifique exatamente uma procedure interna, assinatura e
+argumentos compatíveis. `RUN` externo, dinâmico/VALUE, handle `0x202f`,
+`NO-ERROR` (`0x12f`), conversão de tipo e áreas/extent não suportados são
+recusados. Adicionado `RETURN-VALUE` (`0xc3`, aridade zero) e término de corpo
+para procedure sem áreas (`f4=f5=0`, campos de registro validados). Fontes
+geradas continuam CP850; dependências RUN ausentes ficam explícitas no relatório.
+
+Regra congelada antes de holdout-25: `expr-25/decode-rule-v10.py`, SHA-256
+`8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421`.
+Igualdade opt-in v10: `expr-25`, `expr-25b`, `expr-25c`, holdout-25, conjuntos
+anteriores e corpus passaram; inclui procedimentos, recusas/motivos e inventário.
+
+R1/R2: casamento do alvo RUN segue `lower()` da regra congelada, não `casefold()`
+(`ß` não equivale a `ss`). RUN exige tipo externo da raiz igual ao descritor para
+todos modos. R2 amplia coerência em `expr()`: string `0x98` exige CHARACTER (1);
+chamada `0xED` exige retorno da assinatura do callee. Ambas checagens passaram
+preflight: 236 strings/0 divergências; 31 chamadas/0 divergências.
+
+Preflight v10 instrumentado cobriu 840 arquivos, 429 funções e 142 procedures
+aceitas (571 unidades). Constantes `0x25`: 1007 nós, 16 pares divergentes;
+referências `0x22`: 1358 nós, 4 pares divergentes. Todos foram `(externo 5,
+interno 4)`, compatível com promoção implícita INTEGER→DECIMAL. R2g aceita
+somente igualdade de tipos ou esse par; demais pares recusados. Preflight
+encontrou zero pares divergentes fora dessa lista. Coerência também recusa o
+repro supervisor (RUN INPUT, raiz INTEGER 4, literal LOGICAL 3) e variantes
+análogas com referência. String `0x98` permanece CHARACTER; chamada `0xED`
+permanece tipo de retorno da assinatura; RUN permanece tipo raiz igual ao
+descritor. Operadores com tipo efetivo não foram checados nem alterados.
+Scanner/meta: `%LOCALAPPDATA%\Temp\opencode\e25-preflight-expression-r2d.*`.
+Regra congelada v10 não alterada; todas checagens R2g intencionais, somente
+mais recusas, preservando promoção DECIMAL←INTEGER observada.
+
+Corpus: 882 SAME, 0 DIFF; 28 procedures decodificadas. Três além das 25 da v9:
+`dvcs04:main`, `dvcs04at:main`, `es00121:pi-excel-estilo`. Todas registram RUN
+para procedures não reconstruídas em `missing_dependencies`; não são validadas
+no gate de comportamento. Corpus mantém 18 `no_oracle`. Após ajuste de ordem
+de validação (mesma semântica em entradas válidas), gate final em
+`gate-product-v10-r2g-final/gate-summary.json`, SHA-256
+`EFD651EAD5AEAE836C22640A8DCDEA0E19F1DD1AD44FA51A112491F43FBB9300`.
+Saída original solicitada `gate-product-v10-r2g/gate-summary.json`: SHA-256
+`42B11A54ED2F4BFC94F3E482DC0C7060E766063AC984CCD617BABD77BCF3A3BC`.
+
+Holdout-25: 352 SAME, 0 DIFF; 10 recusas; nenhuma aceitação indevida observada.
+Recusas cobrem alvo externo, VALUE, handle, NO-ERROR, incompatibilidade de tipo
+e referência fora do frame; quatro recusas conservadoras do bloco STORE para
+destino UNDO em procedure NO-UNDO. Resumo final R2 em
+`gate-holdout25-v10-r2g-final/gate-summary.json`, SHA-256
+`B6F456C22509B2892DF0292B3CEAFF66D72952919E42D090F1C27778E76A9504`.
+Saída original solicitada `gate-holdout25-v10-r2g/gate-summary.json`: SHA-256
+`23787EB278E6514F03F259CE486408F9282910245901F3147B57879E94682DFF`.
+Primeira execução em `gate-holdout25-v10/` não forneceu `oracle_filename` e
+resultou em 0 chamadas/no-oracle; saída preservada, não usada como evidência.
+
+Limites: comportamentos das três novas procedures do corpus não foram
+validados por dependências faltantes; links para registros futuros são aceitos
+somente no padrão estrutural congelado. OpenEdge recebeu apenas fontes geradas
+e harnesses batch em temp isolado; `.r` nunca executado. Suíte completa e
+checks finais executados após atualização documental: igualdade opt-in, suíte
+completa e ambos os gates R2g passaram; contagens/hashes nos artefatos R2g-final. Fase 1 aberta,
+sem commit ou promoção.
+
+R3 (2026-11-13): adicionado preflight de tipos efetivos inferidos para operadores
+lógicos, comparações e aritmética coberta; `RETURN-VALUE` e operadores passam por
+checagem do tipo externo contra tipo inferido. Mantida regra v10 congelada,
+SHA-256 `8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421`.
+Comparação direta R3 vs R2g-final: corpus sem mudanças de decoded/refused/motivo
+(28 procedures decoded, 3268 refused; funções 20 decoded/1 refused); holdout sem
+mudanças (13 procedures decoded/10 refused; função 1 decoded). Gates: corpus 882
+SAME/0 DIFF; holdout-25 352 SAME/0 DIFF. Nenhuma função/procedure mudou status ou
+motivo de recusa. Corpus summary `gate-product-v10-r3b/gate-summary.json`, SHA-256
+`4D8B7CFF2A9D8DF27BC64228F0492747CEA1407342C16B6E286FFA6170838C9E`.
+Holdout summary `gate-holdout25-v10-r3/gate-summary.json`, SHA-256
+`80DB2BB41F35C8C9148E7922FD80993AE23C0E273C515846161445A7845348D9`; subset
+reproduzido dos 12 R-code listados no summary R2g-final, `oracle_filename=source.p`.
+Uma execução exploratória inicial com todos 36 `.r` sob holdout aplicou cada
+oracle a três perfis e não é evidência; resumo preservado em
+`gate-holdout25-v10-r3-all36-exploratory/`. Suíte `test_function_gate` com OpenEdge: Ran 66 tests;
+OK. Fase 1 aberta, sem commit ou promoção.
+
+R4 (2026-11-13; correção após reprovação R3): `_run_name()` agora exige tipo
+externo CHARACTER (1), payload CHARACTER (1), aridade/forma de constante e
+limites de segmento do pool. Fixture corrigida para raiz/payload (1,1); testes
+negativos cobrem raiz 4/5, aridade inválida, offset e comprimento fora do pool.
+Regra congelada v10 preservada, SHA-256
+`8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421`.
+
+Preflight anterior à edição: 278 avaliações de expressão-alvo RUN em 445 arquivos
+do corpus, 12 R-code holdout-25 e `expr-25`, `expr-25b`, `expr-25c`; 274 nós
+constantes `0x25`, todos externo/interno `(1,1)`; quatro alvos não constantes já
+recusados `(1,0)` (um nó `0x22`, três `0x00`); zero divergência de tipo/forma entre
+82 avaliações associadas a procedures atualmente `decoded`. Resumo bruto:
+`stage25-r4-preflight.log`, SHA-256
+`0D3B9D6F673C18F636BC062512F4ACF558BCD66B3FC9472333353491A8C6683A`; JSON integral
+`stage25-r4-preflight.json`, SHA-256
+`CB48AC054E8758DEAAEE1CE50C929285FEE8F728274326216E1E292D39901D48`.
+
+Gates R4: corpus 882 SAME/0 DIFF; procedures 28 decoded/3268 refused; functions
+20 decoded/1 refused; 29 compilations. Summary `gate-product-v10-r4/gate-summary.json`.
+Holdout-25 352 SAME/0 DIFF; 13 procedures decoded/10 refused; function 1 decoded;
+11 compilations. Summary `gate-holdout25-v10-r4/gate-summary.json`.
+Comparação unitária vs R2g-final e R3: zero alteração de status ou motivo em
+3317 unidades corpus e 24 unidades holdout. `stage25-r4-comparison.json`.
+
+Prova holdout: 14 unidades decodificadas; 352/352 chamadas SAME; 10 recusas
+registradas individualmente com oráculo e motivo. Quatro recusas de STORE são
+conservadoras para formas ABL RUN OUTPUT; seis apontam alvo externo/dinâmico,
+NO-ERROR, handle, referência global/fora de frame ou assinatura incompatível.
+Recusas não têm comparação comportamental, pois gate não gera fonte reconstruída
+para unidade recusada; fonte oracle só permite classificar forma sintática, não
+provar equivalência semântica. `stage25-r4-holdout-proof.json`. SHA-256 dos dois
+gate summaries, comparação e prova holdout: `stage25-r4-manifest.json`.
+
+Ressalva corrigida: RUN para procedure interna sem reconstrução pode ser aceito
+estruturalmente e listado em `missing_dependencies`; comportamento segue não
+validado. RUN externo/dinâmico permanece recusado. Fase 1 aberta, sem commit ou
+promoção.
 
 ## 2026-11-12 — stage/24-undo-procedures — Etapa 24: decoder v9 (áreas UNDO, INITIAL de parâmetros)
 
