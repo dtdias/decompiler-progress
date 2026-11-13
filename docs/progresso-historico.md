@@ -1,5 +1,9 @@
 # Progresso — histórico de sessões
 
+## 2026-11-13 — stage/27-release-0.2.0 — preparação
+
+- Preparação da release v0.2.0 em andamento; sem commit, tag ou publicação nesta fase. Evidências finais e manifestos em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.0\`.
+
 ## 2026-11-13 — stage/26-phase1-gate — gate atendido
 
 - Arquivos: `docs/phase-1-verification.md`, `PROGRESSO.md`.

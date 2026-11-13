@@ -16,12 +16,14 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.1.1%20pre--release-f59e0b" alt="v0.1.1 pre-release" />
-  <img src="https://img.shields.io/badge/tests-612%20(10%20opt--in%20skipped)-047857" alt="612 tests; 10 opt-in skipped" />
+  <img src="https://img.shields.io/badge/release-v0.2.0-047857" alt="v0.2.0 release" />
+  <img src="https://img.shields.io/badge/tests-613%20(10%20opt--in%20skipped)-047857" alt="613 tests; 10 opt-in skipped" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1">Download v0.1.1</a>
+  <a href="https://github.com/dtdias/decompiler-progress/releases/latest/download/progress-r-inspector-setup.exe"><img src="https://img.shields.io/badge/Download-installer-2563eb?logo=windows" alt="Download installer" /></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/dtdias/decompiler-progress/releases/latest">Release page</a>
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -148,6 +150,8 @@ Code lives in [`src/progress_decompiler/`](src/progress_decompiler/). Detection 
 
 ## Quick start
 
+> Private repository requires GitHub access and login. Per-user installer, unsigned; SmartScreen may warn. Tested only on Windows 11 (Sandbox, build 26100); other versions, including Windows 10, have not been verified. OpenEdge 12.2 optional.
+
 ### Requirements
 
 - Windows with Python 3.12+.
@@ -156,7 +160,7 @@ Code lives in [`src/progress_decompiler/`](src/progress_decompiler/). Detection 
 
 ### Use the binary
 
-Download the `progress-r-inspector-setup.exe` installer or the portable `progress-r-inspector.exe` from [release v0.1.1](https://github.com/dtdias/decompiler-progress/releases/tag/v0.1.1). Check the hashes in `SHA256SUMS.txt`.
+Download the [installer](https://github.com/dtdias/decompiler-progress/releases/latest/download/progress-r-inspector-setup.exe) or portable `progress-r-inspector.exe` from the [latest release](https://github.com/dtdias/decompiler-progress/releases/latest). Check the hashes in `SHA256SUMS.txt`.
 
 ### Run from source
 
@@ -179,7 +183,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.1.1
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.2.0
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -193,7 +197,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite: 612 tests; `OK (skipped=10)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in full suite with both configured: 612 tests; `OK (skipped=1)`. Decoder v10 opt-in equality (`PROGRESS_R_EVIDENCE_GATE=1`): 56 tests; `OK`. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite: 613 tests; `OK (skipped=10)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 613 tests in 316.480s; `OK (skipped=1)`. Decoder v10 opt-in equality (`PROGRESS_R_EVIDENCE_GATE=1`): 56 tests; `OK`. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -212,12 +216,14 @@ Default suite: 612 tests; `OK (skipped=10)`, with neither `PROGRESS_R_EVIDENCE_G
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
 
-## Scope notes
+## Release 0.2.0 and scope notes
 
-- Not a general decompiler. Internal procedures with/without `NO-UNDO`, restricted `INITIAL`, parameterless/area-less procedures, and internal `RUN` are accepted only within the proven subset. External/dynamic/VALUE/handle `RUN`, `NO-ERROR`, type incompatibilities/conversions, `EXTENT`, global references, `INITIAL DATE/DECIMAL` in an UNDO area and functions with UNDO locals remain refused. Three newly decoded corpus procedures have missing RUN dependencies and were not validated. General procedure recovery is unproven. Decoder v8 in `main` dropped parameter `INITIAL` (fixed in v9); release v0.1.1 uses v7 and contains no procedure support. The main block, database access, explicit handlers, `TRANSACTION`, single-line `DO`, global/shared variables, `OUTPUT` parameters in FUNCTION, MIN-SIZE and untested builtins remain outside the proven domain.
-- Pre-release v0.1.1 corresponds to decoder v7; it contains no procedure support. Phase 1 remains open.
+- Includes structural inspection and partial reconstruction: `ASSIGN` family, `FUNCTION` subset and v10 procedure decoder with restricted internal `RUN`. Results classified as metadata, partial/non-compilable, compilable/unvalidated or compilation-validated; the last state requires configured OpenEdge validation.
+- Procedures with missing `RUN` dependencies were not validated. Not a general decompiler; behaviour equivalence proven only for tested vectors. See [full notes](https://github.com/dtdias/decompiler-progress/releases/latest).
+
+- Not a general decompiler. Internal procedures with/without `NO-UNDO`, restricted `INITIAL`, parameterless/area-less procedures, and internal `RUN` are accepted only within the proven subset. External/dynamic/VALUE/handle `RUN`, `NO-ERROR`, type incompatibilities/conversions, `EXTENT`, global references, `INITIAL DATE/DECIMAL` in an UNDO area and functions with UNDO locals remain refused. Three decoded corpus procedures have missing RUN dependencies and were not validated. General procedure recovery is unproven. The main block, database access, explicit handlers, `TRANSACTION`, single-line `DO`, global/shared variables, `OUTPUT` parameters in FUNCTION, MIN-SIZE and untested builtins remain outside the proven domain.
 - Behaviour equivalence is shown only for the tested input vectors.
-- The Phase 1 gate is still open: installation homologation on a clean Windows is pending. That is why v0.1.1 is a pre-release.
+- Phase 1 gate met with caveats: tested only on Windows 11 (Sandbox, build 26100); other versions, including Windows 10, have not been verified. Unsigned, no clean CI; cancellation occurs between phases; codepage may be unknown. General functional decompilation gate not met.
 
 ---
 
