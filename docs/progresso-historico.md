@@ -1,5 +1,17 @@
 # Progresso — histórico de sessões
 
+## 2026-11-26 — stage/32-entry-case — Etapa 32: decoder v12 (ENTRY/3, CASE sem WHEN)
+
+- Layout derivado de compilação controlada OpenEdge 12.2 (temp isolado; `stage32-entry-case/synth/s32synth.r`, 25 procedures; sonda de ENTRY/2 e /3, CASE com WHEN único/múltiplo, `OR WHEN`, OTHERWISE, DO em WHEN, CASE aninhado, CASE vazio/só OTHERWISE).
+- Regra v12 congelada antes dos gates: `expr-32/decode-rule-v12.py`, SHA-256 `E0B0C3419300B566EEB4CDE3F138FABF58BD3CFB3ED70F83B874C16742DC23ED` (CRLF preservado).
+- Procedures decodificadas: 166 → 306 (derivação 122 → 222; holdout 44 → 84). `pi-trata-state` 140/140. Recusas remanescentes: `opcode NxNd/N` (354 derivação), `CASE` com ponteiro de saída não derivado (sintético c15).
+- Gates: corpus `gate-product-v12` 902 SAME, 0 DIFF, 158 compiled. Holdout-32: 40 unidades, 0 SAME, 0 DIFF.
+- Validação com dependência decodificada (runner s33 fora do repo; sem injeção de texto igual nos dois lados): `pi-trata-state` `same-strict-oracle` 50 (derivação) + 22 (holdout), chamadores `validated-with-decoded-dependency` 50 + 22; 0 DIFF; SAME por chamada 1080 / 440. `pi-trata-state` decodificada em 140 `.r`: 72 com fonte mapeada (validadas); 68 sem fonte mapeada (não validadas, só compiladas). Correção: a versão anterior (`validated-with-oracle-dependency` com texto original injetado nos dois lados) era tautológica e foi descartada; runs s33 com diretório existente e run1 com bug de CRLF preservados como `s33-run1-crlf-bug-*` e `s33-run2-direxists*`.
+- Novos SAME do gate corpus (882 → 902): todos em `dver02a.r` (`pi-trata-state` 10, `state-changed` 10), gate do produto sem injeção.
+- Evidência comportamental de CASE: só CASE vazio (`pi-trata-state`); CASE com WHEN/OTHERWISE: só cobertura sintética de renderização.
+- Limites: extrator de oráculo do produto não reconhece procedure precedida de `&ENDIF` sem terminador (follow-up Etapa 33); o runner s33 usa extrator estrito só para essa forma (único nome com sucesso: `pi-trata-state`); mensagens não comparadas; suíte opt-in verde na rodada anterior (655, `OK (skipped=1)`).
+- Evidências: `C:\Users\daniel_trajano\Documents\progress-r-evidence\stage32-entry-case\`.
+
 ## 2026-11-26 — stage/31-propath-oracles — Etapa 31: validação com oráculos de fontes (somente evidência)
 
 - Autorização do usuário (2026-11-26): ler a configuração de caminho de fontes da aplicação para achar fontes-oráculo. Somente leitura: nada criado, alterado, movido ou apagado nas unidades de rede; compilações e WRKDIR só em temp local; `.r` de rede nunca executado; nada de conteúdo de rede no repo, commits, PRs, README, release ou testes. Detalhes de caminhos e hosts ficam só no manifesto externo.
