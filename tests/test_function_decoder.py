@@ -16,8 +16,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-25" / "decode-rule-v10.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v10", path)
+    path = _evidence_root() / "expr-29" / "decode-rule-v11.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v11", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -640,7 +640,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
             with self.subTest(file=str(path)):
                 self._compare_file(path)
 
-    def test_procedures_match_frozen_v10_and_corpus_inventory(self):
+    def test_procedures_match_frozen_v11_and_corpus_inventory(self):
         root = _evidence_root()
         by_dataset = _require_evidence_files(self, root)
         files = [path for paths in by_dataset.values() for path in paths]
@@ -668,8 +668,8 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                     frozen_corpus_decoded.add((path.stem.casefold(), name.casefold()))
                 got = (item["status"], item.get("abl") if item["status"] == "decoded" else item.get("reason"))
                 with self.subTest(file=str(path), procedure=name): self.assertEqual(expected, got)
-        self.assertEqual(28, len(frozen_corpus_decoded),
-                         "frozen v10 rule must derive 28 decoded corpus procedures")
+        self.assertEqual(166, len(frozen_corpus_decoded),
+                         "frozen v11 rule must derive 166 decoded corpus procedures (v10: 28)")
         self.assertTrue({("dvcs04", "main"), ("dvcs04at", "main"),
                          ("es00121", "pi-excel-estilo")} <= frozen_corpus_decoded)
 

@@ -1,5 +1,54 @@
 # Progresso — histórico de sessões
 
+## 2026-11-26 — stage/30-release-0.3.0 — publicada
+
+- Release 0.3.0 preparada em `stage/30-release-0.3.0` (a partir de `dev`, HEAD `ba74a0f`) e publicada após veredito supervisor `APROVADO COM RESSALVAS` e autorização do usuário. Tag anotada `v0.3.0` em `main`; release marcada como latest, não prerelease.
+- Correção B1 antes da publicação: `SHA256SUMS.txt` da release com somente `progress-r-inspector-setup.exe` e `progress-r-inspector.exe`, no formato da v0.2.1. Índice das 34 evidências renomeado para `evidence-index.txt`.
+- Holdout-29: "0 SAME, 0 DIFF" significa nenhuma comparação comportamental, só decodificação e compilação.
+- Versão 0.3.0 em `pyproject.toml`, `packaging/installer.iss` (AppVersion), `packaging/build_release.ps1` (default), `src/progress_decompiler/gui/main_window.py` (texto Sobre). Entradas históricas inalteradas.
+- README.md e README.en.md: badges e seção "Release 0.3.0" com métricas v11 (166 procedures decodificadas no corpus; 882 SAME, 0 DIFF; 138 só compiladas; aviso HANDLE/WIDGET-HANDLE). Contagens de teste atualizadas para os logs finais (padrão 642, `OK (skipped=16)`; opt-in 642, `OK (skipped=1)`). README.en.md tinha contagens 613 de 0.2.0; atualizadas.
+- Suítes: padrão `Ran 642 tests in 148.668s`, `OK (skipped=16)`, exit 0; opt-in `Ran 642 tests in 405.731s`, `OK (skipped=1)`, exit 0. Build via `packaging\build_release.ps1` passou (verify_release, PyInstaller, Inno Setup), exit 0.
+- Smoke v11 (`referencias\dvcd17.r`, procedure `state-changed` com `HANDLE`): `.p` com `TYPE provenance` e `BEHAVIOUR`; JSON com `procedure_type_provenance`, `behaviour_evidence: none-for-rule`. Self-test do exe novo `pass`, exit 0.
+- Homologação Windows Sandbox do instalador 0.3.0: `status: pass` (install, executable_present, self_test, gui_launch, uninstall, app_directory_removed). `wsb list --raw` vazio antes e depois.
+- ProductVersion do `progress-r-inspector.exe` vazio: o build não grava recurso de versão (igual às releases anteriores). Não corrigido nesta etapa; pendência registrada.
+- Evidências e hashes em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.3.0\` (`release-manifest.json`, `SHA256SUMS.txt` da release, `evidence-index.txt`, `RELEASE_NOTES.md`, `homologation\`).
+
+## 2026-11-26 — stage/29-code-base — Etapa 29: decoder v11 (HANDLE, COM-HANDLE)
+
+Pesquisa (rodada anterior, sem alteração de produto): 1123 procedures refusadas com `0 code base candidates`. Causa: `_proc_entries` chamava `tname` para tipo 10/14 dentro do scan de base; 469 falhavam por tipo, 492 eram np=0 com linha não batendo (não resolvido), 84+6 entradas com type-word/mode fora de padrão e 72 com base_ok=0.
+
+Divisão congelada antes de ler oráculos: unidade = 390 `.r` do `gate-product-v10-r4`; chave = `casefold(caminho relativo a referencias/)`; derivação se `sha256(chave)[0] % 10 < 7`. Derivação 283, holdout 107. Hashes das listas: derivação `fe2abf8d1ba936b73268daae234e844bf632a0e0382807090045f191a1011533`, holdout `880350d77c8e52bbc5e2716f0f9448f2b3962824abd5848b0b8fb42e64ed15dc` (`split-manifest.json`).
+
+Mapeamento de código 10 (derivação, oráculo só como rótulo): WIDGET-HANDLE 56, HANDLE 53, sem conflito de posição após teste sintético. Compilação controlada OpenEdge 12.2 (`compile-type-map\`, 48 procedures, 16 tipos × 3 posições): código 10 = HANDLE = WIDGET-HANDLE; código 14 = COM-HANDLE; códigos 1, 2, 3, 4, 5, 7 (RECID), 8 (RAW), 11 (MEMPTR), 13 (ROWID), 34, 39, 40, 41. Entradas de parâmetro de HANDLE e WIDGET-HANDLE byte-idênticas exceto slot/ponteiros (`s31-synthetic-entry-compare.out.txt`). Decisão do planner: código 10 → `HANDLE` marcado `equivalent`; código 14 → `COM-HANDLE` `unique-controlled`.
+
+Mudanças (`src/progress_decompiler/function_decoder.py`): `TYPES` ganha 10 e 14; `procedure()` recusa tipo fora de `TYPES` antes do scan de base (`procedure X: unsupported data type N in parameter M`); `_infer_expr_type` recusa operando handle em qualquer operador exceto referência (`handle operand of opcode 0xN not supported`); defaults `?` para 10/14 (INITIAL ? omitido, valor não-`?` recusado em UNDO e NO-UNDO); `decode_procedures` acrescenta `type_provenance`. `function_gate.py`: vetor `?` para HANDLE/COM-HANDLE e regex de assinatura de função aceita os dois tipos. Limite de vetor: sem handle válido.
+
+Evidência de INITIAL ?: controlled `hctrl.r`; variantes `ref_nu`/`ref_nu_init` e `ref_u`/`ref_u_init` produzem ABL idêntico e mesmo item de valor `?` (lista UNDO `('?',)`). Bytes do cabeçalho da lista UNDO diferem entre `ref_u` e `ref_u_init`; não explicado, registrado como limite.
+
+Regra congelada: `expr-29/decode-rule-v11.py`, SHA-256 `42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2` (cópia do módulo com `RULE_SHA256` substituído por marcador de auto-referência). Constante no produto = esse SHA. Congelada antes dos gates.
+
+Gates OpenEdge (driver `s45_gate29.py`, `oracle_filename` automático): corpus `gate-product-v11` (390 unidades): calls SAME 882, DIFF 0; 156 compilações `compiled`; comportamento: same 28 (inalterado), dependency-not-decoded 75, no-oracle 83. Holdout-29 (43 unidades com status alterado): calls 0, DIFF 0; 40 compilações `compiled`; comportamento: dependency-not-decoded 22, no-oracle 19.
+
+Procedures decodificadas: 28 → 166. Derivação 24 → 122; holdout 4 → 44. Funções: 20 → 20 (derivação 19, holdout 1).
+
+Cobertura comportamental real: as 138 novas não têm nenhum SAME. 65 são `no-oracle` (71 sem oráculo `unmatched`; 11 com oráculo sem extração de procedure). 73 são `dependency-not-decoded`, quase todas `state-changed` que chama `pi-trata-state`, recusada por opcode. Não há vetor de handle válido. A validação dessas procedures é só compilação OpenEdge.
+
+Motivos antes/depois: `motivos-tabela.txt` (normalizado). `N code base candidates` 1123 → 657; `opcode NxNd/N` 173 → 484; `opcode NxN/N` 34 → 174; `unsupported data type N` 144 → 0; procedures decodificadas 0 → 138 novas. Cauda não resolvida: `unsupported statement record`, `condition handler layout`, `RUN target not exactly one`, `reference/ASSIGN outside function frame`.
+
+Testes: `tests/test_function_decoder_v11.py` (tipos, equivalência, recusa upfront, fixture controlado opt-in); `tests/test_function_decoder.py` passa a validar regra congelada v11 (166 procedures). Suíte padrão: `Ran 639 tests`, `OK (skipped=15)`. Opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`): `Ran 639 tests`, `OK (skipped=1)`, o skip é Sandbox (opt-in). Compileall e diff-check OK.
+
+Limites: handles não validados comportamentalmente; INITIAL ? é default por documentação ABL e evidência decodificada, não prova de bytes idênticos em UNDO; procedures novas são compiláveis, não comparadas; funções não mudaram.
+
+Rodada de correção 1 (supervisor reprovou). B1: `.p` emite, junto de cada procedure com `type_provenance` equivalente, `/* TYPE provenance: HANDLE equivalente a WIDGET-HANDLE (indistinguiveis no R-code); palavra-chave original nao recuperavel. */` (ASCII; `reconstruction.py`, `_type_provenance_comments`). Relatório: `metadata.procedure_type_provenance`. B2 (decisão do planner, opção a): classe `compilation-validated` mantida; cada procedure com `type_provenance` recebe `behaviour_evidence: "none-for-rule"` no relatório e `/* BEHAVIOUR: validacao apenas de compilacao; comportamento desta construcao nao foi comparado com o original. */` no `.p`. Procedures sem tipos de handle não recebem nem comentário nem campo. Testes: `tests/test_function_decoder_v11.py::ReconstructionProvenanceTests` (padrão) e `HandleReconstructionEvidenceTests` (opt-in, caminho decode → relatório sobre o `hctrl.r`). `function_decoder.py` e `function_gate.py` não mudaram nesta rodada; gates OpenEdge não foram repetidos.
+
+Freeze (ponto 3): `freeze-byte-compare.out.txt` (script `s50_freeze_check.py`). Byte a byte NÃO é igual: o arquivo congelado foi escrito com LF e o `function_decoder.py` do produto está com CRLF (1291 CRLF). Após normalizar EOL, produto-com-marcador == congelado (71413 bytes); `RULE_SHA256` do produto == SHA-256 do congelado. Não re-congelado (holdout já executado). Decisão tomada: diferença de EOL (congelado LF, produto CRLF) aceita como não-lógica, sem re-freeze: re-congelar após o holdout invalidaria a ordem do freeze. Verificação reproduzível com `s50_freeze_check.py` (saída `freeze-byte-compare.out.txt`, SHA-256 `396BC3B3F8D77C2D3F3D5F8F74A5A0B642BD35DE0A7230B54788D1E8CBF72D7A`).
+
+Critério das 43 unidades do holdout-29: unidades do split holdout (107) cujo status ou motivo de alguma procedure/função mudou em relação ao `gate-product-v10-r4` (`motivos-antes-depois.json`, `changed_units_full.holdout`). Holdout-29 mede só decodificação e compilação: 0 chamadas comparadas, porque as procedures afetadas não têm oráculo comparável ou têm dependência RUN não decodificada.
+
+Testes dependentes de evidência local: `tests/test_function_decoder_v11.py` (classes `HandleControlledEvidenceTests` e `HandleReconstructionEvidenceTests`, linha ~70) lê `stage29-code-base\handle-controlled\hctrl.r` e só roda com `PROGRESS_R_EVIDENCE_GATE=1`.
+
+Contagens finais: padrão `Ran 642 tests`, `OK (skipped=16)`; opt-in `Ran 642 tests`, `OK (skipped=1)` (skip = Sandbox).
+
 ## 2026-11-13 — stage/28-gui-usability — implementação inicial
 
 - Objetivo: corrigir bloqueio em caminhos `C:\` e melhorar UX.
