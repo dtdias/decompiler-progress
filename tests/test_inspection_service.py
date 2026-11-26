@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import json
 
-from progress_decompiler.inspection_service import InspectionService
+from progress_decompiler.inspection_service import InspectionService, validate_output_directory
 from progress_decompiler.models import InspectionRequest
 from progress_decompiler.openedge import OpenEdgeConfig
 
@@ -18,6 +18,31 @@ except ImportError:  # pragma: no cover
 
 
 class InspectionServiceTests(unittest.TestCase):
+    def test_output_probe_collision_preserves_preexisting_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            probe = root / ".progress-r-inspector-probe-fixed"
+            probe.write_bytes(b"must survive")
+            with patch("progress_decompiler.inspection_service.secrets.token_hex", return_value="fixed"):
+                with self.assertRaisesRegex(OSError, "Falha ao testar gravação"):
+                    validate_output_directory(root)
+            self.assertEqual(b"must survive", probe.read_bytes())
+
+    def test_unwritable_output_directory_fails_every_batch_item(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "input.r"
+            source.write_bytes(b"R-code")
+            events = []
+            with patch("progress_decompiler.inspection_service.validate_output_directory", side_effect=PermissionError("Sem permissão para gravar em C:\\ — escolha outra pasta de saída")):
+                collection, results = InspectionService().inspect_paths(
+                    [source], output_directory=root / "unwritable", progress_callback=events.append
+                )
+            self.assertEqual(1, len(collection.files))
+            self.assertEqual("failed", results[0].status)
+            self.assertIn("C:\\", results[0].error or "")
+            self.assertEqual("failed", events[-1].stage)
+
     def _fixture(self, root: Path) -> tuple[Path, Path, Path]:
         corpus = root / "corpus"
         corpus.mkdir()

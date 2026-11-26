@@ -6,6 +6,8 @@ from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
+import os
+import secrets
 
 from .corpus import inspect_corpus
 from .generated_source_validation import promote_result_class, validate_generated_source
@@ -30,6 +32,30 @@ class InspectionCancelled(RuntimeError):
 
 class OutputConflictError(ValueError):
     """Raised when an output exists and overwrite was not requested."""
+
+
+def validate_output_directory(directory: Path) -> None:
+    """Verify actual write permission with an exclusive temporary probe."""
+    directory = Path(directory).expanduser()
+    probe: Path | None = None
+    created = False
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        probe = directory / f".progress-r-inspector-probe-{secrets.token_hex(8)}"
+        descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+        created = True
+        os.close(descriptor)
+        probe.unlink()
+        created = False
+    except OSError as error:
+        try:
+            if created and probe is not None:
+                probe.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if isinstance(error, PermissionError):
+            raise PermissionError(f"Sem permissão para gravar em {directory} — escolha outra pasta de saída") from error
+        raise OSError(f"Falha ao testar gravação em {directory}: {error}") from error
 
 
 def _suffix_output_path(path: Path, index: int) -> Path:
@@ -300,6 +326,16 @@ class InspectionService:
             )
             for path, root in zip(collection.files, collection.roots)
         ]
+        if output_directory is not None and requests:
+            try:
+                validate_output_directory(output_directory)
+            except OSError as error:
+                results = []
+                for index, request in enumerate(requests):
+                    result = InspectionResult(request.input_path, "failed", error=str(error))
+                    results.append(result)
+                    self._emit(progress_callback, InspectionProgress(index + 1, len(requests), request.input_path, "failed", str(error)))
+                return collection, results
         return collection, self.inspect_many(
             requests,
             cancel_event=cancel_event,
