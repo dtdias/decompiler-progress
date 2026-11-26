@@ -17,9 +17,9 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
   <img src="https://img.shields.io/badge/release-v0.3.0-047857" alt="Release v0.3.0" />
-  <img src="https://img.shields.io/badge/procedures%20decodificadas-306%20(corpus)-047857" alt="306 procedures decodificadas no corpus; 902 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/corpus-902%20SAME%20%2F%200%20DIFF-047857" alt="Gate corpus v12: 902 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-642%20(16%20opt--in%20ignorados)-047857" alt="642 testes; 16 opt-in ignorados" />
+  <img src="https://img.shields.io/badge/procedures%20decodificadas-306%20(corpus)-047857" alt="306 procedures decodificadas no corpus; 2342 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/corpus-2342%20SAME%20%2F%200%20DIFF-047857" alt="Gate corpus v12 com extrator de oráculo da Etapa 33: 2342 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/testes-674%20(20%20ignorados)-047857" alt="674 testes; 20 ignorados na suíte padrão" />
 </p>
 
 <p align="center">
@@ -107,9 +107,10 @@ Decoder **v12** (OpenEdge 12.2, perfil normal; v12 acrescenta `ENTRY` com delimi
 | Corpus independente v10 | **882/882 SAME**, 0 DIFF; 28 procedures decodificadas. Três novas (`dvcs04:main`, `dvcs04at:main`, `es00121:pi-excel-estilo`) têm dependências RUN ausentes e não foram validadas; 18 `no_oracle` |
 | Holdout-25 v10 | **352/352 SAME**, 0 DIFF; 10 recusas, incluindo 4 conservadoras de STORE para destino UNDO em procedure NO-UNDO |
 | Corpus v12 (Etapa 32) | **902 SAME** (882 na v11; +20 todos em `dver02a.r`: `pi-trata-state` e `state-changed`, gate do produto sem injeção), 0 DIFF; **306 procedures decodificadas** (166 na v11), 158 compilações `compiled`. |
-| Validação com dependência decodificada (correção da Etapa 32, runner `s33`, fora do repo; oráculo extraído do fonte) | 0 DIFF; sem texto injetado nos dois lados; não é validação completa do programa. |
-| pi-trata-state (`CASE` vazio) | 140 `.r` decodificadas; 72 `same-strict-oracle` (validadas contra fonte); 68 só compiladas (sem fonte mapeada) |
-| Chamadores de pi-trata-state (`state-changed`) | 72 `validated-with-decoded-dependency` (dependência decodificada no lado reconstruído, fonte no lado oráculo) |
+| Corpus v12 com extrator de oráculo da Etapa 33 (`gate-product-v12-x33`, CLI do produto, sem runner externo) | **2342 SAME** (era 902), 0 DIFF; 144 unidades `no-oracle` → `same`: 72 `pi-trata-state` e 72 chamadores `state-changed` (derivação 100, holdout 44). Holdout (split da Etapa 29): 728 SAME (era 288), 0 DIFF. |
+| Validação com dependência decodificada (Etapa 32, runner `s33`, fora do repo) | 0 DIFF; sem texto injetado nos dois lados. Dos 72 `pi-trata-state` do runner, 47 são validadas também pelo gate do produto; 25 têm fonte só em compartilhamento de rede, fora de `referencias/`, e continuam sem oráculo no produto. |
+| pi-trata-state (`CASE` vazio) | 140 `.r` decodificadas; 73 `same` no gate do produto (Etapa 33); 65 sem `.p/.w` pareado em `referencias/`; 2 (`dvwm11a`, `dvwm11atta`) recusadas por diretiva inline no arquivo |
+| Chamadores de pi-trata-state (`state-changed`) | 73 `same` no gate do produto (Etapa 33); dependência `pi-trata-state` decodificada e validada |
 | Corpus v11 (Etapa 29) | 882/882 SAME, 0 DIFF; 166 procedures decodificadas (28 antes), 156 compilações `compiled`. As 138 novas (handles) **não têm comparação comportamental**: 65 sem oráculo, 73 com dependência RUN não decodificada |
 | Holdout-32 v12 | 0 SAME, 0 DIFF (40 unidades com status alterado na v12; sem oráculo comparável ou recusadas); 40 compilações `compiled` |
 | Holdout-29 v11 | 0 SAME, 0 DIFF (43 unidades com status alterado; todas sem oráculo comparável ou com dependência ausente); 40 compilações `compiled` |
@@ -206,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão: 655 testes; `OK (skipped=20)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 655 testes em 373.272s; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão: 674 testes; `OK (skipped=20)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 674 testes em 327.337s; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -229,7 +230,7 @@ Suíte padrão: 655 testes; `OK (skipped=20)`, sem `PROGRESS_R_EVIDENCE_GATE` ne
 
 - Decoder v11: parâmetros e variáveis `HANDLE` (código 10) e `COM-HANDLE` (código 14) são reconstruídos como declaração e atribuição; tipos desconhecidos são recusados com o código nomeado.
 - Decoder v12: `ENTRY(n, lista, delimitador)` e `CASE` sem `WHEN` (vazio ou só `OTHERWISE`) são reconstruídos; demais formas continuam recusadas com motivo. Evidência comportamental de `CASE`: só `CASE` vazio (`pi-trata-state`). `CASE` com `WHEN`/`OTHERWISE` tem só cobertura sintética de renderização (compilação controlada, sem gate comportamental).
-- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12). Gate corpus v12: 902 SAME, 0 DIFF.
+- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12). Gate corpus v12: 902 SAME com o extrator da Etapa 32; 2342 SAME, 0 DIFF com o extrator da Etapa 33 (mesmo decoder v12).
 - 138 procedures novas são só compiladas (sem comparação comportamental): 65 sem oráculo, 73 dependem de `pi-trata-state`, não decodificada.
 - Aviso: `HANDLE` é equivalente a `WIDGET-HANDLE` (indistinguíveis no R-code); o `.p` marca `TYPE provenance` e `BEHAVIOUR` (apenas compilação); o relatório traz `procedure_type_provenance`.
 - Testado apenas em Windows 11 (Sandbox, build 26100); outras versões não verificadas. Binários não assinados; sem CI limpa. Gate funcional geral não atingido.
