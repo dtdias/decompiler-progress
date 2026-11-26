@@ -16,7 +16,9 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.2.0-047857" alt="v0.2.0 release" />
+  <img src="https://img.shields.io/badge/release-v0.3.0-047857" alt="v0.3.0 release" />
+  <img src="https://img.shields.io/badge/procedures%20decoded-166%20(corpus)-047857" alt="166 procedures decoded in the corpus; 882 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/corpus-882%20SAME%20%2F%200%20DIFF-047857" alt="Corpus gate v11: 882 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/tests-613%20(10%20opt--in%20skipped)-047857" alt="613 tests; 10 opt-in skipped" />
 </p>
 
@@ -183,7 +185,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.2.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.3.0
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -197,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite: 613 tests; `OK (skipped=10)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 613 tests in 316.480s; `OK (skipped=1)`. Decoder v10 opt-in equality (`PROGRESS_R_EVIDENCE_GATE=1`): 56 tests; `OK`. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite: 642 tests; `OK (skipped=16)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 642 tests in 405.731s; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -216,7 +218,15 @@ Default suite: 613 tests; `OK (skipped=10)`, with neither `PROGRESS_R_EVIDENCE_G
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
 
-## Release 0.2.0 and scope notes
+## Release 0.3.0 and scope notes
+
+- Decoder v11: `HANDLE` (code 10) and `COM-HANDLE` (code 14) parameters and variables are reconstructed as declaration and assignment; unknown types are refused with the code named.
+- Procedures decoded in the corpus: 28 → 166. Corpus gate: 882 SAME, 0 DIFF.
+- 138 new procedures are compile-only (no behavioural comparison): 65 without oracle, 73 depend on `pi-trata-state`, not decoded.
+- Notice: `HANDLE` is equivalent to `WIDGET-HANDLE` (indistinguishable in R-code); the `.p` marks `TYPE provenance` and `BEHAVIOUR` (compilation only); the report carries `procedure_type_provenance`.
+- Tested only on Windows 11 (Sandbox, build 26100); other versions not verified. Unsigned binaries; no clean CI. General functional gate not met.
+
+## Release 0.2.0 (previous scope)
 
 - Includes structural inspection and partial reconstruction: `ASSIGN` family, `FUNCTION` subset and v10 procedure decoder with restricted internal `RUN`. Results classified as metadata, partial/non-compilable, compilable/unvalidated or compilation-validated; the last state requires configured OpenEdge validation.
 - Procedures with missing `RUN` dependencies were not validated. Not a general decompiler; behaviour equivalence proven only for tested vectors. See [full notes](https://github.com/dtdias/decompiler-progress/releases/latest).

@@ -6,6 +6,7 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 30 (`stage/30-release-0.3.0`): release v0.3.0 publicada (tag anotada `v0.3.0` em `main`; `gh release` marcada como latest, não prerelease). Supervisor `APROVADO COM RESSALVAS`, com correção B1 (SHA256SUMS da release com 2 binários, índice de evidências renomeado para `evidence-index.txt`) aplicada antes da publicação. Suíte padrão `Ran 642 tests in 148.668s`, `OK (skipped=16)`; opt-in `Ran 642 tests in 405.731s`, `OK (skipped=1)`; build e self-test passaram; homologação Windows Sandbox `pass`. Notas, manifesto e evidências em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.3.0\`. Ressalvas: 138 procedures novas só compiladas (`compilation-validated` = só compilou); HANDLE equivale a WIDGET-HANDLE; holdout-29 sem comparação comportamental; testado só Windows 11 Sandbox build 26100; binários não assinados; exe sem recurso de versão (ProductVersion vazio); gate de descompilação funcional geral não atingido.
 - Etapa 29 (`stage/29-code-base`, Fase 1, sem commit): decoder v11 = v10 + tipos
   `HANDLE` (código 10) e `COM-HANDLE` (código 14). Código 10 é **equivalente**, não
   idêntico: HANDLE e WIDGET-HANDLE são byte-idênticos no R-code (compilação controlada
