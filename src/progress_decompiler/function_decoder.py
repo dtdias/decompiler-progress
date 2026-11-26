@@ -1,14 +1,18 @@
-"""Porte da regra congelada v11 (v10 + tipos HANDLE/COM-HANDLE) com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v12 (v11 + ENTRY com 3 argumentos + CASE sem WHEN) com checagens de limite para OpenEdge 12.2.
 
 v10 original SHA-256: 8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421.
+v11 SHA-256: 42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2.
 v11 changes: codes 10 (HANDLE, equivalent to WIDGET-HANDLE) and 14 (COM-HANDLE); unsupported parameter
 types refused upfront with the parameter index; handle operands refused in expressions; INITIAL ? is the
 default for handles (non-unknown initial values refused).
+v12 changes: ENTRY(n, list, delim) = opcode 0x54 with arity 3 (children in source order, delimiter must be
+CHARACTER); CASE whose record has no WHEN entries (first == 0): empty CASE or OTHERWISE-only, with the word at
+record+0x24 equal to zero (non-zero exit pointer refused).
 """
 import re, struct
 
-RULE_ID = "function-decoder-v11"
-RULE_SHA256 = "42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2"
+RULE_ID = "function-decoder-v12"
+RULE_SHA256 = "E0B0C3419300B566EEB4CDE3F138FABF58BD3CFB3ED70F83B874C16742DC23ED"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
@@ -20,6 +24,8 @@ HANDLE_TYPE_CODES = frozenset({10, 14})
 UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING", 0x48: "ASC", 0x47: "CHR", 0xa4: "LEFT-TRIM", 0xa5: "RIGHT-TRIM", 0x08: "ABSOLUTE", 0x21: "DECIMAL", 0x8a: "NUM-ENTRIES", 0x1a: "MONTH", 0x1b: "DAY", 0x1c: "YEAR", 0x1d: "WEEKDAY"}
 NARY = {0x16: ("SUBSTRING", 3), 0x18: ("INDEX", 2), 0xa6: ("REPLACE", 3)}
 NARY2 = {0x7a: "TRIM", 0x54: "ENTRY", 0x53: "LOOKUP", 0x55: "FILL", 0x7c: "R-INDEX", 0x0b: "ROUND", 0x0c: "TRUNCATE"}
+# v12: ENTRY also accepts arity 3 (explicit delimiter). Other NARY2 opcodes keep arity 2 only.
+NARY2_ARITY = {0x54: (2, 3)}
 REVERSED_ARGS = {0xa6}  # REPLACE children are stored in reverse argument order (observed expr-17/expr-17b)
 
 
@@ -227,6 +233,8 @@ class RCode:
                 result = {"SUBSTRING": 1, "INDEX": 4, "REPLACE": 1}.get(NARY[op][0])
             elif op in NARY2:
                 name = NARY2[op]
+                if name == "ENTRY" and len(child_types) == 3 and child_types[2] not in (None, 1):
+                    raise Refused(f"ENTRY delimiter type {child_types[2]} != CHARACTER at {o}")
                 if name in ("TRIM", "ENTRY", "FILL"):
                     result = 1
                 elif name in ("LOOKUP", "R-INDEX"):
@@ -331,7 +339,7 @@ class RCode:
             (op == 0x13 and arity == 1) or
             (op in UNARY and arity == 1) or
             (op == 0x05 and arity == 1) or
-            (op in NARY2 and arity == 2) or
+            (op in NARY2 and arity in NARY2_ARITY.get(op, (2,))) or
             (op in NARY and arity == NARY[op][1])
         )
         if not supported_children: raise Refused(f"opcode {op:#x}/{arity} at {o}")
@@ -358,7 +366,7 @@ class RCode:
         if op == 0x13 and arity == 1: return f"NOT {self.expr(kids[0], names, depth + 1)}"
         if op in UNARY and arity == 1: return f"{UNARY[op]}({self.expr(kids[0], names, depth + 1)})"
         if op == 0x05 and arity == 1: return f"(- {self.expr(kids[0], names, depth + 1)})"
-        if op in NARY2 and arity == 2: return NARY2[op] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in kids) + ")"
+        if op in NARY2 and arity in NARY2_ARITY.get(op, (2,)): return NARY2[op] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in kids) + ")"
         if op in NARY and arity == NARY[op][1]:
             ordered = list(reversed(kids)) if op in REVERSED_ARGS else kids
             return NARY[op][0] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in ordered) + ")"
@@ -1026,8 +1034,17 @@ class RCode:
         sel = self.expr(self.pool + self.u32(pos + 12), self._names)
         first, oth, endline = self.u32(pos + 16), self.u32(pos + 20), self.u32(pos + 24)
         if self.u32(pos + 28) != 0 or self.u32(pos + 32) != 0 or endline < line: raise Refused(f"{self._fname}: CASE record shape at {pos}")
-        if first == 0 or self.stmt_base + first != pos + 0x28: raise Refused(f"{self._fname}: CASE first WHEN at {pos}")
         whens, ptr, after, seen = [], first, None, set()
+        if first == 0:
+            # v12: CASE without WHEN entries (empty, or OTHERWISE-only): a zero word at pos+0x24 stands where the first
+            # WHEN entry would start; the next record (OTHERWISE statement/DO frame, or the statement after an empty
+            # CASE) starts at pos+0x28.
+            # Non-zero word here = exit pointer of a WHEN-less CASE (seen for an empty CASE followed by a statement
+            # in the procedure body, synthetic c15); its meaning is not derived in v12 -> explicit refusal.
+            if self.u32(pos + 0x24) != 0: raise Refused(f"{self._fname}: CASE without WHEN: exit pointer {self.u32(pos + 0x24):#x} not derived at {pos}")
+            after = pos + 0x28
+        elif self.stmt_base + first != pos + 0x28:
+            raise Refused(f"{self._fname}: CASE first WHEN at {pos}")
         while ptr:
             if ptr in seen or len(whens) >= 256: raise Refused(f"{self._fname}: CASE WHEN chain loop at {pos}")
             seen.add(ptr)
