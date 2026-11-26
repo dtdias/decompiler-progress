@@ -163,6 +163,42 @@ def _build_family_validated_reconstruction(
     )
 
 
+BEHAVIOUR_EVIDENCE_NONE = "none-for-rule"
+BEHAVIOUR_EVIDENCE_NOTE = ("validacao apenas de compilacao; comportamento desta construcao nao foi comparado com o original")
+
+
+def _type_provenance_comments(item: dict) -> list[str]:
+    """ASCII comments emitted in the .p next to a procedure that uses type-provenance codes (v11)."""
+    provenance = item.get("type_provenance")
+    if not isinstance(provenance, list) or not provenance:
+        return []
+    out: list[str] = []
+    for entry in provenance:
+        if isinstance(entry, dict) and entry.get("status") == "equivalent":
+            alternatives = ", ".join(str(alt) for alt in entry.get("alternatives", []))
+            out.append(f"/* TYPE provenance: {entry.get('rendered')} equivalente a {alternatives} "
+                       f"(indistinguiveis no R-code); palavra-chave original nao recuperavel. */")
+    out.append(f"/* BEHAVIOUR: {BEHAVIOUR_EVIDENCE_NOTE}. */")
+    return out
+
+
+def _procedure_type_provenance_report(decoded_procedures: list[dict]) -> list[dict]:
+    """Report entries for decoded procedures whose rule uses type-provenance codes; others are absent."""
+    out = []
+    for item in decoded_procedures:
+        provenance = item.get("type_provenance")
+        if not isinstance(provenance, list) or not provenance:
+            continue
+        out.append({
+            "name": item.get("name"),
+            "block_offset": item.get("block_offset"),
+            "type_provenance": provenance,
+            "behaviour_evidence": BEHAVIOUR_EVIDENCE_NONE,
+            "note": BEHAVIOUR_EVIDENCE_NOTE,
+        })
+    return out
+
+
 def build_documentary_reconstruction(
     report: dict[str, object], *, line_ending: str = DEFAULT_LINE_ENDING
 ) -> DocumentaryReconstruction:
@@ -267,6 +303,7 @@ def build_documentary_reconstruction(
             abl = item["abl"]
             abl.encode("cp850", errors="strict")
             lines.append(f"/* PROCEDURE provenance: offset={item['block_offset']} rule={_cp850_metadata(proc_decode.get('rule_id', '?'))} sha256={_cp850_metadata(proc_decode.get('rule_sha256', '?'))}. */")
+            lines.extend(_type_provenance_comments(item))
             lines.extend(abl.replace("\r\n", "\n").split("\n"))
             lines.append("")
 
@@ -387,6 +424,7 @@ def build_documentary_reconstruction(
             "functions_decoded": len(decoded_functions),
             "procedures_decoded": len(decoded_procedures),
             "procedure_dependencies_missing": missing_run_dependencies,
+            "procedure_type_provenance": _procedure_type_provenance_report(decoded_procedures),
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
             "source_hint": source_hint,
