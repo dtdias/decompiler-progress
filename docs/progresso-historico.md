@@ -1,5 +1,34 @@
 # Progresso — histórico de sessões
 
+## 2026-11-13 — stage/28-gui-usability — implementação inicial
+
+- Objetivo: corrigir bloqueio em caminhos `C:\` e melhorar UX.
+- Correção: criação temporária limitada a colisões; erro imediato em permissão negada; pré-checagem de saída; tela informa falha.
+- UX: seletores de caminho, detecção OpenEdge, rótulos/tooltips e perfil removido da tela sem remover chave de config.
+- Resultados finais substituídos por rodada de revisão; evidências válidas apenas na seção de rodada final abaixo.
+
+## 2026-11-26 — stage/28-gui-usability — correção rodada 3
+
+- Resultado DLC agora exige geração atual, além do caminho; sonda de saída usa mesma proteção.
+- Testes automatizados cobrem A→B→A com worker antigo de A terminando antes do atual e worker B terminando após A atual.
+- Suíte: `Ran 628 tests in 163.273s`; `OK (skipped=10)`. Compileall e `git diff --check` passaram.
+- CLI literal `C:\`: exit 2 em 0.5834533 s; relatório/fonte ausentes antes e depois. CLI temp com `dvcr01.r`: exit 0 em 0.4417344 s.
+- Build 0.2.1 passou; EXE self-test `pass`, exit 0 em 3.5227624 s; Sandbox passou, exit 0. Logs, timestamps e hashes no manifesto em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.1\`.
+- Docs receberam métricas após suíte; métricas copiadas dos logs finais. Sem commit/publicação; revisão supervisora pendente.
+
+## 2026-11-13 — stage/28-gui-usability — correções rodada 2
+
+- Sonda exclusiva agora só remove arquivo criado pela chamada; colisão preserva conteúdo pré-existente.
+- Sonda de saída e inspeção DLC movidas a worker Qt; campo DLC usa debounce e ignora resultado obsoleto; leitura de `version` limitada a 4 KiB.
+- Parser aceita somente linha reconhecida `OpenEdge Release` ou `Progress ... Release` com versão pontuada.
+- Escrita atômica diferencia permissão de outros erros de I/O; limpeza do temporário coberta por testes.
+- Version files consultados: `OpenEdge Release 11.6.4`, `11.7.10`, `11.6` e `12.2.15`; `PROGRESS_OE_12.2.15_WIN_32` sem `version` na raiz.
+- Métricas e evidências finais substituídas pela rodada 3 abaixo.
+
+## 2026-11-13 — stage/27-release-0.2.0 — publicada
+
+- Release 0.2.0 publicada.
+
 ## 2026-11-13 — stage/27-release-0.2.0 — preparação
 
 - Preparação da release v0.2.0 em andamento; sem commit, tag ou publicação nesta fase. Evidências finais e manifestos em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.0\`.
