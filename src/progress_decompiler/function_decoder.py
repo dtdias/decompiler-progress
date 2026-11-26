@@ -1,15 +1,22 @@
-"""Porte da regra congelada v10 com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v11 (v10 + tipos HANDLE/COM-HANDLE) com checagens de limite para OpenEdge 12.2.
 
-Regra original SHA-256: 8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421.
+v10 original SHA-256: 8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421.
+v11 changes: codes 10 (HANDLE, equivalent to WIDGET-HANDLE) and 14 (COM-HANDLE); unsupported parameter
+types refused upfront with the parameter index; handle operands refused in expressions; INITIAL ? is the
+default for handles (non-unknown initial values refused).
 """
 import re, struct
 
-RULE_ID = "function-decoder-v10"
-RULE_SHA256 = "8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421"
+RULE_ID = "function-decoder-v11"
+RULE_SHA256 = "42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
-TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL"}
+TYPES = {1: "CHARACTER", 2: "DATE", 3: "LOGICAL", 4: "INTEGER", 5: "DECIMAL", 10: "HANDLE", 14: "COM-HANDLE"}
+# v11: R-code code 10 is shared by HANDLE and WIDGET-HANDLE (byte-identical in OpenEdge 12.2 controlled
+# compilation). Rendering as HANDLE is EQUIVALENT, not identical; provenance records this per procedure.
+HANDLE_CODE_EQUIVALENCE = {10: ("HANDLE", ("WIDGET-HANDLE",))}
+HANDLE_TYPE_CODES = frozenset({10, 14})
 UNARY = {0x7a: "TRIM", 0x2d: "CAPS", 0x2e: "LC", 0x17: "LENGTH", 0x1e: "INTEGER", 0x1f: "STRING", 0x48: "ASC", 0x47: "CHR", 0xa4: "LEFT-TRIM", 0xa5: "RIGHT-TRIM", 0x08: "ABSOLUTE", 0x21: "DECIMAL", 0x8a: "NUM-ENTRIES", 0x1a: "MONTH", 0x1b: "DAY", 0x1c: "YEAR", 0x1d: "WEEKDAY"}
 NARY = {0x16: ("SUBSTRING", 3), 0x18: ("INDEX", 2), 0xa6: ("REPLACE", 3)}
 NARY2 = {0x7a: "TRIM", 0x54: "ENTRY", 0x53: "LOOKUP", 0x55: "FILL", 0x7c: "R-INDEX", 0x0b: "ROUND", 0x0c: "TRUNCATE"}
@@ -148,6 +155,8 @@ class RCode:
             if op in BIN or op in UNARY or op in NARY or op in NARY2 or op in (0x13, 0x05):
                 children = [o + self.u16(o + 8 + 2 * j) for j in range(arity)]
                 child_types = [self._infer_expr_type(child, names, depth + 1) for child in children]
+                if any(t in HANDLE_TYPE_CODES for t in child_types):
+                    raise Refused(f"handle operand of opcode {op:#x} not supported at {o}")
             else:
                 child_types = []
             if op in (0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12):
@@ -640,7 +649,7 @@ class RCode:
     def _undo_value(self, item, dtype):
         if item == ("?",): return "?"
         b = item[0]
-        if not b: return {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}[dtype]
+        if not b: return {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?", 10: "?", 14: "?"}[dtype]
         if dtype == 4:
             if len(b) > 8: raise Refused("UNDO INTEGER initial too long")
             return str(int.from_bytes(b, "big", signed=True))
@@ -663,7 +672,7 @@ class RCode:
         return out
 
     def _proc_inits(self, L, trailers, psig):
-        fu, fn = trailers; defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        fu, fn = trailers; defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?", 10: "?", 14: "?"}
         uvals = self._undo_values(L, fu) if fu else []
         tbl = L + self.u32(L + fn + 16) if fn else None
         def value(frame, slot, dtype):
@@ -698,6 +707,8 @@ class RCode:
     def procedure(self, name, sig):
         if getattr(self, "callees", None) is None: self.prepare_callees(self.signatures())
         _rec, trailer_rel = self.proc_record(name)
+        for j, p in enumerate(sig["params"]):
+            if p["type"] not in TYPES: raise Refused(f"procedure {name}: unsupported data type {p['type']} in parameter {j + 1}")
         L = self.proc_base(name, sig, trailer_rel)
         entries, _frames, start = self._proc_entries(L, sig, name)
         saved = self.stmt_base; self.stmt_base = L
@@ -733,7 +744,7 @@ class RCode:
 
     def _proc_variable_table(self, trailer, psig):
         f4 = self.stmt_base + self.u32(trailer + 16)
-        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?", 10: "?", 14: "?"}
         for p in psig["params"]: self._vt_value(f4 + 6 + 0x18 * (p["slot"] - 2), p["type"])
         inits = {}
         for slot, dtype in self._locals.items():
@@ -815,7 +826,7 @@ class RCode:
 
     def _variable_table(self, trailer, sig):
         f4 = self.stmt_base + self.u32(trailer + 16)
-        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?"}
+        defaults = {4: "0", 3: "FALSE", 1: '""', 5: "0.0", 2: "?", 10: "?", 14: "?"}
         for k, p in enumerate(sig["params"]):
             if self._vt_value(f4 + 6 + 0x18 * k, p["type"]) != "?": raise Refused("parameter entry is not unknown-valued")
         inits = {}
@@ -1216,6 +1227,21 @@ def decode_functions(data: bytes) -> list[dict]:
     return results
 
 
+def _type_provenance(proc: dict) -> list[dict]:
+    """Per-procedure record of type codes whose ABL keyword is not directly recoverable from R-code."""
+    codes = {p["type"] for p in proc["params"]} | set(proc["locals"].values())
+    out = []
+    for code in sorted(codes & HANDLE_TYPE_CODES):
+        rendered = TYPES[code]
+        if code in HANDLE_CODE_EQUIVALENCE:
+            out.append({"code": code, "rendered": rendered, "alternatives": list(HANDLE_CODE_EQUIVALENCE[code][1]),
+                        "status": "equivalent", "note": "HANDLE/WIDGET-HANDLE indistinguishable in R-code (OpenEdge 12.2 controlled compilation)"})
+        else:
+            out.append({"code": code, "rendered": rendered, "alternatives": [], "status": "unique-controlled",
+                        "note": "single ABL type for this code in OpenEdge 12.2 controlled compilation"})
+    return out
+
+
 def decode_procedures(data: bytes) -> list[dict]:
     r = RCode(data)
     results = []
@@ -1229,6 +1255,8 @@ def decode_procedures(data: bytes) -> list[dict]:
                 item.update(status="decoded", abl=render(proc), block_offset=proc["block"],
                              statement_offsets=proc["statement_offsets"], parameters=proc["params"],
                              run_dependencies=_run_dependencies(proc["body"]))
+                provenance = _type_provenance(proc)
+                if provenance: item["type_provenance"] = provenance
             except Refused as error:
                 item.update(status="refused", reason=str(error))
         results.append(item)

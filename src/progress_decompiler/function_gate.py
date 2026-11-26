@@ -28,6 +28,9 @@ VECTORS = {
     "LOGICAL": ("TRUE", "FALSE", "?"),
     "DECIMAL": ("0.0", "1.5", "-2.75", "1000.125", "?"),
     "DATE": ("1/1/2024", "2/29/2024", "12/31/1999", "?"),
+    # v11 limit: no handle values are generated (no valid handle source in the harness); only unknown.
+    "HANDLE": ("?",),
+    "COM-HANDLE": ("?",),
 }
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 
@@ -520,7 +523,7 @@ def _parameter_types(abl: str) -> list[str]:
         return []
     result = []
     for param in params.split(","):
-        match = re.fullmatch(r"\s*INPUT\s+([A-Za-z][A-Za-z0-9_-]*)\s+AS\s+(INTEGER|CHARACTER|LOGICAL|DECIMAL|DATE)\s*", param, re.I)
+        match = re.fullmatch(r"\s*INPUT\s+([A-Za-z][A-Za-z0-9_-]*)\s+AS\s+(INTEGER|CHARACTER|LOGICAL|DECIMAL|DATE|HANDLE|COM-HANDLE)\s*", param, re.I)
         if not match:
             raise ValueError("unsupported parameter")
         result.append(match.group(2).upper())
