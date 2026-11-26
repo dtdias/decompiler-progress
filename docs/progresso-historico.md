@@ -14,7 +14,10 @@
 - Suíte: `Ran 628 tests in 163.273s`; `OK (skipped=10)`. Compileall e `git diff --check` passaram.
 - CLI literal `C:\`: exit 2 em 0.5834533 s; relatório/fonte ausentes antes e depois. CLI temp com `dvcr01.r`: exit 0 em 0.4417344 s.
 - Build 0.2.1 passou; EXE self-test `pass`, exit 0 em 3.5227624 s; Sandbox passou, exit 0. Logs, timestamps e hashes no manifesto em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.1\`.
-- Docs receberam métricas após suíte; métricas copiadas dos logs finais. Sem commit/publicação; revisão supervisora pendente.
+- Release v0.2.1 publicada após veredito supervisor `APROVADO COM RESSALVAS`: PR #93 merge em `dev` (`dc38a783f3995390bbc19bb67144a48ce622eb6c`), PR #94 merge em `main` (`974891571871c6dc6e3ef4807d2f84f8856ad00c`), tag anotada `v0.2.1`.
+- Supervisor não reexecutou suíte, build ou Sandbox na rodada 3; métricas/logs acima são execução builder. 10 skips: 3 exigem `PROGRESS_R_EVIDENCE_GATE=1`; 2 function gate e 2 reconstrução exigem `PROGRESS_R_OPENEDGE_DLC`; 1 inspeção exige DLC configurado; 1 teste PowerShell opt-in omitido por instabilidade de limpeza temporária ao iniciar subprocesso PowerShell.
+- CLI `C:\` termina com exit 2 esperado por falta de permissão, exibe diagnóstico claro e não cria arquivos. Release 0.2.1 cobre usabilidade GUI; produto segue inspetor estrutural/reconstrutor parcial, não decompilador geral.
+- Release: `https://github.com/dtdias/decompiler-progress/releases/tag/v0.2.1`. Hashes/manifesto/SHA256SUMS em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.1\`.
 
 ## 2026-11-13 — stage/28-gui-usability — correções rodada 2
 
