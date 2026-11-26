@@ -16,8 +16,8 @@ def _evidence_root() -> Path:
 
 
 def _load_rule():
-    path = _evidence_root() / "expr-29" / "decode-rule-v11.py"
-    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v11", path)
+    path = _evidence_root() / "expr-32" / "decode-rule-v12.py"
+    spec = importlib.util.spec_from_file_location("frozen_function_decode_rule_v12", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load frozen rule: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -511,13 +511,14 @@ class FunctionDecoderUnitTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'ambiguous inline ASSIGN'):
             rcode._inline_assign(0)
 
-    def test_entry_arity_three_is_refused(self):
+    def test_entry_arity_four_is_refused(self):
+        # v12 accepts ENTRY/3 (see test_function_decoder_v12); other arities stay refused.
         rcode = RCode.__new__(RCode)
         data = bytearray(64)
-        data[1:3] = bytes((3, 0x54))
+        data[1:3] = bytes((4, 0x54))
         data[6:8] = (32).to_bytes(2, 'little')
         rcode.d, rcode.pool, rcode.sB = bytes(data), 0, 64
-        with self.assertRaisesRegex(Refused, 'opcode 0x54/3'):
+        with self.assertRaisesRegex(Refused, 'opcode 0x54/4'):
             rcode.expr(0, {})
 
     def test_if_then_do_accepts_three_commands(self):
@@ -640,7 +641,7 @@ class FunctionEvidenceGateTests(unittest.TestCase):
             with self.subTest(file=str(path)):
                 self._compare_file(path)
 
-    def test_procedures_match_frozen_v11_and_corpus_inventory(self):
+    def test_procedures_match_frozen_v12_and_corpus_inventory(self):
         root = _evidence_root()
         by_dataset = _require_evidence_files(self, root)
         files = [path for paths in by_dataset.values() for path in paths]
@@ -668,8 +669,8 @@ class FunctionEvidenceGateTests(unittest.TestCase):
                     frozen_corpus_decoded.add((path.stem.casefold(), name.casefold()))
                 got = (item["status"], item.get("abl") if item["status"] == "decoded" else item.get("reason"))
                 with self.subTest(file=str(path), procedure=name): self.assertEqual(expected, got)
-        self.assertEqual(166, len(frozen_corpus_decoded),
-                         "frozen v11 rule must derive 166 decoded corpus procedures (v10: 28)")
+        self.assertEqual(306, len(frozen_corpus_decoded),
+                         "frozen v12 rule must derive 306 decoded corpus procedures (v11: 166, v10: 28)")
         self.assertTrue({("dvcs04", "main"), ("dvcs04at", "main"),
                          ("es00121", "pi-excel-estilo")} <= frozen_corpus_decoded)
 
