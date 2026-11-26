@@ -1,5 +1,18 @@
 # Progresso — histórico de sessões
 
+## 2026-11-26 — stage/30-release-0.3.0 — publicada
+
+- Release 0.3.0 preparada em `stage/30-release-0.3.0` (a partir de `dev`, HEAD `ba74a0f`) e publicada após veredito supervisor `APROVADO COM RESSALVAS` e autorização do usuário. Tag anotada `v0.3.0` em `main`; release marcada como latest, não prerelease.
+- Correção B1 antes da publicação: `SHA256SUMS.txt` da release com somente `progress-r-inspector-setup.exe` e `progress-r-inspector.exe`, no formato da v0.2.1. Índice das 34 evidências renomeado para `evidence-index.txt`.
+- Holdout-29: "0 SAME, 0 DIFF" significa nenhuma comparação comportamental, só decodificação e compilação.
+- Versão 0.3.0 em `pyproject.toml`, `packaging/installer.iss` (AppVersion), `packaging/build_release.ps1` (default), `src/progress_decompiler/gui/main_window.py` (texto Sobre). Entradas históricas inalteradas.
+- README.md e README.en.md: badges e seção "Release 0.3.0" com métricas v11 (166 procedures decodificadas no corpus; 882 SAME, 0 DIFF; 138 só compiladas; aviso HANDLE/WIDGET-HANDLE). Contagens de teste atualizadas para os logs finais (padrão 642, `OK (skipped=16)`; opt-in 642, `OK (skipped=1)`). README.en.md tinha contagens 613 de 0.2.0; atualizadas.
+- Suítes: padrão `Ran 642 tests in 148.668s`, `OK (skipped=16)`, exit 0; opt-in `Ran 642 tests in 405.731s`, `OK (skipped=1)`, exit 0. Build via `packaging\build_release.ps1` passou (verify_release, PyInstaller, Inno Setup), exit 0.
+- Smoke v11 (`referencias\dvcd17.r`, procedure `state-changed` com `HANDLE`): `.p` com `TYPE provenance` e `BEHAVIOUR`; JSON com `procedure_type_provenance`, `behaviour_evidence: none-for-rule`. Self-test do exe novo `pass`, exit 0.
+- Homologação Windows Sandbox do instalador 0.3.0: `status: pass` (install, executable_present, self_test, gui_launch, uninstall, app_directory_removed). `wsb list --raw` vazio antes e depois.
+- ProductVersion do `progress-r-inspector.exe` vazio: o build não grava recurso de versão (igual às releases anteriores). Não corrigido nesta etapa; pendência registrada.
+- Evidências e hashes em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.3.0\` (`release-manifest.json`, `SHA256SUMS.txt` da release, `evidence-index.txt`, `RELEASE_NOTES.md`, `homologation\`).
+
 ## 2026-11-26 — stage/29-code-base — Etapa 29: decoder v11 (HANDLE, COM-HANDLE)
 
 Pesquisa (rodada anterior, sem alteração de produto): 1123 procedures refusadas com `0 code base candidates`. Causa: `_proc_entries` chamava `tname` para tipo 10/14 dentro do scan de base; 469 falhavam por tipo, 492 eram np=0 com linha não batendo (não resolvido), 84+6 entradas com type-word/mode fora de padrão e 72 com base_ok=0.
