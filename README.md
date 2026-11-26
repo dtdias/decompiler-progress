@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
   <img src="https://img.shields.io/badge/release-v0.2.0-047857" alt="Release v0.2.0" />
-  <img src="https://img.shields.io/badge/testes-613%20(10%20opt--in%20ignorados)-047857" alt="613 testes; 10 opt-in ignorados" />
+  <img src="https://img.shields.io/badge/testes-642%20(16%20opt--in%20ignorados)-047857" alt="642 testes; 16 opt-in ignorados" />
 </p>
 
 <p align="center">
@@ -76,7 +76,7 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder **v10** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
+Decoder **v11** (OpenEdge 12.2, perfil normal; v11 acrescenta parâmetros e variáveis `HANDLE`/`COM-HANDLE`, com `HANDLE` marcado como equivalente a `WIDGET-HANDLE`). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
 
 **Suportado:**
 
@@ -104,6 +104,8 @@ Decoder **v10** (OpenEdge 12.2, perfil normal). Inclui subconjunto FUNCTION e pr
 | --- | --- |
 | Corpus independente v10 | **882/882 SAME**, 0 DIFF; 28 procedures decodificadas. Três novas (`dvcs04:main`, `dvcs04at:main`, `es00121:pi-excel-estilo`) têm dependências RUN ausentes e não foram validadas; 18 `no_oracle` |
 | Holdout-25 v10 | **352/352 SAME**, 0 DIFF; 10 recusas, incluindo 4 conservadoras de STORE para destino UNDO em procedure NO-UNDO |
+| Corpus v11 (Etapa 29) | **882/882 SAME**, 0 DIFF; **166 procedures decodificadas** (28 antes), 156 compilações `compiled`. As 138 novas (handles) **não têm comparação comportamental**: 65 sem oráculo, 73 com dependência RUN não decodificada |
+| Holdout-29 v11 | 0 SAME, 0 DIFF (43 unidades com status alterado; todas sem oráculo comparável ou com dependência ausente); 40 compilações `compiled` |
 
 ```mermaid
 flowchart LR
@@ -197,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão: 613 testes; `OK (skipped=10)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 613 testes em 316.480s; `OK (skipped=1)`. Igualdade opt-in do decoder v10 (`PROGRESS_R_EVIDENCE_GATE=1`): 56 testes; `OK`. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão: 642 testes; `OK (skipped=16)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 642 testes em 375.233s; `OK (skipped=1)` (skip: Sandbox, opt-in). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -221,7 +223,7 @@ Suíte padrão: 613 testes; `OK (skipped=10)`, sem `PROGRESS_R_EVIDENCE_GATE` ne
 - Inclui inspeção estrutural e reconstrução parcial: família `ASSIGN`, subconjunto `FUNCTION` e decoder de procedures v10 com `RUN` interno restrito. Saídas classificadas como metadata, partial/non-compilable, compilable/unvalidated ou compilation-validated; último estado exige validação OpenEdge configurada.
 - Procedures com dependências `RUN` ausentes não foram validadas. Não é descompilador geral; equivalência de comportamento só comprovada nos vetores testados. Veja [notas completas](https://github.com/dtdias/decompiler-progress/releases/latest).
 
-- Não é um descompilador geral. Procedures com/sem `NO-UNDO`, `INITIAL` restrito, sem parâmetros/áreas e `RUN` interno são aceitos apenas no subconjunto provado. `RUN` externo, dinâmico/VALUE, por handle, `NO-ERROR`, incompatibilidade/conversão de tipos, `EXTENT`, referências globais, `INITIAL DATE/DECIMAL` em área UNDO e função com local UNDO permanecem recusados. As três procedures decodificadas com dependências RUN ausentes não foram validadas. Recuperação geral de procedures não provada. Permanecem fora do domínio bloco principal, banco (`FOR EACH`, `FIND`, buffers), handlers explícitos, `TRANSACTION`, `DO` de linha única, globais/shared, parâmetros `OUTPUT` em FUNCTION, perfil MIN-SIZE e builtins não testados.
+- Não é um descompilador geral. Procedures com/sem `NO-UNDO`, `INITIAL` restrito, sem parâmetros/áreas e `RUN` interno são aceitos apenas no subconjunto provado. `RUN` externo, dinâmico/VALUE, por handle, `NO-ERROR`, incompatibilidade/conversão de tipos, `EXTENT`, referências globais, `INITIAL DATE/DECIMAL` em área UNDO e função com local UNDO permanecem recusados. As três procedures decodificadas com dependências RUN ausentes não foram validadas. Recuperação geral de procedures não provada. Parâmetros/variáveis `HANDLE` (código 10, equivalente a `WIDGET-HANDLE`, não distinguível no R-code) e `COM-HANDLE` (código 14) são reconstruídos só como declaração e atribuição; operações sobre handle, comparação e atributos são recusadas, e a validação comportamental das procedures com handle ainda não existe. O `.p` marca cada uma dessas procedures com `TYPE provenance` (equivalência) e `BEHAVIOUR` (apenas compilação); o relatório traz `procedure_type_provenance` com `behaviour_evidence: none-for-rule`. A palavra-chave original `WIDGET-HANDLE` não é recuperável. Permanecem fora do domínio bloco principal, banco (`FOR EACH`, `FIND`, buffers), handlers explícitos, `TRANSACTION`, `DO` de linha única, globais/shared, parâmetros `OUTPUT` em FUNCTION, perfil MIN-SIZE e builtins não testados.
 - A equivalência de comportamento é demonstrada apenas para os vetores de entrada testados.
 - Fase 1 atendida com ressalvas: testado apenas em Windows 11 (Sandbox, build 26100); outras versões, incluindo Windows 10, não verificadas. Sem assinatura e sem CI limpa; cancelamento ocorre entre fases; codepage pode ser desconhecido. Gate funcional geral não atingido.
 
