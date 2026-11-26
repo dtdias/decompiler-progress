@@ -2,13 +2,16 @@ import os
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QTimer
 
     PYSIDE6_AVAILABLE = True
 except ImportError:
@@ -16,8 +19,8 @@ except ImportError:
 
 if PYSIDE6_AVAILABLE:
     from progress_decompiler.config import AppConfig, ConfigLoadResult
-    from progress_decompiler.gui.main_window import MainWindow
-    from progress_decompiler.models import InspectionResult
+    from progress_decompiler.gui.main_window import MainWindow, _inspect_openedge_dlc
+    from progress_decompiler.models import InputCollection, InspectionResult
 
 
 @unittest.skipUnless(PYSIDE6_AVAILABLE, "PySide6 extra is not installed")
@@ -25,6 +28,15 @@ class GuiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
+
+    def _wait_for(self, predicate, timeout_ms: int = 1500) -> None:
+        for _ in range(timeout_ms // 20):
+            QApplication.processEvents()
+            if predicate():
+                return
+            QTest.qWait(20)
+        QApplication.processEvents()
+        self.assertTrue(predicate(), "timed out waiting for GUI worker result")
 
     def test_window_accepts_r_code_and_exposes_metadata_only_actions(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -55,7 +67,7 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertEqual("C:\\", window.output_edit.text())
             self.assertEqual("unknown", window.profile_edit.text())
             self.assertEqual("", window.openedge_executable_edit.text())
-            self.assertEqual("unknown", window.openedge_version_edit.text())
+            self.assertEqual("não detectada", window.openedge_version_edit.text())
             self.assertFalse(hasattr(window, "corpus_edit"))
             self.assertEqual("Ajuda", window.help_button.text())
 
@@ -74,16 +86,49 @@ class GuiSmokeTests(unittest.TestCase):
             window.close()
             self.assertTrue(config_path.is_file())
 
+    def test_configuration_browse_buttons_call_file_dialogs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config = ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json")
+            window = MainWindow(config)
+            with patch("progress_decompiler.gui.main_window.QFileDialog.getExistingDirectory", return_value=str(root)) as folder, patch("progress_decompiler.gui.main_window.QFileDialog.getOpenFileName", return_value=(str(root / "progress.exe"), "")) as file:
+                window.output_browse_button.click()
+                window.dlc_browse_button.click()
+                window.wrkdir_browse_button.click()
+                window.executable_browse_button.click()
+            self.assertEqual(3, folder.call_count)
+            self.assertEqual(1, file.call_count)
+            self.assertIn("*.exe", file.call_args.args[3])
+            window.close()
+
+    def test_output_permission_failure_is_visible_in_gui(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "sample.r"
+            source.write_bytes(b"fake")
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            window._add_candidates([source])
+            message = "Sem permissão para gravar em C:\\ — escolha outra pasta de saída"
+            result = InspectionResult(source, "failed", error=message)
+            window._on_completed(InputCollection((source,), (), 0, (None,)), [result])
+            window.input_table.selectRow(0)
+            self.assertEqual("falhou", window._model.row(0).stage)
+            self.assertIn(message, window.errors_view.toPlainText())
+            window.close()
+
     def test_window_persists_runtime_configuration(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             config_path = root / "config.json"
+            dlc = root / "dlc"
+            (dlc / "bin").mkdir(parents=True)
+            (dlc / "version").write_text("OpenEdge Release 12.2.15 as of test\n", encoding="utf-8")
+            (dlc / "bin" / "_progres.exe").write_bytes(b"fake")
             config = ConfigLoadResult(AppConfig.defaults(root / "install"), config_path)
             window = MainWindow(config)
             window.profile_edit.setText("openedge-12.2")
-            window.openedge_executable_edit.setText(str(root / "dlc" / "bin" / "_progres.exe"))
-            window.openedge_version_edit.setText("12.2")
-            window.openedge_dlc_edit.setText(str(root / "dlc"))
+            window.openedge_dlc_edit.setText(str(dlc))
+            self._wait_for(lambda: window.openedge_version_edit.text() == "12.2.15", 1500)
             window.openedge_wrkdir_edit.setText(str(root / "work"))
             window.line_ending_combo.setCurrentIndex(window.line_ending_combo.findData("lf"))
 
@@ -92,7 +137,7 @@ class GuiSmokeTests(unittest.TestCase):
 
             self.assertEqual("openedge-12.2", saved.rcode_profile)
             self.assertEqual(root / "dlc" / "bin" / "_progres.exe", saved.openedge_executable)
-            self.assertEqual("12.2", saved.openedge_version)
+            self.assertEqual("12.2.15", saved.openedge_version)
             self.assertEqual(root / "dlc", saved.openedge_dlc)
             self.assertEqual(root / "work", saved.openedge_wrkdir)
             self.assertEqual("lf", saved.line_ending)
@@ -101,6 +146,149 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertEqual(str(root / "work"), reopened.openedge_wrkdir_edit.text())
             self.assertEqual("lf", reopened.line_ending_combo.currentData())
             reopened.close()
+            window.close()
+
+    def test_version_parser_accepts_known_release_prefixes_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            cases = (
+                ("OpenEdge Release 11.6.4 as of date 2024.01", "11.6.4"),
+                ("Progress OpenEdge Release 11.7.10 as of 2021", "11.7.10"),
+                ("Release 99.88.77; OpenEdge Release 12.2.15", "não detectada"),
+                ("12.2.15 OpenEdge Release 20.0", "não detectada"),
+                ("", "não detectada"),
+            )
+            for index, (contents, expected) in enumerate(cases):
+                dlc = root / str(index)
+                dlc.mkdir()
+                (dlc / "version").write_text(contents, encoding="utf-8")
+                self.assertEqual(expected, _inspect_openedge_dlc(str(dlc))[0])
+            self.assertEqual(("não detectada", None), _inspect_openedge_dlc(""))
+            self.assertEqual(("não detectada", None), _inspect_openedge_dlc(str(root / "absent")))
+
+    def test_version_read_is_bounded_and_read_failure_is_not_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            dlc = Path(temporary_directory)
+            (dlc / "version").write_bytes(b"OpenEdge Release 12.2.15\n" + b"x" * 100_000)
+            stream = MagicMock()
+            stream.__enter__.return_value = stream
+            stream.__exit__.return_value = False
+            stream.read.return_value = b"OpenEdge Release 12.2.15\n" + b"x" * 100_000
+            with patch.object(Path, "open", return_value=stream):
+                self.assertEqual("12.2.15", _inspect_openedge_dlc(str(dlc))[0])
+                stream.read.assert_called_once_with(4096)
+            with patch.object(Path, "open", side_effect=PermissionError("denied")):
+                self.assertEqual("não detectada", _inspect_openedge_dlc(str(dlc))[0])
+
+    def test_slow_dlc_lookup_does_not_block_ui_timer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            def slow_lookup(_path: str) -> tuple[str, str | None]:
+                time.sleep(0.45)
+                return "12.2.15", None
+            with patch("progress_decompiler.gui.main_window._inspect_openedge_dlc", side_effect=slow_lookup):
+                timer_fired = []
+                window.openedge_dlc_edit.setText(str(root))
+                self.assertFalse(window.analyze_button.isEnabled())
+                window._start_analysis()
+                self.assertIsNone(window._thread)
+                QTimer.singleShot(320, lambda: timer_fired.append(True))
+                QTest.qWait(330)
+                QApplication.processEvents()
+                self.assertTrue(timer_fired, "UI timer event did not run during background lookup")
+                started = time.monotonic()
+                QTest.qWait(40)
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 0.15)
+                self._wait_for(lambda: window.openedge_version_edit.text() == "12.2.15", 1000)
+                self.assertTrue(window.analyze_button.isEnabled())
+            window.close()
+
+    def test_stale_output_probe_result_is_discarded(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            window.output_edit.setText(str(root / "new-output"))
+            window.status_label.setText("Estado atual")
+            worker = object()
+            window._config_jobs["stale"] = ("output", str(root / "old-output"), 0, worker)
+            window._on_background_task_finished("stale", None, PermissionError("old path denied"))
+            self.assertEqual("Estado atual", window.status_label.text())
+            self.assertNotIn("old path denied", window.log_view.toPlainText())
+            window.close()
+
+    def test_dlc_old_a_to_b_to_a_result_does_not_clear_pending_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            window.openedge_executable_edit.clear()
+            with patch.object(window._config_pool, "start"):
+                for name in ("A", "B", "A"):
+                    window.openedge_dlc_edit.setText(str(root / name))
+                    window._dlc_timer.stop()
+                    window._start_dlc_detection()
+            jobs = [(token, task) for token, task in window._config_jobs.items() if task[0] == "dlc"]
+            old_token, (old_kind, old_value, _old_generation, old_worker) = jobs[0]
+            current_token, (_kind, _value, _generation, _worker) = jobs[2]
+            window._on_background_task_finished(old_token, ("old-A", str(root / "old-a.exe")), None)
+            self.assertTrue(window._dlc_detection_pending)
+            self.assertFalse(window.analyze_button.isEnabled())
+            self.assertNotEqual("old-A", window.openedge_version_edit.text())
+            window._on_background_task_finished(current_token, ("current-A", str(root / "a.exe")), None)
+            self.assertFalse(window._dlc_detection_pending)
+            self.assertTrue(window.analyze_button.isEnabled())
+            self.assertEqual("current-A", window.openedge_version_edit.text())
+            self.assertEqual("dlc", old_kind)
+            self.assertEqual(str(root / "A"), old_value)
+            window.close()
+
+    def test_dlc_old_b_result_after_current_a_does_not_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            with patch.object(window._config_pool, "start"):
+                for name in ("B", "A"):
+                    window.openedge_dlc_edit.setText(str(root / name))
+                    window._dlc_timer.stop()
+                    window._start_dlc_detection()
+            jobs = [(token, task) for token, task in window._config_jobs.items() if task[0] == "dlc"]
+            old_token = jobs[0][0]
+            current_token = jobs[1][0]
+            window._on_background_task_finished(current_token, ("current-A", str(root / "a.exe")), None)
+            window._on_background_task_finished(old_token, ("old-B", str(root / "b.exe")), None)
+            self.assertEqual("current-A", window.openedge_version_edit.text())
+            self.assertFalse(window._dlc_detection_pending)
+            window.close()
+
+    def test_undetected_version_persists_technical_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            config_path = root / "config.json"
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), config_path))
+            window.openedge_version_edit.setText("não detectada")
+            self.assertTrue(window._save_settings())
+            saved = AppConfig.from_dict(json.loads(config_path.read_text(encoding="utf-8")))
+            self.assertEqual("unknown", saved.openedge_version)
+            window.close()
+
+    def test_slow_output_probe_does_not_block_window_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            fired = []
+            def slow_probe(_directory: Path) -> None:
+                time.sleep(0.4)
+                raise PermissionError("denied")
+            started = time.monotonic()
+            with patch("progress_decompiler.gui.main_window.validate_output_directory", side_effect=slow_probe):
+                window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+                creation_time = time.monotonic() - started
+                QTimer.singleShot(30, lambda: fired.append(True))
+                QTest.qWait(60)
+                QApplication.processEvents()
+                self.assertLess(creation_time, 0.15)
+                self.assertTrue(fired)
+                self._wait_for(lambda: "denied" in window.status_label.text(), 1000)
             window.close()
 
     def test_worker_receives_complete_config_only(self) -> None:
@@ -117,6 +305,7 @@ class GuiSmokeTests(unittest.TestCase):
                     window.openedge_wrkdir_edit.setText(str(root / "work"))
                 window.line_ending_combo.setCurrentIndex(window.line_ending_combo.findData("lf"))
                 window._add_candidates([source])
+                self._wait_for(lambda: not window._dlc_detection_pending, 1500)
                 with patch("progress_decompiler.gui.main_window.InspectionWorker") as worker, patch(
                     "progress_decompiler.gui.main_window.QThread"
                 ):

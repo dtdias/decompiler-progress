@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QUrl, Qt
+from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, QTimer, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -31,12 +33,63 @@ from PySide6.QtWidgets import (
 
 from ..binary_diff import diff_r_code
 from ..config import AppConfig, ConfigLoadResult, load_config, save_config
-from ..inspection_service import collect_r_code_inputs
+from ..inspection_service import collect_r_code_inputs, validate_output_directory
 from ..models import InputCollection, InspectionProgress, InspectionResult
 from ..openedge import OpenEdgeConfig
 from ..report import write_json_report
 from .input_model import InputListModel
 from .workers import InspectionWorker
+
+
+class _BackgroundCheckSignals(QObject):
+    finished = Signal(str, object, object)
+
+
+class _BackgroundCheckWorker(QRunnable):
+    def __init__(self, token: str, function) -> None:
+        super().__init__()
+        self.token = token
+        self.function = function
+        self.signals = _BackgroundCheckSignals()
+
+    def run(self) -> None:
+        try:
+            self.signals.finished.emit(self.token, self.function(), None)
+        except Exception as error:
+            self.signals.finished.emit(self.token, None, error)
+
+
+def _inspect_openedge_dlc(dlc_text: str) -> tuple[str, str | None]:
+    """Inspect version and executable off the UI thread; bound version-file reads."""
+    dlc_text = dlc_text.strip()
+    if not dlc_text:
+        return "não detectada", None
+    dlc = Path(dlc_text).expanduser()
+    try:
+        if not dlc.is_dir():
+            return "não detectada", None
+        candidates = (dlc / "bin" / "_progres.exe", dlc / "bin" / "progres.exe", dlc / "bin" / "_progres")
+        executable = next((candidate for candidate in candidates if candidate.is_file()), None)
+        version = "não detectada"
+        for name in ("version", "VERSION", "version.txt"):
+            version_file = dlc / name
+            try:
+                with version_file.open("rb") as stream:
+                    raw = stream.read(4096)
+            except FileNotFoundError:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            match = re.search(
+                r"^(?:OpenEdge Release|Progress .*? Release)\s+(\d+\.\d+(?:\.\d+)*)\b",
+                text,
+                re.MULTILINE,
+            )
+            if match:
+                version = match.group(1)
+            break
+        return version, str(executable) if executable is not None else None
+    except OSError:
+        return "não detectada", None
 
 
 class MainWindow(QMainWindow):
@@ -54,9 +107,23 @@ class MainWindow(QMainWindow):
         self._thread: QThread | None = None
         self._worker: InspectionWorker | None = None
         self._results: dict[Path, InspectionResult] = {}
+        self._dlc_detection_pending = False
+        self._config_generations = {"dlc": 0, "output": 0}
+        self._config_pool = QThreadPool(self)
+        self._config_jobs: dict[str, tuple[str, str, int, _BackgroundCheckWorker]] = {}
         self._build_ui()
+        self._dlc_timer = QTimer(self)
+        self._dlc_timer.setSingleShot(True)
+        self._dlc_timer.setInterval(300)
+        self._dlc_timer.timeout.connect(self._start_dlc_detection)
         for diagnostic in self._config_result.diagnostics:
             self._log(f"Configuração: {diagnostic}")
+        self._queue_background_task(
+            "output", str(self._settings.output_directory),
+            lambda: validate_output_directory(self._settings.output_directory),
+        )
+        if self.openedge_dlc_edit.text().strip():
+            self._schedule_dlc_detection(self.openedge_dlc_edit.text())
 
     def _build_ui(self) -> None:
         root = QWidget(self)
@@ -92,18 +159,42 @@ class MainWindow(QMainWindow):
 
         settings = QFormLayout()
         self.output_edit = QLineEdit(str(self._settings.output_directory))
+        self.output_browse_button = QPushButton("Procurar…")
+        self.output_browse_button.setToolTip("Escolher pasta de saída.")
+        self.output_browse_button.clicked.connect(self._browse_output)
+        output_row = QWidget()
+        output_layout = QHBoxLayout(output_row)
+        output_layout.setContentsMargins(0, 0, 0, 0)
+        output_layout.addWidget(self.output_edit)
+        output_layout.addWidget(self.output_browse_button)
         self.recursive_check = QCheckBox("Incluir subpastas")
         self.recursive_check.setChecked(self._settings.recursive_scan)
         self.profile_edit = QLineEdit(self._settings.rcode_profile)
         self.openedge_executable_edit = QLineEdit(
             str(self._settings.openedge_executable) if self._settings.openedge_executable is not None else ""
         )
+        self.executable_browse_button = QPushButton("Procurar…")
+        self.executable_browse_button.setToolTip("Escolher executável OpenEdge.")
+        self.executable_browse_button.clicked.connect(self._browse_executable)
         self.openedge_dlc_edit = QLineEdit(str(self._settings.openedge_dlc or ""))
+        self.dlc_browse_button = QPushButton("Procurar…")
+        self.dlc_browse_button.setToolTip("Escolher pasta DLC.")
+        self.dlc_browse_button.clicked.connect(self._browse_dlc)
         self.openedge_wrkdir_edit = QLineEdit(str(self._settings.openedge_wrkdir or ""))
-        self.openedge_version_edit = QLineEdit(self._settings.openedge_version)
+        self.wrkdir_browse_button = QPushButton("Procurar…")
+        self.wrkdir_browse_button.setToolTip("Escolher pasta de trabalho.")
+        self.wrkdir_browse_button.clicked.connect(self._browse_wrkdir)
+        initial_version = self._settings.openedge_version
+        self.openedge_version_edit = QLineEdit("não detectada" if initial_version == "unknown" else initial_version)
+        self.openedge_version_edit.setReadOnly(True)
+        self.openedge_executable_edit.setToolTip("Executável do OpenEdge.")
+        self.openedge_dlc_edit.setToolTip("Pasta de instalação DLC; detecta versão e executável.")
+        self.openedge_wrkdir_edit.setToolTip("Pasta de trabalho temporária.")
+        self.openedge_version_edit.setToolTip("Versão identificada automaticamente pelo DLC.")
         self.line_ending_combo = QComboBox()
-        self.line_ending_combo.addItem("CRLF", "crlf")
-        self.line_ending_combo.addItem("LF", "lf")
+        self.line_ending_combo.addItem("Windows (CRLF)", "crlf")
+        self.line_ending_combo.addItem("Unix/Linux (LF)", "lf")
+        self.line_ending_combo.setToolTip("Quebra de linha usada no .p gerado.")
         self.line_ending_combo.setCurrentIndex(self.line_ending_combo.findData(self._settings.line_ending))
         self.conflict_combo = QComboBox()
         self.conflict_combo.addItem("Recusar sobrescrita", "fail")
@@ -111,15 +202,31 @@ class MainWindow(QMainWindow):
         conflict_index = self.conflict_combo.findData(self._settings.conflict_policy)
         if conflict_index >= 0:
             self.conflict_combo.setCurrentIndex(conflict_index)
-        settings.addRow("Saída", self.output_edit)
+        settings.addRow("Saída", output_row)
         settings.addRow("Recursão", self.recursive_check)
-        settings.addRow("Perfil R-code", self.profile_edit)
         settings.addRow("Conflitos", self.conflict_combo)
-        settings.addRow("Fim de linha", self.line_ending_combo)
-        settings.addRow("Executável OpenEdge (opcional)", self.openedge_executable_edit)
-        settings.addRow("DLC OpenEdge (opcional)", self.openedge_dlc_edit)
-        settings.addRow("WRKDIR OpenEdge (opcional)", self.openedge_wrkdir_edit)
+        settings.addRow("Quebra de linha do .p gerado", self.line_ending_combo)
+        executable_row = QWidget()
+        executable_layout = QHBoxLayout(executable_row)
+        executable_layout.setContentsMargins(0, 0, 0, 0)
+        executable_layout.addWidget(self.openedge_executable_edit)
+        executable_layout.addWidget(self.executable_browse_button)
+        dlc_row = QWidget()
+        dlc_layout = QHBoxLayout(dlc_row)
+        dlc_layout.setContentsMargins(0, 0, 0, 0)
+        dlc_layout.addWidget(self.openedge_dlc_edit)
+        dlc_layout.addWidget(self.dlc_browse_button)
+        wrkdir_row = QWidget()
+        wrkdir_layout = QHBoxLayout(wrkdir_row)
+        wrkdir_layout.setContentsMargins(0, 0, 0, 0)
+        wrkdir_layout.addWidget(self.openedge_wrkdir_edit)
+        wrkdir_layout.addWidget(self.wrkdir_browse_button)
+        settings.addRow("Executável OpenEdge (opcional)", executable_row)
+        settings.addRow("Caminho Progress", dlc_row)
+        settings.addRow("WRKDIR (opcional)", wrkdir_row)
         settings.addRow("Versão OpenEdge", self.openedge_version_edit)
+        for widget, tip in ((self.output_edit, "Pasta para relatórios e fontes geradas."), (self.recursive_check, "Incluir arquivos .r das subpastas."), (self.conflict_combo, "Define ação quando arquivo de saída já existe."), (self.openedge_executable_edit, "Executável OpenEdge usado na validação opcional."), (self.openedge_dlc_edit, "Diretório DLC da instalação OpenEdge."), (self.openedge_wrkdir_edit, "Diretório de trabalho exigido pelo OpenEdge."), (self.openedge_version_edit, "Versão detectada no arquivo DLC/version.")):
+            widget.setToolTip(tip)
         layout.addLayout(settings)
 
         actions = QHBoxLayout()
@@ -171,6 +278,8 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self._clear_inputs)
         self.help_button.clicked.connect(self._show_help)
         self.analyze_button.clicked.connect(self._start_analysis)
+        self.openedge_dlc_edit.textChanged.connect(self._schedule_dlc_detection)
+        self.output_edit.textChanged.connect(self._invalidate_output_probe)
         self.cancel_button.clicked.connect(self._cancel_analysis)
         self.open_output_button.clicked.connect(self._open_output)
         self.export_button.clicked.connect(self._export_report)
@@ -181,6 +290,88 @@ class MainWindow(QMainWindow):
         view.setReadOnly(True)
         view.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 12px;")
         return view
+
+    def _browse_output(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Selecionar pasta de saída", self.output_edit.text())
+        if path:
+            self.output_edit.setText(path)
+
+    def _browse_executable(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Selecionar executável OpenEdge", self.openedge_executable_edit.text(), "Executável (*.exe)")
+        if path:
+            self.openedge_executable_edit.setText(path)
+
+    def _browse_dlc(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Selecionar DLC OpenEdge", self.openedge_dlc_edit.text())
+        if path:
+            self.openedge_dlc_edit.setText(path)
+
+    def _browse_wrkdir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Selecionar pasta de trabalho", self.openedge_wrkdir_edit.text())
+        if path:
+            self.openedge_wrkdir_edit.setText(path)
+
+    def _queue_background_task(self, kind: str, value: str, function, *, generation: int | None = None) -> None:
+        if generation is None:
+            generation = self._config_generations[kind]
+        token = uuid.uuid4().hex
+        worker = _BackgroundCheckWorker(token, function)
+        worker.signals.finished.connect(self._on_background_task_finished)
+        self._config_jobs[token] = (kind, value, generation, worker)
+        self._config_pool.start(worker)
+
+    def _schedule_dlc_detection(self, value: str) -> None:
+        self._config_generations["dlc"] += 1
+        self._dlc_detection_pending = bool(value.strip())
+        self.openedge_version_edit.setText("detectando…" if self._dlc_detection_pending else "não detectada")
+        self._refresh_analyze_button()
+        if not value.strip():
+            self._dlc_timer.stop()
+            return
+        self._dlc_timer.start()
+
+    def _start_dlc_detection(self) -> None:
+        value = self.openedge_dlc_edit.text().strip()
+        generation = self._config_generations["dlc"]
+        if not value:
+            self.openedge_version_edit.setText("não detectada")
+            return
+        self._queue_background_task(
+            "dlc", value, lambda: _inspect_openedge_dlc(value), generation=generation
+        )
+
+    def _invalidate_output_probe(self, _value: str) -> None:
+        self._config_generations["output"] += 1
+
+    @Slot(str, object, object)
+    def _on_background_task_finished(self, token: str, result: object, error: object) -> None:
+        task = self._config_jobs.pop(token, None)
+        if task is None:
+            return
+        kind, value, generation, _worker = task
+        if kind == "output":
+            if generation != self._config_generations["output"] or value != self.output_edit.text().strip():
+                return
+            if error is not None:
+                message = str(error)
+                self._log(message)
+                self.status_label.setText(message)
+            return
+        if (
+            kind != "dlc"
+            or generation != self._config_generations["dlc"]
+            or value != self.openedge_dlc_edit.text().strip()
+        ):
+            return
+        self._dlc_detection_pending = False
+        self._refresh_analyze_button()
+        if error is not None or not isinstance(result, tuple):
+            self.openedge_version_edit.setText("não detectada")
+            return
+        version, executable = result
+        self.openedge_version_edit.setText(str(version))
+        if executable and not self.openedge_executable_edit.text().strip():
+            self.openedge_executable_edit.setText(executable)
 
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Adicionar R-code", "", "R-code (*.r *.R)")
@@ -215,6 +406,9 @@ class MainWindow(QMainWindow):
 
     def _start_analysis(self) -> None:
         if self._thread is not None:
+            return
+        if self._dlc_detection_pending or self._dlc_timer.isActive():
+            self.status_label.setText("Aguarde a detecção da instalação OpenEdge.")
             return
         paths = self._model.paths()
         if not paths:
@@ -326,10 +520,15 @@ class MainWindow(QMainWindow):
             self.add_folder_button,
             self.remove_button,
             self.clear_button,
-            self.analyze_button,
         ):
             widget.setEnabled(not running)
+        self._refresh_analyze_button(running=running)
         self.cancel_button.setEnabled(running)
+
+    def _refresh_analyze_button(self, *, running: bool | None = None) -> None:
+        if running is None:
+            running = self._thread is not None
+        self.analyze_button.setEnabled(not running and not self._dlc_detection_pending)
 
     def _show_selected_details(self, *_args) -> None:
         selected_indexes = self.input_table.selectionModel().selectedRows()
@@ -394,7 +593,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Sobre — Progress R Inspector",
-            "Progress R Inspector v0.2.0\n\n"
+            "Progress R Inspector v0.2.1\n\n"
             "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
             "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
             "• Privacidade: O produto final não inclui nem exige corpus de referência interno.\n"
@@ -560,7 +759,11 @@ class MainWindow(QMainWindow):
             ),
             openedge_dlc=Path(self.openedge_dlc_edit.text().strip()) if self.openedge_dlc_edit.text().strip() else None,
             openedge_wrkdir=Path(self.openedge_wrkdir_edit.text().strip()) if self.openedge_wrkdir_edit.text().strip() else None,
-            openedge_version=self.openedge_version_edit.text().strip() or "unknown",
+            openedge_version=(
+                self.openedge_version_edit.text().strip()
+                if self.openedge_version_edit.text().strip() not in {"", "não detectada", "detectando…"}
+                else "unknown"
+            ),
         )
 
     def _save_settings(self) -> bool:
