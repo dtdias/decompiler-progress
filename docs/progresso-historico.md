@@ -1,5 +1,22 @@
 # Progresso — histórico de sessões
 
+## 2026-11-26 — stage/33-oracle-extractor — Etapa 33: extrator de oráculo com diretivas de pré-processador
+
+- Diagnóstico (`function_gate.py`, versão anterior à Etapa 33): o cabeçalho `PROCEDURE` era reconhecido por `header.fullmatch(command)` sobre o texto desde o último terminador; `&ENDIF` ou `&ANALYZE-*` antes do cabeçalho deixavam o comando sem casar. Corpus (173 fontes `.p/.w`, linhas que começam com `&`): 82 arquivos com `&IF`/`&ENDIF`, 81 com `&SCOPED-DEFINE`, 80 com `&GLOBAL-DEFINE`, 8 com `&ANALYZE-SUSPEND` e 7 com `&ANALYZE-RESUME`. Entre as 293 procedures decodificadas `no-oracle` do gate v12: 144 (72 `pi-trata-state` + 72 chamadores) falhavam por esse motivo ou por dependência sem oráculo; 136 sem par `.p/.w`; 7 sem definição no fonte; 6 com diretiva inline.
+- Regra: diretivas de linha (primeiro token `&`) são removidas da máscara de código antes de procurar cabeçalho e corpo. Fora do corpo, aceita qualquer diretiva e recusa cabeçalho sob `&IF` aberto ou com `&ENDIF` sem `&IF`. Dentro do corpo, aceita só `&ANALYZE-*`. Diretiva não-linha (`&IF` no meio de comando) recusa o arquivo.
+- Motivos explícitos: `preprocessor-conditional-in-body`, `definition-inside-conditional`, `unbalanced-conditional`, `inline-preprocessor-directive`, `nested-routine-header`, `no-definition`, `ambiguous-definitions`, `ambiguous-terminator`, `unbalanced-end`, `unterminated-body`.
+- Testes: `tests/test_oracle_preprocessor.py` (19 casos: aceitação e recusa de cada forma pedida, FUNCTION igual, `&ELSE` solto). Suíte padrão `Ran 674 tests`, `OK (skipped=20)`; opt-in `Ran 674 tests`, `OK (skipped=1)`.
+- Após o gate: `&ELSE`/`&ELSEIF` sem `&IF` aberto passou a recusar (`unbalanced-conditional`). Reextração completa: 1722 idênticos, 72 novos, 0 alterados (`extract-compare-p2.txt`); o gate não foi refeito porque o texto extraído não mudou.
+- Composição dos 2342 SAME: 1440 (144 unidades × 10) vêm de `pi-trata-state` (CASE vazio, no-op) e chamadores `state-changed`. Mensagens do OpenEdge não são comparadas.
+- Driver do baseline `gate-product-v12` (902 SAME): não há driver no repo nem script de registro; o `gate-product-v12.raw.log` só tem 3 linhas-resumo. Limite declarado; o baseline foi usado pelo `gate-summary.json` e pela regra `E0B0C341…`, idêntica à do gate novo.
+- Não-regressão: 1794 pares (arquivo, rotina) com SHA-256 do texto extraído antes/depois: 1722 idênticos, 72 novos (todos `pi-trata-state`), 0 perdidos, 0 alterados. Evidência: `extract-compare-final.txt`.
+- Gate corpus `gate-product-v12-x33` (CLI do produto, decoder v12): 2342 SAME (era 902), 0 DIFF, 158 compiladas. Holdout (split da Etapa 29): 728 SAME (era 288), 0 DIFF. Unidades `no-oracle` → `same`: 144 (derivação 100, holdout 44).
+- Runner s33 da Etapa 32 vs gate do produto: 47 de 72 `pi-trata-state` batem. As outras 25 têm fonte só em compartilhamento de rede (PROPATH), fora de `referencias/`; o produto as marca `unmatched`. O produto valida 26 `pi-trata-state` a mais que o runner.
+- Risco aberto: 8 `.r` (16 unidades) validados contra `referencias/*.w` cujo SHA-256 difere da fonte de rede casada por índice `exato` (`oracle-sha-network-vs-referencias.txt`). Pareamento do produto não mudou.
+- Pré-processador OpenEdge (`COMPILE ... PREPROCESS`) avaliado por leitura e não adotado; ver PROGRESSO §3.
+- Decoder v12 e regra congelada `expr-32/decode-rule-v12.py` inalterados.
+- Evidências: `C:\Users\daniel_trajano\Documents\progress-r-evidence\stage33-oracle-extractor\`.
+
 ## 2026-11-26 — stage/32-entry-case — Etapa 32: decoder v12 (ENTRY/3, CASE sem WHEN)
 
 - Layout derivado de compilação controlada OpenEdge 12.2 (temp isolado; `stage32-entry-case/synth/s32synth.r`, 25 procedures; sonda de ENTRY/2 e /3, CASE com WHEN único/múltiplo, `OR WHEN`, OTHERWISE, DO em WHEN, CASE aninhado, CASE vazio/só OTHERWISE).
