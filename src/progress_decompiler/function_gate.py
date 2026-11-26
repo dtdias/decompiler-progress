@@ -50,19 +50,84 @@ def parameter_vectors(types: list[str]) -> list[tuple[str, ...]]:
     return result
 
 
+# Preprocessor (&-prefixed) lines. Only lines whose first token is & are directives;
+# AppBuilder section markers are metadata and may sit inside or around a routine. Any other
+# directive is either a conditional (&IF/&ELSE/&ENDIF) or a define; neither is decidable here.
+_DIRECTIVE_LINE = re.compile(r"(?im)^([ \t]*)&([A-Za-z][A-Za-z0-9_-]*)[^\n]*")
+_INLINE_DIRECTIVE = re.compile(r"(?i)(?<![{\w])&(?:IF|THEN|ELSE|ELSEIF|ENDIF|SCOPED-DEFINE|GLOBAL-DEFINE|UNDEFINE)(?![\w-])")
+_SECTION_DIRECTIVES = frozenset({"ANALYZE-SUSPEND", "ANALYZE-RESUME"})
+
+
+def _directives(mask: str) -> list[tuple[int, int, str]]:
+    """(start, end, KEYWORD) for each line-start &directive in a code mask."""
+    return [(m.start(), m.end(), m.group(2).upper()) for m in _DIRECTIVE_LINE.finditer(mask)]
+
+
+def _blank_directives(mask: str, directives: list[tuple[int, int, str]]) -> str:
+    """Replace directive lines with spaces, keeping every offset and newline."""
+    pieces, position = [], 0
+    for start, end, _ in directives:
+        pieces.append(mask[position:start])
+        pieces.append(" " * (end - start))
+        position = end
+    pieces.append(mask[position:])
+    return "".join(pieces)
+
+
+def _conditional_depth(directives: list[tuple[int, int, str]], position: int) -> int | None:
+    """Open &IF count before position; None when an &ENDIF or &ELSE has no matching &IF (unbalanced)."""
+    depth = 0
+    for start, _, keyword in directives:
+        if start >= position:
+            break
+        if keyword == "IF":
+            depth += 1
+        elif keyword in ("ELSE", "ELSEIF") and depth == 0:
+            return None
+        elif keyword == "ENDIF":
+            depth -= 1
+            if depth < 0:
+                return None
+    return depth
+
+
+def _has_refused_directive(directives: list[tuple[int, int, str]], start: int, end: int) -> bool:
+    return any(keyword not in _SECTION_DIRECTIVES for position, _, keyword in directives if start <= position < end)
+
+
 def extract_oracle_function(source: str, name: str) -> str | None:
-    if not IDENTIFIER.fullmatch(name):
-        return None
-    pattern = rf"\bFUNCTION\s+{re.escape(name)}\s+RETURNS(?:(?!FORWARD)[^.])*?:.*?END\s+FUNCTION\s*\."
-    matches = list(re.finditer(pattern, source, re.I | re.S))
-    return matches[0].group(0) if len(matches) == 1 else None
+    return oracle_extraction(source, name, "FUNCTION")[0]
 
 
 def extract_oracle_procedure(source: str, name: str) -> str | None:
-    if not IDENTIFIER.fullmatch(name):
-        return None
+    return oracle_extraction(source, name, "PROCEDURE")[0]
 
-    mask = _code_mask(source)
+
+def oracle_extraction(source: str, name: str, kind: str) -> tuple[str | None, str]:
+    """Return (definition, "ok") or (None, refusal reason). Never chooses a preprocessor branch."""
+    if not IDENTIFIER.fullmatch(name):
+        return None, "invalid-name"
+    raw_mask = _code_mask(source)
+    directives = _directives(raw_mask)
+    # Inline (non-line-start) conditionals or defines cannot be located safely: refuse the file.
+    if _INLINE_DIRECTIVE.search(_blank_directives(raw_mask, directives)):
+        return None, "inline-preprocessor-directive"
+    if kind == "FUNCTION":
+        pattern = rf"\bFUNCTION\s+{re.escape(name)}\s+RETURNS(?:(?!FORWARD)[^.])*?:.*?END\s+FUNCTION\s*\."
+        matches = list(re.finditer(pattern, source, re.I | re.S))
+        if not matches:
+            return None, "no-definition"
+        if len(matches) > 1:
+            return None, "ambiguous-definitions"
+        start, end = matches[0].span()
+        depth_before = _conditional_depth(directives, start)
+        if depth_before != 0:
+            return None, "unbalanced-conditional" if depth_before is None else "definition-inside-conditional"
+        if _has_refused_directive(directives, start, end):
+            return None, "preprocessor-conditional-in-body"
+        return matches[0].group(0), "ok"
+
+    mask = _blank_directives(raw_mask, directives)
     terminators = re.compile(r"([.:])(?=\s|$)")
     header = re.compile(r"(?i)PROCEDURE\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+PRIVATE)?")
     declarations: list[tuple[int, int, str]] = []
@@ -86,40 +151,52 @@ def extract_oracle_procedure(source: str, name: str) -> str | None:
     for start, body_start, procedure_name in declarations:
         if procedure_name.casefold() != name.casefold():
             continue
+        # A header under an open or unbalanced &IF may not exist in every build.
+        depth_before = _conditional_depth(directives, start)
+        if depth_before != 0:
+            return None, "unbalanced-conditional" if depth_before is None else "definition-inside-conditional"
         depth = 1
         command_start = body_start
         end = None
+        reason = "unterminated-body"
         for terminator in terminators.finditer(mask, body_start):
             command = mask[command_start:terminator.start()].strip()
             marker = terminator.group(1)
             if routine_command.match(command):
-                return None
+                return None, "nested-routine-header"
             if marker == ":":
                 if not command:
-                    return None
+                    return None, "ambiguous-terminator"
                 if re.fullmatch(r"[\w-]+", command) and not block_word.search(command):
                     command_start = terminator.end()
                     continue
                 if block_word.search(command):
                     depth += 1
                 else:
-                    return None
+                    return None, "ambiguous-terminator"
             else:
                 ending = end_command.fullmatch(command)
                 if ending:
                     depth -= 1
                     if depth < 0:
-                        return None
+                        return None, "unbalanced-end"
                     if depth == 0:
                         if ending.group(1) and ending.group(1).casefold() == "case":
-                            return None
+                            return None, "unbalanced-end"
                         end = terminator.end()
                         break
             command_start = terminator.end()
         if end is None:
-            return None
+            return None, reason
+        # Conditionals or defines inside the body would make the copied text depend on the preprocessor.
+        if _has_refused_directive(directives, start, end):
+            return None, "preprocessor-conditional-in-body"
         matches.append(source[start:end])
-    return matches[0] if len(matches) == 1 else None
+    if not matches:
+        return None, "no-definition"
+    if len(matches) > 1:
+        return None, "ambiguous-definitions"
+    return matches[0], "ok"
 
 
 def _code_mask(source: str) -> str:
