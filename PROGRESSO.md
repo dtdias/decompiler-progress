@@ -6,6 +6,23 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 1. Estado atual
 
+- Etapa 29 (`stage/29-code-base`, Fase 1, sem commit): decoder v11 = v10 + tipos
+  `HANDLE` (código 10) e `COM-HANDLE` (código 14). Código 10 é **equivalente**, não
+  idêntico: HANDLE e WIDGET-HANDLE são byte-idênticos no R-code (compilação controlada
+  OpenEdge 12.2), então a reconstrução emite `HANDLE` e marca `status: equivalent` em
+  `type_provenance`. Código 14 é único na compilação controlada (`unique-controlled`).
+  Demais códigos (7, 8, 11, 13, 34, 39, 40, 41) seguem recusados com motivo nomeando
+  o código; parâmetro de tipo desconhecido recusa antes do scan de base
+  (`unsupported data type N in parameter M`). Operandos handle em expressões são
+  recusados (sem comparação, atributos ou VALID-HANDLE). `INITIAL ?` é o default de
+  handle (omitido); valor inicial não-`?` é recusado. Regra congelada
+  `expr-29/decode-rule-v11.py`, SHA-256 `42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2`.
+  Procedures decodificadas: 28 → 166 (derivação 24 → 122; holdout 4 → 44). Funções: 20,
+  sem mudança. Gate corpus `gate-product-v11`: 882 SAME, 0 DIFF; 156 compilações
+  `compiled`. Gate holdout-29 (43 unidades afetadas): 0 SAME, 0 DIFF. **Limite
+  principal:** das 138 procedures novas, nenhuma tem comparação comportamental (65
+  `no-oracle`, 73 `dependency-not-decoded`); a validação é só de compilação. Reconstrutor
+  parcial; não é decompilador geral.
 - Etapa 27: release 0.2.0 publicada.
 - Etapa 28 (`stage/28-gui-usability`): release 0.2.1 publicada em 2026-11-26; PR #93 `dc38a783`, promoção PR #94 `97489157`, tag anotada `v0.2.1`. Supervisor `APROVADO COM RESSALVAS`; supervisor não reexecutou suíte/build/Sandbox rodada 3. Builder: `Ran 628 tests in 163.273s`; `OK (skipped=10)`. Compileall, diff-check, build 0.2.1, self-test e Sandbox passaram. CLI `C:\`: exit 2 esperado por falta de permissão, diagnóstico claro, nenhum arquivo; CLI temp exit 0. Produto permanece inspetor estrutural/reconstrutor parcial, não decompilador geral. Evidências e hashes em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.2.1\`.
 
@@ -327,6 +344,15 @@ Escopo e critérios oficiais: PRD.md e AGENTS.md.
 
 ## 3. Provas restritas e o que ainda NÃO está provado
 
+- [ ] Etapa 29 (v11): HANDLE/WIDGET-HANDLE não são distinguíveis no R-code; render
+      `HANDLE` é equivalência, não identidade (justificativa: compilação controlada
+      OpenEdge 12.2, `hctrl.r`). Limite de produto: a palavra-chave original
+      (`HANDLE` ou `WIDGET-HANDLE`) não é recuperável do `.r`; o `.p` traz aviso
+      `TYPE provenance` e o relatório `procedure_type_provenance`. PRD §13 risco 2.
+      Vetores de gate para handle são só `?`; nenhum handle válido é gerado.
+      Procedures handle decodificadas não têm comparação comportamental (ver §1).
+      Operações sobre handles (atributos, métodos, VALID-HANDLE, comparação) seguem
+      recusadas por motivo de opcode.
 - [x] No subconjunto testado de OpenEdge 12.2 normal: limites e formato dos
       registros de instrução, decoder por perfil, representação intermediária
       mínima, emissão `.p` a partir do `.r` e recompilação com comportamento
