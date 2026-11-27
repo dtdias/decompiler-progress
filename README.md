@@ -78,7 +78,7 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder **v12** (OpenEdge 12.2, perfil normal; v12 acrescenta `ENTRY` com delimitador e statement `CASE` sem `WHEN`; v11 acrescentou parâmetros e variáveis `HANDLE`/`COM-HANDLE`, com `HANDLE` marcado como equivalente a `WIDGET-HANDLE`). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
+Decoder **v13** (OpenEdge 12.2, perfil normal; v13 reconhece referências de atributo `SESSION:ATRIBUTO` e `handle:ATRIBUTO` para ids verificados por compilação, sem procedure nova no corpus; v12 acrescenta `ENTRY` com delimitador e statement `CASE` sem `WHEN`; v11 acrescentou parâmetros e variáveis `HANDLE`/`COM-HANDLE`, com `HANDLE` marcado como equivalente a `WIDGET-HANDLE`). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
 
 **Suportado:**
 
@@ -207,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão: 674 testes; `OK (skipped=20)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 674 testes em 327.337s; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão: 689 testes; `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 689 testes em 347.347s; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -230,7 +230,8 @@ Suíte padrão: 674 testes; `OK (skipped=20)`, sem `PROGRESS_R_EVIDENCE_GATE` ne
 
 - Decoder v11: parâmetros e variáveis `HANDLE` (código 10) e `COM-HANDLE` (código 14) são reconstruídos como declaração e atribuição; tipos desconhecidos são recusados com o código nomeado.
 - Decoder v12: `ENTRY(n, lista, delimitador)` e `CASE` sem `WHEN` (vazio ou só `OTHERWISE`) são reconstruídos; demais formas continuam recusadas com motivo. Evidência comportamental de `CASE`: só `CASE` vazio (`pi-trata-state`). `CASE` com `WHEN`/`OTHERWISE` tem só cobertura sintética de renderização (compilação controlada, sem gate comportamental).
-- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12). Gate corpus v12: 902 SAME com o extrator da Etapa 32; 2342 SAME, 0 DIFF com o extrator da Etapa 33 (mesmo decoder v12).
+- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13). Gate corpus v12: 902 SAME com o extrator da Etapa 32; 2342 SAME, 0 DIFF com o extrator da Etapa 33 (mesmo decoder v12). Gate corpus v13 (Etapa 34): 2342 SAME, 0 DIFF, sem procedure nova.
+- Decoder v13: referências de atributo (`SESSION:DISPLAY-TYPE`, `handle:SCREEN-VALUE`, ...) decodificam só para ids compilados; handle como resultado e objetos estáticos continuam recusados com motivo nomeado. Não aumentou o número de procedures decodificadas: o próximo bloqueio nessas procedures é `VALID-HANDLE` (opcode `0xC4/1`).
 - 138 procedures novas são só compiladas (sem comparação comportamental): 65 sem oráculo, 73 dependem de `pi-trata-state`, não decodificada.
 - Aviso: `HANDLE` é equivalente a `WIDGET-HANDLE` (indistinguíveis no R-code); o `.p` marca `TYPE provenance` e `BEHAVIOUR` (apenas compilação); o relatório traz `procedure_type_provenance`.
 - Testado apenas em Windows 11 (Sandbox, build 26100); outras versões não verificadas. Binários não assinados; sem CI limpa. Gate funcional geral não atingido.
