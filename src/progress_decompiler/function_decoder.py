@@ -1,4 +1,4 @@
-"""Porte da regra congelada v12 (v11 + ENTRY com 3 argumentos + CASE sem WHEN) com checagens de limite para OpenEdge 12.2.
+"""Porte da regra congelada v13 (v12 + referencia de atributo 0x9D com objeto SESSION ou variavel-handle) com checagens de limite para OpenEdge 12.2.
 
 v10 original SHA-256: 8B2C605BEB9ED35A5868B34F334136EAC8B6F0F70B83B8D18B26B974182B3421.
 v11 SHA-256: 42F6CA1E8D875E3909C399DD999F7A70747B2B51EA193A48749A5C59A986CEB2.
@@ -8,11 +8,17 @@ default for handles (non-unknown initial values refused).
 v12 changes: ENTRY(n, list, delim) = opcode 0x54 with arity 3 (children in source order, delimiter must be
 CHARACTER); CASE whose record has no WHEN entries (first == 0): empty CASE or OTHERWISE-only, with the word at
 record+0x24 equal to zero (non-zero exit pointer refused).
+v13 changes: expression opcode 0x9D arity 2 (32-byte node) = attribute reference OBJECT:ATTRIBUTE. Layout
+(stage 34 controlled OpenEdge 12.2 compiles): sub-record A at +16 (attribute id u16 at +18, tag byte +20 == 0x08);
+sub-record B at +24 (u16 object word, flag u16 at +30): SESSION = word 20 with flag 0x7D; handle variable =
+word is a pool offset to a reference node (type 10, arity 1, opcode 0x22) with flag 0x7F. Rendered only for
+attribute ids present in ATTR_TABLE (compile-verified names); other ids, objects, and handle-valued results refused
+with named reasons. Arity 3 and other layouts keep the v12 refusal.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v12"
-RULE_SHA256 = "E0B0C3419300B566EEB4CDE3F138FABF58BD3CFB3ED70F83B874C16742DC23ED"
+RULE_ID = "function-decoder-v13"
+RULE_SHA256 = "0F5C337BA4BE4A63001EC92B650A5DF7587C02F6A7B0EB236C73A8C206E68A29"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
@@ -27,6 +33,31 @@ NARY2 = {0x7a: "TRIM", 0x54: "ENTRY", 0x53: "LOOKUP", 0x55: "FILL", 0x7c: "R-IND
 # v12: ENTRY also accepts arity 3 (explicit delimiter). Other NARY2 opcodes keep arity 2 only.
 NARY2_ARITY = {0x54: (2, 3)}
 REVERSED_ARGS = {0xa6}  # REPLACE children are stored in reverse argument order (observed expr-17/expr-17b)
+# v13: attribute reference (opcode 0x9D). Keys: (object kind, attribute id) -> (name, result type code).
+# Ids and names come only from controlled OpenEdge 12.2 compiles (expr-34 synthetic evidence). WIDTH-CHARS
+# (compiled as type 4) is deliberately absent: its declared type is not verified by this evidence.
+ATTR_REF_OPCODE = 0x9D
+ATTR_OBJECT_SESSION_WORD = 20
+ATTR_OBJECT_SESSION_FLAG = 0x7D
+ATTR_OBJECT_VAR_FLAG = 0x7F
+ATTR_TABLE = {
+    ("SESSION", 0x47A4): ("DISPLAY-TYPE", 1),
+    ("SESSION", 0x07C8): ("TEMP-DIRECTORY", 1),
+    ("SESSION", 0x0799): ("PARAMETER", 1),
+    ("SESSION", 0x07CC): ("CPINTERNAL", 1),
+    ("SESSION", 0x0BF4): ("NUMERIC-DECIMAL-POINT", 1),
+    ("SESSION", 0x07CA): ("DATE-FORMAT", 1),
+    ("SESSION", 0x07A7): ("BATCH-MODE", 3),
+    ("SESSION", 0x07C2): ("DATA-ENTRY-RETURN", 3),
+    ("VAR", 0x4202): ("SCREEN-VALUE", 1),
+    ("VAR", 0x4782): ("LABEL", 1),
+    ("VAR", 0x028A): ("NAME", 1),
+    ("VAR", 0x0005): ("TYPE", 1),
+    ("VAR", 0x0003): ("SENSITIVE", 3),
+    ("VAR", 0x408C): ("FIRST-CHILD", 10),
+    ("VAR", 0x4089): ("NEXT-SIBLING", 10),
+    ("VAR", 0x01BD): ("FRAME", 10),
+}
 
 
 def tname(t):
@@ -157,6 +188,8 @@ class RCode:
             result = 1
         elif op == 0xC3 and arity == 0:
             result = 1
+        elif op == ATTR_REF_OPCODE and arity == 2:
+            result = self.u8(o)
         else:
             if op in BIN or op in UNARY or op in NARY or op in NARY2 or op in (0x13, 0x05):
                 children = [o + self.u16(o + 8 + 2 * j) for j in range(arity)]
@@ -334,6 +367,7 @@ class RCode:
                 tname(self.u16(o + 20))
                 self._new_local(key, self.u16(o + 20))
             return names[key]
+        if op == ATTR_REF_OPCODE: return self._attr_ref(o, rtype, arity, size, names, depth)
         supported_children = (
             (op in BIN and arity == 2) or
             (op == 0x13 and arity == 1) or
@@ -371,6 +405,35 @@ class RCode:
             ordered = list(reversed(kids)) if op in REVERSED_ARGS else kids
             return NARY[op][0] + "(" + ", ".join(self.expr(x, names, depth + 1) for x in ordered) + ")"
         raise Refused(f"opcode {op:#x}/{arity} at {o}")
+
+    def _attr_ref(self, o, rtype, arity, size, names, depth):
+        """v13: OBJECT:ATTRIBUTE (opcode 0x9D, arity 2). Every check fails closed with a named reason."""
+        if arity != 2 or size != 32 or self.u16(o + 8) != 16 or self.u16(o + 10) != 24:
+            raise Refused(f"opcode {ATTR_REF_OPCODE:#x}/{arity} at {o}")
+        if self.u8(o + 16) != 0 or self.u8(o + 17) != 0 or self.u8(o + 20) != 0x08:
+            raise Refused(f"attribute reference tag not verified at {o}")
+        attr_id = self.u16(o + 18)
+        word, flag = self.u16(o + 24), self.u16(o + 30)
+        if word == ATTR_OBJECT_SESSION_WORD and flag == ATTR_OBJECT_SESSION_FLAG:
+            kind, obj = "SESSION", "SESSION"
+        elif flag == ATTR_OBJECT_VAR_FLAG:
+            target = self.pool + word
+            if not (self.pool <= target and target + 8 <= len(self.d)):
+                raise Refused(f"attribute object pointer outside pool at {o}")
+            if not (self.u8(target) == 10 and self.u8(target + 1) == 1 and self.u8(target + 2) == 0x22):
+                raise Refused(f"attribute object is not a handle reference at {o}")
+            kind, obj = "VAR", self.expr(target, names, depth + 1)
+        else:
+            raise Refused(f"attribute object kind not verified at {o}")
+        entry = ATTR_TABLE.get((kind, attr_id))
+        if entry is None:
+            raise Refused(f"attribute id {attr_id:#x} on {kind} not in verified table at {o}")
+        name, expected = entry
+        if rtype in HANDLE_TYPE_CODES:
+            raise Refused(f"handle-valued attribute {name} not supported (v11 handle rule) at {o}")
+        if rtype != expected:
+            raise Refused(f"attribute {name} result type {rtype} != verified type {expected} at {o}")
+        return f"{obj}:{name}"
 
     @staticmethod
     def _check_expr_payload_type(kind, external, internal):

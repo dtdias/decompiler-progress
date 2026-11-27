@@ -6,16 +6,11 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from progress_decompiler.function_decoder import RULE_ID, RULE_SHA256, RCode, Refused, decode_procedures
+from progress_decompiler.function_decoder import RCode, Refused, decode_procedures
 
+# Product identity is asserted by test_function_decoder_v13 (product now runs rule v13; v12 behaviour is a subset).
 FROZEN_V12_SHA256 = "E0B0C3419300B566EEB4CDE3F138FABF58BD3CFB3ED70F83B874C16742DC23ED"
 EVIDENCE = Path(os.environ.get("USERPROFILE", Path.home())) / "Documents" / "progress-r-evidence"
-
-
-class FrozenIdentityTests(unittest.TestCase):
-    def test_rule_identity_is_frozen_v12(self):
-        self.assertEqual("function-decoder-v12", RULE_ID)
-        self.assertEqual(FROZEN_V12_SHA256, RULE_SHA256)
 
 
 def _entry3_rcode(delimiter_type=1):
