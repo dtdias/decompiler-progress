@@ -1,5 +1,40 @@
 # Progresso — histórico de sessões
 
+## 2026-11-27 — stage/40-release-0.5.0 — preparação da release v0.5.0 (sem commit, sem tag, sem release)
+
+- Branch `stage/40-release-0.5.0` criada com `git switch -c` a partir de `stage/38-observable-behaviour` (que estava em `dev` b8bb0e3; `origin/dev` conferido = b8bb0e3). Alterações de Etapas 38 e 39 carregadas. Branch local `stage/38-observable-behaviour` apagada (sem commits próprios).
+- Versão 0.5.0 em `pyproject.toml`, `packaging/installer.iss`, `packaging/build_release.ps1`, `src/progress_decompiler/gui/main_window.py`, README.md e README.en.md (badge, comando de build, seção "Release 0.5.0", contagens de teste). Entradas históricas inalteradas.
+- Suíte padrão `Ran 694 tests in 256.506s`, `OK (skipped=23)`; opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`) `Ran 694 tests in 513.749s`, `OK (skipped=1)`; `compileall` exit 0.
+- Build `packaging\build_release.ps1` (Inno Setup 6.5.4): `progress-r-inspector.exe` 45994185 bytes; `progress-r-inspector-setup.exe` 47887388 bytes, ProductVersion `0.5.0`. `--self-test` pass.
+- Smoke de CLI (fonte do repo): `dvac01a.r` (APPLY decodificado) e `dvcp04a.r` (pi-trata-state decodificado, sem oráculo): exit 0; `.p` CP850 estrito com round-trip idêntico.
+- Homologação Windows Sandbox do instalador 0.5.0: `status: pass`; `wsb list --raw` vazio antes e depois; relatório validado por `homologation_report.py` (exit 0).
+- Evidências, manifesto e notas em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.5.0\` (`release-manifest.json`, `SHA256SUMS.txt`, `RELEASE_NOTES.md`, `smoke\`, `homologation\`).
+
+## 2026-11-27 — Etapa 39: medição de pareamento de oráculos (somente medição, sem branch própria)
+
+- Sem mudança de produto, sem `.r` executado, sem compilação OpenEdge, sem SAME/DIFF novo. Medição feita sobre o gate v14 (390 `.r`) e a Etapa 38, registrada na branch `stage/40-release-0.5.0`.
+- Universo: 3317 unidades (2844 + 452 procedures; 1 + 20 funções); decodificadas 472 (218 sem oráculo hoje: 77 MAIN exato na rede, 81 caminho com prefixo de unidade remapeável, 6 basename único, 17 basename ambíguo, 10 sem candidato, 6 cobertura falha, 5 MAIN inacessível, 1 `no-definition`, 8 diretiva inline, 7 nome ausente).
+- Projeção (sem mudança de produto): decodificadas +168 na união (C1 +77, C2 +81, C3 +6, C6 +4, C7 0; todas sem banco). Observáveis: decodificadas ganho 2; recusadas união +21 (17 com banco, 4 sem).
+- Conclusão: ganho de oráculo observável (projeção) = 2, SAME não medido; gargalo = decoder e banco, não pareamento. Nenhum decoder v15 nesta etapa.
+- Observáveis decodificadas: 31 = 28 com oráculo + 3 sem (2 `calcula-linhas` que ganham com C1; 1 `FUNCTION limpa-texto` sem ganho em nenhuma correção). Correção do número "2 SAME observáveis" (revisão do supervisor).
+- Holdout: as projeções por split (derivação e holdout) também leram o holdout (contagens e pareamento). Nada foi freezado; a próxima regra do decoder precisa de holdout novo.
+- Correção à Etapa 38: o rótulo "cabeçalho não reconhecido" (78) não se confirmou; são 78 sem `PROCEDURE`/`FUNCTION` com o nome no fonte. Os 143 com arquivo sem extração = 57 nome ausente + 8 diretiva inline + 78 sem definição.
+- Reconciliação: "Etapa 29: 283/107" = contagem de arquivos `.r` por split (283 derivação, 107 holdout), não de unidades.
+- Integridade: 12404 arquivos lidos, 0 diferenças size/mtime. Evidência: `stage39-oracle-pairing\RELATORIO.md` (hashes em `sha256-stage39.txt`).
+
+## 2026-11-27 — stage/38-observable-behaviour — Etapa 38: universo observável e teto de ganho (investigação, parou após passo 3)
+
+- Branch `stage/38-observable-behaviour` a partir de `dev` b8bb0e3; branch local apagada após `git switch -c stage/40-release-0.5.0` (sem commits próprios; alterações carregadas). Sem mudança de produto, sem commit, sem freeze v15, sem compilação OpenEdge nova.
+- Navegação: `graphify query` ("gate-product-v14 function_gate observable harness oracle"; "stage 37 batch probe block size record skip") para localizar `function_gate.run_function_gate` (`function_gate.py:754`), `function_decoder.decode_procedures` (`function_decoder.py:1367`) e o oráculo; depois leitura direta de `function_decoder.py:523` (`proc_signatures`, modos 1/2/3) e `function_gate.py:754-953`. Grafo: `GRAPH_REPORT.md` de 2026-11-27 12:19 (não atualizado nesta etapa).
+- Definição de observável: procedure com parâmetro de modo 2 (`OUTPUT`) ou 3 (`INPUT-OUTPUT`) na assinatura `PROC`, ou função (retorno). Banco: `FIND`, `FOR EACH`, `CREATE`, `DELETE`, `RELEASE`, `CAN-FIND`, `GET FIRST/NEXT/LAST/PREV`, `DO TRANSACTION`, `BUFFER-COPY` no texto do oráculo (regex; não por decode). Tela: marcador `C-Win` (heurística da Etapa 37).
+- Universo (gate v14, 390 `.r`): 2845 unidades recusadas; observáveis por assinatura 475 (derivação 349, holdout 126); tela 23 (deriv.) / 0 (holdout) procedures, sem tela 320+1 / 126, ambíguo 5 / 0.
+- Com oráculo de unidade: 104 (derivação 83, holdout 21). Com banco no oráculo: 91. Sem banco: 13 (derivação 12, holdout 1; tela 6, sem tela 7).
+- Ranking por primeiro bloqueio (teto: o decoder para no primeiro bloqueio). Sem banco: `0x72` 3, `0 code base candidates` 3 (inclui `MostrarPopup`, holdout), `0x3c/1` 2, demais 1. Com banco (excluídas): `0 code base candidates` 35, `condition handler layout` 24, `0x141` 15, `UNDO initial` 8.
+- Decisão: nenhuma construção sem banco atinge 10 (teto 3). Parou no passo 3; sem v15.
+- Limites: contagens de holdout foram lidas nesta etapa antes de qualquer freeze; isso só importaria para uma futura v15, que deve usar holdout novo. Não medido: mensagens/`RETURN-VALUE` em corpos recusados; cadeia após o primeiro bloqueio (probe da Etapa 37 não refeito porque o teto já decide). "Etapa 29: 283/107" não reconciliado nesta etapa (reconciliado na Etapa 39: são arquivos `.r`). Sonda da Etapa 37 continua usando varredura heurística de tamanho (não validada por layout), sem uso nesta decisão.
+- Verificações (sem mudança de código): suíte padrão `Ran 694 tests in 177.639s`, `OK (skipped=23)`; opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`) `Ran 694 tests in 374.884s`, `OK (skipped=1)`; `compileall` exit 0; `git diff --check` exit 0.
+- Scripts e saídas: `C:\Users\daniel_trajano\Documents\progress-r-evidence\stage38-observable\` (manifesto `manifesto-comandos.txt`, logs `analise-*.log`, scripts `s38*.py`).
+
 ## 2026-11-27 — stage/37-batch-programs — rodada 0x1016-b: vínculo registro→evento achado; decoder v14 (APPLY)
 
 - Correção: a entrada da rodada 0x1016 abaixo afirmava que o evento não estava no registro. Errado: o registro tem `+12` = offset de pool do nó do evento; a análise anterior só comparou o registro (identico para CLOSE/CHOOSE) e olhou TXS. O nó, não o registro, é que muda (`pool+28` = comprimento do literal).

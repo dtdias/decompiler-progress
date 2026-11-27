@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.4.0-047857" alt="v0.4.0 release" />
+  <img src="https://img.shields.io/badge/release-v0.5.0-047857" alt="v0.5.0 release" />
   <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
   <img src="https://img.shields.io/badge/tests-694%20(23%20skipped)-047857" alt="694 tests; 23 skipped in the default suite" />
@@ -185,7 +185,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.4.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.0
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite: `Ran 694 tests in 157.661s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 374.297s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite (release 0.5.0): `Ran 694 tests in 256.506s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 513.749s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -217,6 +217,25 @@ Default suite: `Ran 694 tests in 157.661s`; `OK (skipped=23)`, with neither `PRO
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): Phase 1 verification.
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
+
+## Release 0.5.0
+
+- Decoder v14: statement `APPLY "CLOSE" TO THIS-PROCEDURE` or to a handle variable (literal event, with or without `:U`). Named refusals: static FRAME target, variable event (variable node), and two `APPLY` statements in the same procedure. Layout verified in 42 controlled OpenEdge 12.2 compilations (isolated temp).
+- Procedures decoded in the corpus: 306 (v0.4.0, decoder v13) → 452 (v0.5.0, decoder v14, +146, all `local-exit`: 145 from screen programs and 1 ambiguous). Functions decoded: 20 → 20. Same units, comparison: `same` units 174 → 252 (procedures 155 → 233; functions 19 → 19).
+- Gate `gate-product-v14` (3317 units, 390 `.r`): 2420 SAME, 0 DIFF; 164 `compiled` compilations; messages equal in 42 calls.
+- Composition of the 252 `same` units: 9 procedures and 19 functions with observable logic; 146 `pi-trata-state`/`state-changed` with empty CASE (no-op); 78 vacuous `local-exit` (no parameter or return; the `APPLY` is not observed by the harness, `RV=V0:`, no messages). Total: 9 + 19 + 146 + 78 = 252. Summary: 224 of 252 `same` units have no observable logic (146 `pi-trata-state`/`state-changed` no-op + 78 vacuous `local-exit`); 28 observable (9 procedures + 19 functions). Class: 218 `no-oracle`; 2 `dependency-not-decoded`.
+- Behavioural validation of `APPLY`: none. The 78 vacuous `SAME` results do not count as effect validation.
+- Oracle pairing (stage 39, measurement): 218 decoded procedures without oracle. Candidate corrections would add up to +168 decoded and +21 refused observable units (17 depend on database code), but none is implemented in this release. Observable oracle gain (projection): 2 units, SAME not measured; 1 decoded observable without oracle gains nothing from any correction.
+- Limits:
+  - `APPLY` without behavioural validation (UI effect); multiple `APPLY`, variable event and static FRAME target remain refused.
+  - `CASE` decoded only when empty.
+  - `SESSION`/handle attributes: verified only in synthetic compilations.
+  - Screen programs stay blocked on the global module-variable scope (stage 35); focus remains on programs without screen.
+  - Real validation is limited by oracle (104 of the 475 refused observable units have an oracle; 91 depend on database code) and by database code (validating it needs a test database, out of scope).
+  - Messages are not compared; the gate compares return values and parameters.
+  - Holdout read in stages 38 and 39: the next decoder rule needs a new holdout.
+  - Tested only on Windows 11 (Sandbox, build 26100); binaries unsigned (SmartScreen); the portable `.exe` has no version resource; the installer has ProductVersion `0.5.0` stored with padding spaces.
+  - General functional decompilation gate not reached: the product is a partial reconstructor.
 
 ## Release 0.4.0 and scope notes
 
