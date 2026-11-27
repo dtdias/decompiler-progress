@@ -17,8 +17,9 @@ with named reasons. Arity 3 and other layouts keep the v12 refusal.
 """
 import re, struct
 
-RULE_ID = "function-decoder-v13"
-RULE_SHA256 = "0F5C337BA4BE4A63001EC92B650A5DF7587C02F6A7B0EB236C73A8C206E68A29"
+RULE_ID = "function-decoder-v14"
+APPLY_OPCODE = 0x1016
+RULE_SHA256 = "3DA9AF58B96C32417640F4FE5AA7DEEC19ACED0F436C078E309ABD7371CDF695"
 MAX_EXPR_NODES = 1024
 MAX_EXPR_TEXT = 64 * 1024
 
@@ -603,6 +604,45 @@ class RCode:
             raise Refused(f"{self._fname}: RUN name length")
         return self.d[o + 24:o + 24 + n].decode("cp850")
 
+    def _apply(self, pos, line):
+        """v14: APPLY event TO target (statement record 0x1016, 32 bytes, flags 0).
+        Layout (stage 37 rodada 0x1016-b, controlled OpenEdge 12.2 compiles): +12 = pool offset of the event
+        expression (CHARACTER string node 0x98, read from TXS; or variable reference 0x22); +20/+26 = target:
+        +20 == 5 with flag u16 +26 == 0x7D is THIS-PROCEDURE; flag 0x7F means +20 = pool offset of a handle
+        reference (type 10, opcode 0x22). +28 must be 0 (second link field seen only in multi-APPLY procedures,
+        not verified). Any other target (FRAME, SESSION, other flags) is refused with a named reason."""
+        if self.u32(pos + 16) != 0 or self.u32(pos + 28) != 0:
+            raise Refused(f"{self._fname}: APPLY record fields not verified at {pos}")
+        ev_node = self.pool + self.u32(pos + 12)
+        pool_end = min(self.pool + self.sB, len(self.d))
+        if not (self.pool <= ev_node and ev_node + 8 <= pool_end):
+            raise Refused(f"{self._fname}: APPLY event node outside pool at {pos}")
+        ev_op = self.u8(ev_node + 2)
+        if self.u8(ev_node) != 1 or ev_op not in (0x98, 0x22, 0x25):
+            raise Refused(f"{self._fname}: APPLY event is not a CHARACTER string or variable at {pos}")
+        if ev_op == 0x25:
+            # Inline CHARACTER constant with the :U (convert) attribute: dtype 1 at +19, attribute byte 0x04 at +18,
+            # length u16 at +16, payload at +24 (controlled compiles: "CLOSE":U, "CHOOSE":U, "X-EVT":U, "VALUE-CHANGED":U).
+            size, n = self.u16(ev_node + 6), self.u16(ev_node + 16)
+            if self.u8(ev_node + 18) != 0x04 or self.u8(ev_node + 19) != 1 or self.u16(ev_node + 22) != 0 \
+                    or n == 0 or size < 24 + n or ev_node + size > pool_end:
+                raise Refused(f"{self._fname}: APPLY inline constant not verified at {pos}")
+            text = self.bytes_at(ev_node + 24, n).decode("cp850").replace('"', '""')
+            event = f'"{text}":U'
+        else:
+            event = self.expr(ev_node, self._names)
+        flag, word = self.u16(pos + 26), self.u32(pos + 20)
+        if flag == 0x7D and word == 5:
+            target = "THIS-PROCEDURE"
+        elif flag == 0x7F:
+            node = self.pool + word
+            if not (self.pool <= node and node + 8 <= pool_end and self.u8(node) == 10 and self.u8(node + 1) == 1 and self.u8(node + 2) == 0x22):
+                raise Refused(f"{self._fname}: APPLY handle target is not a handle reference at {pos}")
+            target = self.expr(node, self._names)
+        else:
+            raise Refused(f"{self._fname}: APPLY target kind not verified (flag {flag:#x}) at {pos}")
+        return ("APPLY", line, event, target), pos + 32
+
     def _run(self, pos, line):
         rel = lambda q: q - self.stmt_base
         w = self._run_words(pos, 14)
@@ -1060,6 +1100,7 @@ class RCode:
             return ("IF", line, cond, then_s, else_s), after
         if full == 0x70: return self._case(pos, line, depth)
         if full == 0x2F: return self._run(pos, line)
+        if full == APPLY_OPCODE: return self._apply(pos, line)
         raise Refused(f"{self._fname}: unsupported statement record {full:#x} at {pos}")
 
     def _line_at(self, pos):
@@ -1245,6 +1286,7 @@ def _render_body(fn, procedure=False):
         elif k == "RUN": out.append(f"{pad}RUN {s[2]}" + (" (" + ", ".join(f"{m} {t}" for m, t in s[3]) + ")" if s[3] else "") + ".")
         elif k == "PRETURN": out.append(f"{pad}RETURN" + (f" {s[2]}" if s[2] is not None else "") + ".")
         elif k in ("LEAVE", "NEXT"): out.append(f"{pad}{k}" + (f" {s[2]}" if s[2] else "") + ".")
+        elif k == "APPLY": out.append(f"{pad}APPLY {s[2]} TO {s[3]}.")
         elif k == "ASSIGN": out.append(f"{pad}{s[2]} = {s[3]}.")
         elif k == "ASSIGNN": out.append(f"{pad}ASSIGN " + " ".join(f"{t} = {e}" for t, e in s[2]) + ".")
         elif k in ("DO", "DOTO", "WHILE", "REPEAT"):
