@@ -1,5 +1,28 @@
 # Progresso — histórico de sessões
 
+## 2026-11-27 — stage/36-release-0.4.0 — preparação (sem commit, sem tag, sem release)
+
+- Branch `stage/36-release-0.4.0` a partir de `dev` 7834d3f. Versão 0.4.0 em `pyproject.toml`, `packaging/installer.iss` (AppVersion), `packaging/build_release.ps1` (default), `src/progress_decompiler/gui/main_window.py` (texto Sobre), README.md e README.en.md (badges, seção "Release 0.4.0", comando de build, contagens de teste). Entradas históricas inalteradas.
+- Suíte padrão `Ran 689 tests in 134.245s`, `OK (skipped=23)`; opt-in `PROGRESS_R_EVIDENCE_GATE=1` `Ran 689 tests in 353.531s`, `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`); `compileall` exit 0.
+- Build `packaging\build_release.ps1` (Inno Setup 6.5.4): `progress-r-inspector.exe` e `progress-r-inspector-setup.exe` gerados; ProductVersion do setup `0.4.0`; `.exe` portátil sem recurso de versão (como na v0.3.0).
+- Smoke: `--self-test` com `status: pass`; CLI sobre `dvac01a.r` (pi-trata-state/state-changed; `.p` decodifica como CP850 estrito, não é UTF-8, só CRLF) e sobre `s34synth-s.r` (SESSION:, sintético). Corpus sem procedure decodificada usando atributo (0 no gate v13).
+- Homologação Windows Sandbox do instalador 0.4.0: `status: pass` (install, executable_present, self_test, gui_launch, uninstall, app_directory_removed). `wsb list --raw` vazio antes e depois.
+- Etapa 35 registrada abaixo (investigação, sem mudança de produto).
+- Evidências, manifesto e notas em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.4.0\` (`release-manifest.json`, `SHA256SUMS.txt`, `RELEASE_NOTES.md`, `smoke\`, `homologation\`).
+
+## 2026-11-27 — stage/35-main-block-scope — Etapa 35: escopo do bloco principal (investigação, sem mudança de produto)
+
+- Branch `stage/35-main-block-scope` a partir de `dev` 7834d3f; sem commit. A branch local foi apagada depois (vazia, sem commits próprios). Evidência em `stage35-main-block/RELATORIO-stage35.md` (fora do repo).
+- Medição no gate v13 (primeiro bloqueio, corpus inteiro): procedures com bloqueio de escopo global: derivação 190 de 2416, holdout 64 de 877. Por motivo, derivação / holdout: `reference outside function frame` 49 / 7; `ASSIGN target outside function frame` 32 / 15; `attribute object kind not verified` (frame/objeto estático) 109 / 42.
+- Compilação controlada OpenEdge 12.2 em temp isolado: `s35A` (15686 bytes; 7 variáveis de módulo, `DEFINE FRAME fx`/`fy`, 14 procedures) e `s35B` (5886 bytes; outros nomes, ordem diferente, sem UNDO, 4 procedures).
+- Layout observado: cada procedure tem id de frame NO-UNDO próprio; frame de módulo = 0. Referência a global = nó `0x22`, aridade 1, tamanho 24; frame em +16 (0), slot em +18, dtype em +20. Tabela de variáveis de módulo com entradas de 0x18 bytes (`[0]=0x04`, dtype em `[1]`, flags em `[4..5]`, valor inicial em `[6..]`); em s35A a tabela tem 7 entradas em 1441 (slots 2..8), em s35B tem 3 em 969; em ambos `tabela − k = 442`. Nomes ficam no TXS em ordem de declaração, não na entrada da tabela. `FRAME fx:HANDLE` e `FRAME fy:HANDLE` geram nós 0x9D idênticos; a diferença entre os `.r` está em bytes fora do nó (959, 991, 1823; nó em 1415) com valores 04/07 coincidentes com deslocamentos TXS de `fx`/`fy`, sem vínculo comprovado.
+- Hipótese H1 (`k+442` é a tabela; nome = primeiros N identificadores do TXS): **rejeitada no corpus real**. Em dvac01a, dvca01a e es0001, `k+442` é zero (entrada em `k+456`); a heurística de maior sequência de entradas valida só 32 de 281 arquivos. TXS real é tabela de símbolos compartilhada, sem correspondência nome↔slot. Referências "outside frame" usam frames 0, 1, 2, 23, 58; frame 1 aparece em 14 casos, então não é só frame de módulo. Sonda só na derivação; holdout não usado para desenhar hipótese.
+- Projeção da sonda (sem validação de comportamento): **0 procedures ganhas** na derivação. Próximos bloqueios: 109 objeto estático, 49 referência fora do frame, 31 ASSIGN fora do frame.
+- Verificado: frame 0 = módulo; slot → dtype na tabela de módulo; ordem de declaração = ordem TXS = ordem da tabela (sintético, 2 variantes). Não verificado: localização da tabela em arquivo real; mapa nome↔slot em arquivo real; identidade de frames estáticos (`fx` vs `fy`).
+- Próximos passos de pesquisa (não feitos): (a) ponteiro da tabela de módulo com compilações que variem nº de globais, UNDO e include; (b) vínculo tabela→TXS; (c) estrutura de widget que liga 0x9D a `DEFINE FRAME`. Critérios de aceite de qualquer implementação futura: 100% das ocorrências da derivação com nome e tipo verificados; holdout só após freeze; `DEFINE VARIABLE` dos globais usados na saída `.p`.
+- Decisão: parar a implementação de escopo global. Foco muda para programas sem tela. Produto, regra congelada v13 e gate inalterados.
+- Limites: sem alteração de produto; rede não acessada; cerca de 1 dia de agente, parado no passo 4 conforme escopo.
+
 ## 2026-11-27 — stage/34-opcode-9d — Etapa 34, rodada 2: handles (v14 rascunho), sem freeze e sem ganho
 
 - Graphify: `graph.json` defasado (report de 2026-11-11 contra commit de 2026-11-26); `graphify update .` rodado (AST, 2190 nós). `graphify.exe` em `%USERPROFILE%\.local\bin` (PATH sem entrada). Consultas usadas: `explain "_attr_ref"` (função_decoder.py:L409 confirmado no fonte).
