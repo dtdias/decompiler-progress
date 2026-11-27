@@ -17,9 +17,9 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
   <img src="https://img.shields.io/badge/release-v0.4.0-047857" alt="v0.4.0 release" />
-  <img src="https://img.shields.io/badge/procedures%20decoded-306%20(corpus)-047857" alt="306 procedures decoded in the corpus; 2342 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/corpus-2342%20SAME%20%2F%200%20DIFF-047857" alt="Corpus gate v13: 2342 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-689%20(23%20skipped)-047857" alt="689 tests; 23 skipped in the default suite" />
+  <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
+  <img src="https://img.shields.io/badge/tests-694%20(23%20skipped)-047857" alt="694 tests; 23 skipped in the default suite" />
 </p>
 
 <p align="center">
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite: `Ran 689 tests in 134.245s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 689 tests in 353.531s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite: `Ran 694 tests in 157.661s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 374.297s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -221,8 +221,8 @@ Default suite: `Ran 689 tests in 134.245s`; `OK (skipped=23)`, with neither `PRO
 ## Release 0.4.0 and scope notes
 
 - Decoder v13: attribute references (`SESSION:DISPLAY-TYPE`, `handle:SCREEN-VALUE`, ...) decode only for a `SESSION` object or a handle variable, and only for compiled attribute ids. Handle as result and static objects (`FRAME x:HANDLE`) remain refused with the reason named. No decoded procedure in the corpus uses an attribute: the form is verified in synthetic OpenEdge 12.2 compilations.
-- Procedures decoded in the corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13, no gain). Gate `gate-product-v13` (3317 units, 390 `.r`): 2342 SAME, 0 DIFF.
-- Behaviour compared with the original: 174 units `same` (155 procedures and 19 functions). Of these, 146 procedures are `pi-trata-state` (73) and their callers `state-changed` (73). `pi-trata-state` has an empty CASE, so the verified behaviour is a no-op; these SAME results inflate the count and do not prove CASE logic.
+- Decoder v14 adds `APPLY event TO THIS-PROCEDURE` and `APPLY event TO handle-variable` (statement record `0x1016`). The event string comes from the record's string node (`:U` when compiled that way); FRAME and other targets stay refused with a named reason. Procedures decoded in the corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13, no gain) → 452 (v14, +146, all `local-exit` in screen programs; 78 `SAME` with no observable effect, 68 without oracle). Gate `gate-product-v14` (3317 units, 390 `.r`): 2420 SAME, 0 DIFF.
+- Behaviour compared with the original (gate v14): 252 units `same` (233 procedures and 19 functions). Of these, 146 procedures are `pi-trata-state` (73) and their callers `state-changed` (73): `pi-trata-state` has an empty CASE, so the verified behaviour is a no-op and these SAME results do not prove CASE logic. Another 78 `local-exit` procedures (decoded in v14) are vacuous: they have no parameter or return value and the harness does not observe `APPLY` (`RV=V0:`, no messages). The remaining 9 are procedures compared for real.
 - Classes (do not confuse): OpenEdge compilation (158 units compiled) is not behaviour. 150 `no-oracle` units are compile-only; 2 `dependency-not-decoded` do not count as validated.
 - Messages are not compared: the gate compares return value and parameters; messages match in 42 calls.
 - Limits: CASE only when empty; 25 oracles exist only on the network and 8 have a divergent copy, outside validation; handles refused beyond the compiled forms; screen programs remain blocked by global module-variable scope (Stage 35: investigation, no gain; focus moves to programs without screens).
