@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
-  <img src="https://img.shields.io/badge/release-v0.4.0-047857" alt="Release v0.4.0" />
+  <img src="https://img.shields.io/badge/release-v0.5.0-047857" alt="Release v0.5.0" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
   <img src="https://img.shields.io/badge/testes-694%20(23%20ignorados)-047857" alt="694 testes; 23 ignorados na suíte padrão" />
@@ -193,7 +193,7 @@ Na aplicação desktop, executável e versão do OpenEdge ficam nas configuraç�
 ### Gerar o instalador
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.4.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.0
 ```
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
@@ -207,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão: `Ran 694 tests in 157.661s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 374.297s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão (release 0.5.0): `Ran 694 tests in 256.506s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 513.749s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -225,6 +225,25 @@ Suíte padrão: `Ran 694 tests in 157.661s`, `OK (skipped=23)`, sem `PROGRESS_R_
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
 - [`docs/format-observations.md`](docs/format-observations.md): observações sobre o formato R-code.
 - [`AGENTS.md`](AGENTS.md): regras operacionais do repositório.
+
+## Release 0.5.0
+
+- Decoder v14: statement `APPLY "CLOSE" TO THIS-PROCEDURE` ou para variável handle (evento literal, com ou sem `:U`). Recusas nomeadas: alvo FRAME estático, evento variável (nó de variável) e duas `APPLY` na mesma procedure. Layout verificado em 42 compilações controladas OpenEdge 12.2 (temp isolado).
+- Procedures decodificadas no corpus: 306 (v0.4.0, decoder v13) → 452 (v0.5.0, decoder v14, +146, todas `local-exit`: 145 de programas de tela e 1 ambígua). Funções decodificadas: 20 → 20. Mesmas unidades, comparação: unidades `same` 174 → 252 (procedures 155 → 233; funções 19 → 19).
+- Gate `gate-product-v14` (3317 unidades, 390 `.r`): 2420 SAME, 0 DIFF; 164 compilações `compiled`; mensagens iguais em 42 chamadas.
+- Composição das 252 unidades `same`: 9 procedures e 19 funções com lógica observável; 146 `pi-trata-state`/`state-changed` com CASE vazio (no-op); 78 `local-exit` vacuosos (sem parâmetro nem retorno; o `APPLY` não é observado pelo harness, `RV=V0:`, sem mensagens). Total: 9 + 19 + 146 + 78 = 252. Resumo: 224 de 252 unidades `same` sem lógica observável (146 no-op `pi-trata-state`/`state-changed` + 78 `local-exit` vacuosos); 28 observáveis (9 procedures + 19 funções). Classe: 218 `no-oracle`; 2 `dependency-not-decoded`.
+- Validação comportamental do `APPLY`: nenhuma. Os 78 `SAME` vacuosos não contam como validação de efeito.
+- Pareamento de oráculo (Etapa 39, medição): 218 decodificadas sem oráculo. Correções candidatas somariam até +168 decodificadas e +21 observáveis recusadas (17 dependem de banco), mas nenhuma foi implementada nesta release. Ganho de oráculo observável (projeção): 2 unidades, SAME não medido; 1 observável decodificada sem oráculo não ganha com nenhuma correção.
+- Limites:
+  - `APPLY` sem validação comportamental (efeito de UI); multi-`APPLY` e alvo variável ou FRAME estático continuam recusados.
+  - `CASE` decodificado só quando vazio.
+  - Atributos `SESSION`/handle: verificados só em compilações sintéticas.
+  - Programas de tela ficam bloqueados no escopo global de variáveis de módulo (Etapa 35); o foco segue em programas sem tela.
+  - Validação real limitada por oráculo (104 das 475 observáveis recusadas têm oráculo; 91 dependem de banco) e por banco (validação de banco exige base de teste, fora do escopo).
+  - Mensagens não são comparadas; o gate compara retorno e parâmetros.
+  - Holdout lido nas Etapas 38 e 39: a próxima regra do decoder precisa de holdout novo.
+  - Testado apenas em Windows 11 (Sandbox, build 26100); binários não assinados (SmartScreen); o `.exe` portátil não tem recurso de versão; o instalador tem ProductVersion `0.5.0` gravado com espaços de preenchimento.
+  - Gate de descompilação funcional geral não atingido: o produto é um reconstrutor parcial.
 
 ## Release 0.4.0 e notas de escopo
 
