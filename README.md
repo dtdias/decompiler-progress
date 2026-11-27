@@ -17,9 +17,9 @@
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
   <img src="https://img.shields.io/badge/release-v0.4.0-047857" alt="Release v0.4.0" />
-  <img src="https://img.shields.io/badge/procedures%20decodificadas-306%20(corpus)-047857" alt="306 procedures decodificadas no corpus; 2342 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/corpus-2342%20SAME%20%2F%200%20DIFF-047857" alt="Gate corpus v13: 2342 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-689%20(23%20ignorados)-047857" alt="689 testes; 23 ignorados na suíte padrão" />
+  <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
+  <img src="https://img.shields.io/badge/testes-694%20(23%20ignorados)-047857" alt="694 testes; 23 ignorados na suíte padrão" />
 </p>
 
 <p align="center">
@@ -78,7 +78,7 @@ flowchart LR
 
 ## Reconstrução funcional
 
-Decoder **v13** (OpenEdge 12.2, perfil normal; v13 reconhece referências de atributo `SESSION:ATRIBUTO` e `handle:ATRIBUTO` para ids verificados por compilação, sem procedure nova no corpus; v12 acrescenta `ENTRY` com delimitador e statement `CASE` sem `WHEN`; v11 acrescentou parâmetros e variáveis `HANDLE`/`COM-HANDLE`, com `HANDLE` marcado como equivalente a `WIDGET-HANDLE`). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
+Decoder **v14** (OpenEdge 12.2, perfil normal; v14 decodifica `APPLY evento TO THIS-PROCEDURE` e `APPLY evento TO handle-variável` (registro `0x1016`; evento lido do registro de string, com `:U` quando compilado assim), recusando FRAME estático e outros alvos com motivo nomeado; v13 reconhece referências de atributo `SESSION:ATRIBUTO` e `handle:ATRIBUTO` para ids verificados por compilação, sem procedure nova no corpus; v12 acrescenta `ENTRY` com delimitador e statement `CASE` sem `WHEN`; v11 acrescentou parâmetros e variáveis `HANDLE`/`COM-HANDLE`, com `HANDLE` marcado como equivalente a `WIDGET-HANDLE`). Inclui subconjunto FUNCTION e procedures internas com/sem `NO-UNDO`; regras derivadas em programas sintéticos, congeladas por hash e avaliadas em conjuntos independentes.
 
 **Suportado:**
 
@@ -207,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão: `Ran 689 tests in 134.245s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 689 tests in 353.531s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão: `Ran 694 tests in 157.661s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 374.297s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -229,8 +229,8 @@ Suíte padrão: `Ran 689 tests in 134.245s`, `OK (skipped=23)`, sem `PROGRESS_R_
 ## Release 0.4.0 e notas de escopo
 
 - Decoder v13: referências de atributo (`SESSION:DISPLAY-TYPE`, `handle:SCREEN-VALUE`, ...) decodificam só para objeto `SESSION` ou variável-handle e só para ids de atributo compilados. Handle como resultado e objetos estáticos (`FRAME x:HANDLE`) continuam recusados com motivo nomeado. No corpus, nenhuma procedure decodificada usa atributo: a forma é verificada em compilações sintéticas OpenEdge 12.2.
-- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13, sem ganho). Gate `gate-product-v13` (3317 unidades, 390 `.r`): 2342 SAME, 0 DIFF.
-- Comportamento comparado com o original: 174 unidades `same` (155 procedures e 19 funções). Dessas, 146 procedures são `pi-trata-state` (73) e chamadores `state-changed` (73). `pi-trata-state` tem CASE vazio, então o comportamento verificado é um no-op; esses SAME inflam a contagem e não provam lógica de CASE.
+- Procedures decodificadas no corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13, sem ganho) → 452 (v14, +146, todas `local-exit` de programas de tela; 78 `SAME` sem efeito observável, 68 sem oráculo). Gate `gate-product-v14` (3317 unidades, 390 `.r`): 2420 SAME, 0 DIFF.
+- Comportamento comparado com o original (gate v14): 252 unidades `same` (233 procedures e 19 funções). Dessas, 146 procedures são `pi-trata-state` (73) e chamadores `state-changed` (73): `pi-trata-state` tem CASE vazio, então o comportamento verificado é um no-op e esses SAME não provam lógica de CASE. Mais 78 procedures `local-exit` (decodificadas na v14): são vacuosas, porque não têm parâmetro nem retorno e o `APPLY` não é observado pelo harness (`RV=V0:`, sem mensagens). Os 9 restantes são procedures comparadas de fato.
 - Classes (não confundir): compilação OpenEdge (158 unidades compiladas) não é comportamento. 150 unidades `no-oracle` são só compiladas; 2 `dependency-not-decoded` não contam como validadas.
 - Mensagens não são comparadas: o gate compara retorno e parâmetros; mensagens iguais em 42 chamadas.
 - Limites: CASE só vazio; 25 oráculos só existem em rede e 8 têm cópia divergente, fora da validação; handles recusados além das formas compiladas; programas de tela ficam bloqueados no escopo global de variáveis de módulo (Etapa 35: investigação, sem ganho; foco passa a programas sem tela).
