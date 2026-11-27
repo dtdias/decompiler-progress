@@ -15,6 +15,7 @@ from progress_decompiler import function_decoder as fd
 from progress_decompiler.function_decoder import ATTR_TABLE, RULE_ID, RULE_SHA256, RCode, Refused, decode_procedures
 
 FROZEN_V13_SHA256 = "0F5C337BA4BE4A63001EC92B650A5DF7587C02F6A7B0EB236C73A8C206E68A29"
+FROZEN_V14_SHA256 = "3DA9AF58B96C32417640F4FE5AA7DEEC19ACED0F436C078E309ABD7371CDF695"
 EVIDENCE = Path(os.environ.get("USERPROFILE", Path.home())) / "Documents" / "progress-r-evidence"
 STAGE34 = EVIDENCE / "stage34-opcode-9d"
 SYNTH_S = STAGE34 / "synth" / "s34synth-s.r"
@@ -22,10 +23,10 @@ SYNTH_H = STAGE34 / "synth" / "s34synth-h.r"
 
 
 class FrozenIdentityTests(unittest.TestCase):
-    def test_rule_identity_is_v13(self):
-        self.assertEqual("function-decoder-v13", RULE_ID)
+    def test_rule_identity_is_v14(self):
+        self.assertEqual("function-decoder-v14", RULE_ID)
         self.assertRegex(RULE_SHA256, r"^[0-9A-F]{64}$")
-        self.assertEqual(FROZEN_V13_SHA256, RULE_SHA256)
+        self.assertEqual(FROZEN_V14_SHA256, RULE_SHA256)
 
 
 def _attr_rcode(root_rt=1, arity=2, size=32, attr_id=0x47A4, tag=0x08, word=20, flag=0x7D, target_op=0x22):
