@@ -16,10 +16,10 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.3.0-047857" alt="v0.3.0 release" />
-  <img src="https://img.shields.io/badge/procedures%20decoded-166%20(corpus)-047857" alt="166 procedures decoded in the corpus; 882 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/corpus-882%20SAME%20%2F%200%20DIFF-047857" alt="Corpus gate v11: 882 SAME, 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-613%20(10%20opt--in%20skipped)-047857" alt="613 tests; 10 opt-in skipped" />
+  <img src="https://img.shields.io/badge/release-v0.4.0-047857" alt="v0.4.0 release" />
+  <img src="https://img.shields.io/badge/procedures%20decoded-306%20(corpus)-047857" alt="306 procedures decoded in the corpus; 2342 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/corpus-2342%20SAME%20%2F%200%20DIFF-047857" alt="Corpus gate v13: 2342 SAME, 0 DIFF" />
+  <img src="https://img.shields.io/badge/tests-689%20(23%20skipped)-047857" alt="689 tests; 23 skipped in the default suite" />
 </p>
 
 <p align="center">
@@ -185,7 +185,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.4.0
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite: 642 tests; `OK (skipped=16)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: 642 tests in 405.731s; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite: `Ran 689 tests in 134.245s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 689 tests in 353.531s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -218,7 +218,18 @@ Default suite: 642 tests; `OK (skipped=16)`, with neither `PROGRESS_R_EVIDENCE_G
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
 
-## Release 0.3.0 and scope notes
+## Release 0.4.0 and scope notes
+
+- Decoder v13: attribute references (`SESSION:DISPLAY-TYPE`, `handle:SCREEN-VALUE`, ...) decode only for a `SESSION` object or a handle variable, and only for compiled attribute ids. Handle as result and static objects (`FRAME x:HANDLE`) remain refused with the reason named. No decoded procedure in the corpus uses an attribute: the form is verified in synthetic OpenEdge 12.2 compilations.
+- Procedures decoded in the corpus: 28 → 166 (v11) → 306 (v12) → 306 (v13, no gain). Gate `gate-product-v13` (3317 units, 390 `.r`): 2342 SAME, 0 DIFF.
+- Behaviour compared with the original: 174 units `same` (155 procedures and 19 functions). Of these, 146 procedures are `pi-trata-state` (73) and their callers `state-changed` (73). `pi-trata-state` has an empty CASE, so the verified behaviour is a no-op; these SAME results inflate the count and do not prove CASE logic.
+- Classes (do not confuse): OpenEdge compilation (158 units compiled) is not behaviour. 150 `no-oracle` units are compile-only; 2 `dependency-not-decoded` do not count as validated.
+- Messages are not compared: the gate compares return value and parameters; messages match in 42 calls.
+- Limits: CASE only when empty; 25 oracles exist only on the network and 8 have a divergent copy, outside validation; handles refused beyond the compiled forms; screen programs remain blocked by global module-variable scope (Stage 35: investigation, no gain; focus moves to programs without screens).
+- Notice: `HANDLE` is equivalent to `WIDGET-HANDLE` (indistinguishable in R-code); the `.p` marks `TYPE provenance` and `BEHAVIOUR` (compilation only); the report carries `procedure_type_provenance`.
+- Tested only on Windows 11 (Sandbox, build 26100); other versions not verified. Unsigned binaries (SmartScreen); no clean CI; the portable `.exe` has no version resource. General functional decompilation gate not met.
+
+## Release 0.3.0 (previous scope)
 
 - Decoder v11: `HANDLE` (code 10) and `COM-HANDLE` (code 14) parameters and variables are reconstructed as declaration and assignment; unknown types are refused with the code named.
 - Procedures decoded in the corpus: 28 → 166. Corpus gate: 882 SAME, 0 DIFF.
