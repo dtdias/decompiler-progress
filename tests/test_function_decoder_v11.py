@@ -103,7 +103,9 @@ class HandleControlledEvidenceTests(unittest.TestCase):
 
     def test_handle_assignment_decoded_and_attribute_or_operand_use_refused(self):
         self.assertIn("lv3 = p.", self.items["assign_hp"]["abl"])
-        self.assertEqual("refused", self.items["ref_attr"]["status"])
+        # v13 supersedes the v11 refusal for compile-verified attribute references (NAME on a handle variable).
+        self.assertEqual("decoded", self.items["ref_attr"]["status"])
+        self.assertIn("lv3 = p:NAME.", self.items["ref_attr"]["abl"])
         self.assertEqual("refused", self.items["ref_valid"]["status"])
         self.assertEqual("refused", self.items["ref_cmp_eq"]["status"])
         self.assertIn("handle operand", self.items["ref_cmp_eq"]["reason"])
