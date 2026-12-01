@@ -136,14 +136,17 @@ PLAIN_ITEM = {
 class ReconstructionProvenanceTests(unittest.TestCase):
     """Product path: build_documentary_reconstruction (the .p writer and report metadata)."""
 
-    def test_p_and_report_show_equivalence_and_compile_only_limit_for_handle_procedure(self):
+    def test_p_shows_equivalence_without_validation_notice_and_report_keeps_behaviour_evidence(self):
         from progress_decompiler.reconstruction import build_documentary_reconstruction
         result = build_documentary_reconstruction(_report([HANDLE_ITEM, PLAIN_ITEM]))
         source = result.source
         self.assertIn("/* TYPE provenance: HANDLE equivalente a WIDGET-HANDLE (indistinguiveis no R-code); "
                       "palavra-chave original nao recuperavel. */", source)
-        self.assertIn("/* BEHAVIOUR: validacao apenas de compilacao; comportamento desta construcao nao foi "
-                      "comparado com o original. */", source)
+        self.assertNotIn("BEHAVIOUR", source)
+        self.assertNotIn("validacao apenas de compilacao", source)
+        self.assertNotIn("unvalidated", source)
+        self.assertIn("Result: PARTIAL NON-COMPILABLE", source)
+        self.assertIn("partial ABL; other content is documentary.", source)
         source.encode("cp850")
         self.assertTrue(source.isascii(), "provenance comments must stay ASCII")
         entries = result.metadata["procedure_type_provenance"]
@@ -173,9 +176,12 @@ class HandleReconstructionEvidenceTests(unittest.TestCase):
         report = _report([item for item in items if item["status"] == "decoded"])
         result = build_documentary_reconstruction(report)
         self.assertIn("TYPE provenance: HANDLE equivalente a WIDGET-HANDLE", result.source)
+        self.assertNotIn("BEHAVIOUR", result.source)
         names = {entry["name"] for entry in result.metadata["procedure_type_provenance"]}
         self.assertIn("hp_param_nu", names)
         self.assertNotIn("loc_nu", names)
+        hp_entry = next(entry for entry in result.metadata["procedure_type_provenance"] if entry["name"] == "hp_param_nu")
+        self.assertEqual("none-for-rule", hp_entry["behaviour_evidence"])
 
 
 if __name__ == "__main__":
