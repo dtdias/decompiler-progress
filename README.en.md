@@ -218,6 +218,10 @@ Default suite (release 0.5.0): `Ran 694 tests in 256.506s`; `OK (skipped=23)`, w
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
 
+## Unreleased (dev)
+
+- The generated `.p` no longer carries the `BEHAVIOUR` notice ("compilation only"), neither in the file output nor in the Code .p tab. The classification stays in the JSON report: `procedure_type_provenance[].behaviour_evidence: none-for-rule`; `result_class` unchanged.
+
 ## Release 0.5.0
 
 - Decoder v14: statement `APPLY "CLOSE" TO THIS-PROCEDURE` or to a handle variable (literal event, with or without `:U`). Named refusals: static FRAME target, variable event (variable node), and two `APPLY` statements in the same procedure. Layout verified in 42 controlled OpenEdge 12.2 compilations (isolated temp).
