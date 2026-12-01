@@ -1,5 +1,14 @@
 # Progresso — histórico de sessões
 
+## 2026-12-01 — stage/42-clean-output — remoção do aviso de não validado da saída visível (Fase 1, sem commit)
+
+- Branch `stage/42-clean-output` a partir de `dev` 0660916 (`git pull --ff-only` já atualizado).
+- Decisão do usuário (2026-12-01): seguir sem banco de dados; aviso de não validado removido da saída visível; classificação mantida no relatório JSON por exigência do PRD (RF-07/RF-08).
+- Mudança: comentário `/* BEHAVIOUR: ... */` removido do `.p` (`reconstruction.py`, `_type_provenance_comments`). `BEHAVIOUR_EVIDENCE_NOTE` e `behaviour_evidence: none-for-rule` mantidos no JSON. Testes: `ReconstructionProvenanceTests` e `HandleReconstructionEvidenceTests` (`tests/test_function_decoder_v11.py`) passam a exigir ausência de `BEHAVIOUR` no `.p` e presença de `behaviour_evidence` no JSON; novo teste GUI offscreen (`tests/test_gui_smoke.py::test_code_tab_shows_reconstructed_p_without_validation_notice`).
+- README.md e README.en.md: bloco "Não lançado (dev)". Entradas históricas de release (0.2.0, 0.3.0, 0.4.0) mantidas, pois descrevem o `.p` daquelas versões.
+- Cabeçalho do `.p` (`reconstruction.py:273`): "unvalidated" removido por decisão do planner, agora "partial ABL; other content is documentary.". Mantidos `Result: PARTIAL NON-COMPILABLE` e o aviso documental (`:265-267`, RF-08). Testes: `ReconstructionProvenanceTests` exige ausência de "unvalidated" e presença de `Result: PARTIAL NON-COMPILABLE`.
+- `graphify update .` executado (grafo git-ignored): 2221 nós, 5614 arestas, 81 comunidades; `GRAPH_REPORT.md` atualizado. Log: `progress-r-evidence\stage42-clean-output\graphify-update.log`.
+
 ## 2026-11-27 — stage/40-release-0.5.0 — preparação da release v0.5.0 (sem commit, sem tag, sem release)
 
 - Branch `stage/40-release-0.5.0` criada com `git switch -c` a partir de `stage/38-observable-behaviour` (que estava em `dev` b8bb0e3; `origin/dev` conferido = b8bb0e3). Alterações de Etapas 38 e 39 carregadas. Branch local `stage/38-observable-behaviour` apagada (sem commits próprios).
