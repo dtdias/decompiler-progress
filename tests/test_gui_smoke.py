@@ -426,3 +426,40 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertIn("Selecione dois arquivos .r", diff_text)
 
             window.close()
+
+    def test_code_tab_shows_reconstructed_p_without_validation_notice(self) -> None:
+        from progress_decompiler.reconstruction import build_documentary_reconstruction
+
+        handle_item = {
+            "name": "p_handle", "status": "decoded", "block_offset": 100,
+            "abl": "PROCEDURE p_handle:\n  DEFINE INPUT PARAMETER p AS HANDLE NO-UNDO.\n  RETURN.\nEND PROCEDURE.",
+            "type_provenance": [{"code": 10, "rendered": "HANDLE", "alternatives": ["WIDGET-HANDLE"],
+                                 "status": "equivalent", "note": "x"}],
+        }
+        report = {
+            "r_code": "hctrl.r",
+            "r_code_metadata": {"sha256": "0" * 64, "size": 1, "text_evidence": []},
+            "procedures": [],
+            "functions": {"items": []},
+            "procedure_reconstruction": {"rule_id": "function-decoder-v11", "rule_sha256": "ab", "items": [handle_item]},
+        }
+        documentary = build_documentary_reconstruction(report)
+        self.assertIn("TYPE provenance", documentary.source)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            r_path = root / "hctrl.r"
+            r_path.write_bytes(b"r-code")
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            result = InspectionResult(
+                input_path=r_path,
+                status="completed",
+                result_class="partial-non-compilable",
+                report={**report, "reconstructed_abl": documentary.source},
+                report_path=root / "hctrl.relatorio.json",
+            )
+            code_text = window._format_code_tab(r_path, result)
+            self.assertIn("PROCEDURE p_handle:", code_text)
+            self.assertIn("TYPE provenance", code_text)
+            self.assertNotIn("BEHAVIOUR", code_text)
+            self.assertNotIn("validacao apenas de compilacao", code_text)
+            window.close()
