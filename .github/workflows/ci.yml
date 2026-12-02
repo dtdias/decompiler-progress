@@ -90,6 +90,7 @@ jobs:
         run: |
           python --version
           python -m pip show pyinstaller pyside6 shiboken6 | Select-String -Pattern '^(Name|Version):'
+          python -m pip freeze
 
       - name: Build portable executable and installer
         shell: pwsh
