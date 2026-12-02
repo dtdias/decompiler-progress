@@ -36,7 +36,7 @@ Sem eles, o programa só inspeciona e gera o `.p` documental. A validação por 
 
 - **Caminho Progress**: pasta DLC da instalação OpenEdge. Ao preencher, o programa lê o arquivo `version` (ou `VERSION`/`version.txt`) e mostra em **Versão OpenEdge**. Se não houver esse arquivo, aparece "não detectada".
 - **Executável OpenEdge (opcional)**: o programa procura `bin\_progres.exe`, `bin\progres.exe` ou `bin\_progres` dentro do DLC. Pode ser escolhido manualmente com **Procurar…**.
-- **WRKDIR (opcional)**: pasta de trabalho temporária exigida pelo OpenEdge. A compilação ocorre em área isolada dentro dela; o executável compilado nunca é executado automaticamente.
+- **WRKDIR (opcional)**: pasta de trabalho exigida pelo OpenEdge; o programa a passa ao processo de compilação como variável de ambiente `WRKDIR` e confere se ela existe. A validação copia o `.p` gerado para uma pasta temporária própria, criada no diretório temporário do sistema, e compila só essa cópia. O `.r` resultante não é executado automaticamente.
 
 ## 6. Analisar e ler os resultados
 
