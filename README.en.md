@@ -190,6 +190,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
 
+**CI build artifacts (internal testing):** the `build` job in `.github/workflows/ci.yml` runs on `windows-2025` after the tests, on push and PR to `dev` and `main`. It builds the same `.exe` and installer, runs the `.exe` `--self-test` on a synthetic input, and uploads `progress-r-inspector-ci-<sha>` (with `SHA256SUMS.txt`) as an Actions artifact for 7 days. These artifacts are for internal testing only: they are not releases, are not signed, and their hashes differ from the local build (the build is not reproducible). The release stays manual, after audit. Build dependencies are pinned in `packaging\build-requirements.txt`.
+
 ## Quality
 
 ```powershell
@@ -223,7 +225,7 @@ Default suite (release 0.5.2, `stage/47-release-0.5.2`; badge above): `Ran 712 t
 
 - Version in the portable `progress-r-inspector.exe`: FileVersion and ProductVersion come from `pyproject.toml` (single source), checked by `packaging\verify_release.py --product-exe`. The installer uses the same version.
 - User guide: [`docs/user-guide.md`](docs/user-guide.md) (en) and [`docs/guia-de-uso.md`](docs/guia-de-uso.md) (pt-BR), linked from this README.
-- CI: `.github/workflows/ci.yml` on `windows-latest`, Python 3.13, on push and PR to `dev` and `main`: compileall, default suite and `git diff --check`. Build and installer do not run in CI; they are verified locally by `build_release.ps1`.
+- CI: `.github/workflows/ci.yml` on `windows-2025`, Python 3.13, on push and PR to `dev` and `main`: compileall, default suite and `git diff --check`. Since Stage 48, the `build` job produces the installer and exe as internal test artifacts (7 days, unsigned, hashes differ from the local build); the release remains manual, from the audited local build.
 - Decoder v14 and metrics equal to 0.5.x: 452 procedures and 20 functions decoded in the corpus; gate `gate-product-v14` (3317 units, 390 `.r`): 2420 SAME, 0 DIFF. `same` units: 252 = 28 with observable logic + 224 without observable logic.
 - Limits (same as 0.5.1): `APPLY` without behavioural validation; multi-`APPLY`, variable event and static FRAME target remain refused; `CASE` decoded only when empty; screen programs blocked on the module-variable global scope; messages are not compared; tested only on Windows 11 (Sandbox, build 26100); binaries unsigned (SmartScreen); general functional decompilation gate not reached: the product is a partial reconstructor.
 - Release assets: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` and `SHA256SUMS.txt`.
