@@ -9,6 +9,7 @@ altgraph==0.17.4
 pefile==2023.2.7
 pywin32==312
 pywin32-ctypes==0.2.3
+packaging==25.0
 numpy==2.4.6
 PySide6==6.9.0
 PySide6-Addons==6.9.0
