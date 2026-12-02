@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="Release v0.5.1" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-707%20(23%20ignorados)-047857" alt="707 testes" />
+  <img src="https://img.shields.io/badge/testes-711%20(23%20ignorados)-047857" alt="711 testes" />
 </p>
 
 <p align="center">
@@ -207,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão (release 0.5.1): `Ran 695 tests in 129.903s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 695 tests in 334.974s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão (estado atual de `dev`, Etapa 46; badge acima): `Ran 711 tests in 127.737s`, `OK (skipped=23)` local, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. No CI (`windows-latest`, sem `referencias/`): `Ran 711 tests`, `OK (skipped=51)` (run `46873120655`, código `93efae4`). Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 711 tests in 350.209s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Histórico da release 0.5.1: `Ran 695 tests`, `OK (skipped=23)`. Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 

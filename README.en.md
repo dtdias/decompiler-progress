@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="v0.5.1 release" />
   <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-707%20(23%20skipped)-047857" alt="707 tests" />
+  <img src="https://img.shields.io/badge/tests-711%20(23%20skipped)-047857" alt="711 tests" />
 </p>
 
 <p align="center">
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite (release 0.5.1): `Ran 695 tests in 129.903s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 695 tests in 334.974s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite (current state of `dev`, Stage 46; badge above): `Ran 711 tests in 127.737s`; `OK (skipped=23)` locally, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. On CI (`windows-latest`, no `referencias/`): `Ran 711 tests`; `OK (skipped=51)` (run `46873120655`, code `93efae4`). Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 711 tests in 350.209s`; `OK (skipped=1)`. Release 0.5.1 history: `Ran 695 tests`, `OK (skipped=23)`. (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
