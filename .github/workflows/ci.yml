@@ -1,7 +1,8 @@
 name: CI
 
-# Tests only. Build, PyInstaller and Inno Setup are not run here (next step: Windows build job).
+# Tests and test-only Windows build artifacts. No release is published here: release stays manual after audit.
 # referencias/ is git-ignored, so it is absent on runners; corpus-dependent tests skip with a reason.
+# Build artifacts are for internal testing only; binaries are unsigned.
 
 on:
   push:
@@ -18,8 +19,8 @@ concurrency:
 
 jobs:
   tests:
-    name: Tests (windows-latest, Python 3.13)
-    runs-on: windows-latest
+    name: Tests (windows-2025, Python 3.13)
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
@@ -52,3 +53,91 @@ jobs:
         run: |
           git fetch --no-tags origin "${{ github.base_ref }}"
           git diff --check "origin/${{ github.base_ref }}...HEAD"
+
+  build:
+    name: Build artifacts (windows-2025, Python 3.13)
+    needs: tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned build dependencies
+        run: python -m pip install -r packaging/build-requirements.txt
+
+      - name: Locate Inno Setup 6 compiler on the runner image
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          )
+          $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup 6 ISCC.exe not found on the runner image" }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "ISCC=$iscc" -Encoding utf8
+          Write-Output "Inno Setup compiler: $iscc (engine version is printed by ISCC in the build step)"
+
+      - name: Record build tool versions
+        shell: pwsh
+        run: |
+          python --version
+          python -m pip show pyinstaller pyside6 shiboken6 | Select-String -Pattern '^(Name|Version):'
+          python -m pip freeze
+
+      - name: Build portable executable and installer
+        shell: pwsh
+        run: |
+          & .\packaging\build_release.ps1 -Python python -Iscc $env:ISCC
+          if ($LASTEXITCODE -ne 0) { throw "build_release.ps1 failed with exit code $LASTEXITCODE" }
+
+      - name: Verify artifacts (allowlist, product version, installer fallback)
+        shell: pwsh
+        run: |
+          python packaging\verify_release.py --artifact dist\progress-r-inspector.exe --artifact installer-output\progress-r-inspector-setup.exe --product-exe dist\progress-r-inspector.exe
+          if ($LASTEXITCODE -ne 0) { throw "verify_release.py failed with exit code $LASTEXITCODE" }
+
+      - name: Self-test portable executable on a synthetic input
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "selftest"
+          $sample = Join-Path $work "synthetic-sample.r"
+          $out = Join-Path $work "out"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          [IO.File]::WriteAllText($sample, "synthetic`n", [Text.Encoding]::ASCII)
+          $process = Start-Process -FilePath (Resolve-Path ".\dist\progress-r-inspector.exe") -ArgumentList @("--self-test", $sample, $out) -Wait -PassThru -NoNewWindow
+          if ($process.ExitCode -ne 0) { throw "self-test exit code $($process.ExitCode)" }
+          $result = Get-Content -Raw -LiteralPath (Join-Path $out "self-test.json") | ConvertFrom-Json
+          if ($result.status -ne "pass" -or $result.source_encoding -ne "cp850" -or $result.result_class -ne "metadata") {
+            throw "self-test result is not a passing metadata CP850 run"
+          }
+          Write-Output "self-test: status=$($result.status) result_class=$($result.result_class) source_encoding=$($result.source_encoding)"
+
+      - name: Stage artifacts and write SHA256SUMS.txt (release format)
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE "ci-artifacts"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath "installer-output\progress-r-inspector-setup.exe" -Destination $stage
+          Copy-Item -LiteralPath "dist\progress-r-inspector.exe" -Destination $stage
+          $lines = foreach ($name in @("progress-r-inspector-setup.exe", "progress-r-inspector.exe")) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage $name)).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          [IO.File]::WriteAllText((Join-Path $stage "SHA256SUMS.txt"), (($lines -join "`n") + "`n"), [Text.Encoding]::ASCII)
+          Get-Content -LiteralPath (Join-Path $stage "SHA256SUMS.txt")
+
+      - name: Upload build artifacts (internal test only, 7 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: progress-r-inspector-ci-${{ github.sha }}
+          path: ci-artifacts/
+          if-no-files-found: error
+          retention-days: 7
