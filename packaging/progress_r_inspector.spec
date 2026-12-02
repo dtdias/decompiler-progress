@@ -31,4 +31,5 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    version=str(ROOT / "build" / "version-info.txt"),
 )
