@@ -38,7 +38,7 @@ Without them the program only inspects and writes the documentary `.p`. OpenEdge
 
 - **Caminho Progress** (Progress path): the OpenEdge DLC folder. When filled in, the program reads the `version` file (or `VERSION` / `version.txt`) and shows it in **Versão OpenEdge** (OpenEdge version). If there is no such file, it shows "não detectada" (not detected).
 - **Executável OpenEdge (opcional)** (OpenEdge executable, optional): the program looks for `bin\_progres.exe`, `bin\progres.exe` or `bin\_progres` inside the DLC. You can also choose it with **Procurar…**.
-- **WRKDIR (opcional)** (working directory, optional): temporary working folder required by OpenEdge. Compilation happens in an isolated area inside it; a compiled output is never executed automatically.
+- **WRKDIR (opcional)** (working directory, optional): working folder required by OpenEdge. The program passes it to the compile process as the `WRKDIR` environment variable and checks that it exists. Validation copies the generated `.p` into its own temporary folder, created in the system temporary directory, and compiles only that copy. The resulting `.r` is never executed automatically.
 
 ## 6. Analyse and read the results
 
