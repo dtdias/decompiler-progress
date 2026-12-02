@@ -16,10 +16,10 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.5.0-047857" alt="v0.5.0 release" />
+  <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="v0.5.1 release" />
   <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-694%20(23%20skipped)-047857" alt="694 tests; 23 skipped in the default suite" />
+  <img src="https://img.shields.io/badge/tests-695%20(23%20skipped)-047857" alt="695 tests" />
 </p>
 
 <p align="center">
@@ -185,7 +185,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.1
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite (release 0.5.0): `Ran 694 tests in 256.506s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 694 tests in 513.749s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite (release 0.5.1): `Ran 695 tests in 129.903s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 695 tests in 334.974s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -217,6 +217,14 @@ Default suite (release 0.5.0): `Ran 694 tests in 256.506s`; `OK (skipped=23)`, w
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): Phase 1 verification.
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
+
+## Release 0.5.1
+
+- Cleaner output: the not-validated notice (`BEHAVIOUR` comment, "compilation only") was removed from the generated `.p`, from the Code .p tab and from the logs. The classification stays in the JSON report: `procedure_type_provenance[].behaviour_evidence: none-for-rule` and `result_class`. The `.p` header keeps `Result: PARTIAL NON-COMPILABLE`.
+- Decoder v14 and metrics equal to 0.5.0: 452 procedures and 20 functions decoded in the corpus; gate `gate-product-v14` (3317 units, 390 `.r`): 2420 SAME, 0 DIFF. `same` units: 252 = 28 with observable logic + 224 without observable logic (146 no-op `pi-trata-state`/`state-changed`, 78 vacuous `local-exit`).
+- Stages 43 and 44 recorded (negative measurements, no product change): FIND gave no gain; SYSTEM-DIALOG and others have no proven size; FOR EACH has an underived layout and its gain was not measured. Decoder expansion is closed for now; the next focus is production (PRD Phase 4).
+- Limits (same as 0.5.0): `APPLY` without behavioural validation (UI effect; the 78 vacuous `SAME` do not count); multi-`APPLY`, variable event and static FRAME target remain refused; `CASE` decoded only when empty; screen programs blocked on the module-variable global scope; messages are not compared; tested only on Windows 11 (Sandbox, build 26100); binaries unsigned (SmartScreen); the portable `.exe` has no version resource; general functional decompilation gate not reached: the product is a partial reconstructor.
+- Release assets: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` and `SHA256SUMS.txt`.
 
 ## Release 0.5.0
 

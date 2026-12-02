@@ -178,7 +178,6 @@ def _type_provenance_comments(item: dict) -> list[str]:
             alternatives = ", ".join(str(alt) for alt in entry.get("alternatives", []))
             out.append(f"/* TYPE provenance: {entry.get('rendered')} equivalente a {alternatives} "
                        f"(indistinguiveis no R-code); palavra-chave original nao recuperavel. */")
-    out.append(f"/* BEHAVIOUR: {BEHAVIOUR_EVIDENCE_NOTE}. */")
     return out
 
 
@@ -271,7 +270,7 @@ def build_documentary_reconstruction(
     ]
 
     if decoded_functions or decoded_procedures:
-        lines[9] = " * Reconstructed functions/procedures below are partial, unvalidated ABL; other content is documentary."
+        lines[9] = " * Reconstructed functions/procedures below are partial ABL; other content is documentary."
         lines[10] = " * Unknown instruction bodies are never fabricated."
         lines.extend([
             f"/* {'FUNCTIONS' if decoded_functions else 'PROCEDURES'} RECONSTRUCTED BY "
