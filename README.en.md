@@ -16,10 +16,10 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Output-CP850-164e63" alt="CP850 output" />
-  <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="v0.5.1 release" />
+  <img src="https://img.shields.io/badge/release-v0.5.2-047857" alt="v0.5.2 release" />
   <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-695%20(23%20skipped)-047857" alt="695 tests" />
+  <img src="https://img.shields.io/badge/tests-712%20(23%20skipped)-047857" alt="712 tests" />
 </p>
 
 <p align="center">
@@ -185,7 +185,7 @@ In the desktop application, the OpenEdge executable and version are kept in the 
 ### Build the installer
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.1
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.2
 ```
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
@@ -199,7 +199,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Default suite (release 0.5.1): `Ran 695 tests in 129.903s`; `OK (skipped=23)`, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 695 tests in 334.974s`; `OK (skipped=1)` (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
+Default suite (release 0.5.2, `stage/47-release-0.5.2`; badge above): `Ran 712 tests in 128.787s`; `OK (skipped=23)` locally, with neither `PROGRESS_R_EVIDENCE_GATE` nor `PROGRESS_R_OPENEDGE_DLC` set. CI of PR #112 (release 0.5.2, `windows-latest`, no `referencias/`, code `aa6459b`, run `46894511936`): `Ran 712 tests`; `OK (skipped=51)`. Opt-in run with `PROGRESS_R_EVIDENCE_GATE=1` and `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 712 tests in 342.060s`; `OK (skipped=1)`. Release 0.5.1 history: `Ran 695 tests`, `OK (skipped=23)`. (skip: PowerShell syntax test, opt-in with `PROGRESS_R_TEST_POWERSHELL=1`). Decoder v11 opt-in equality depends on local evidence (`expr-29`), not versioned. Tests requiring local evidence or a real OpenEdge depend on these settings; `PROGRESS_R_OPENEDGE_DLC` must point to a valid installation for OpenEdge tests. VS Code has F5 configurations for the suites and the desktop application.
 
 ## Privacy and operation
 
@@ -213,10 +213,20 @@ Default suite (release 0.5.1): `Ran 695 tests in 129.903s`; `OK (skipped=23)`, w
 
 - [`PRD.md`](PRD.md): product scope, phases and gates (Portuguese).
 - [`PROGRESSO.md`](PROGRESSO.md): current state and staged plan (Portuguese).
+- [`docs/user-guide.md`](docs/user-guide.md): user guide (install, output folder, reading results, command line and limits). Portuguese version: [`docs/guia-de-uso.md`](docs/guia-de-uso.md).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): history with evidence and hashes (Portuguese).
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): Phase 1 verification.
 - [`docs/format-observations.md`](docs/format-observations.md): notes on the R-code format.
 - [`AGENTS.md`](AGENTS.md): repository operating rules.
+
+## Release 0.5.2
+
+- Version in the portable `progress-r-inspector.exe`: FileVersion and ProductVersion come from `pyproject.toml` (single source), checked by `packaging\verify_release.py --product-exe`. The installer uses the same version.
+- User guide: [`docs/user-guide.md`](docs/user-guide.md) (en) and [`docs/guia-de-uso.md`](docs/guia-de-uso.md) (pt-BR), linked from this README.
+- CI: `.github/workflows/ci.yml` on `windows-latest`, Python 3.13, on push and PR to `dev` and `main`: compileall, default suite and `git diff --check`. Build and installer do not run in CI; they are verified locally by `build_release.ps1`.
+- Decoder v14 and metrics equal to 0.5.x: 452 procedures and 20 functions decoded in the corpus; gate `gate-product-v14` (3317 units, 390 `.r`): 2420 SAME, 0 DIFF. `same` units: 252 = 28 with observable logic + 224 without observable logic.
+- Limits (same as 0.5.1): `APPLY` without behavioural validation; multi-`APPLY`, variable event and static FRAME target remain refused; `CASE` decoded only when empty; screen programs blocked on the module-variable global scope; messages are not compared; tested only on Windows 11 (Sandbox, build 26100); binaries unsigned (SmartScreen); general functional decompilation gate not reached: the product is a partial reconstructor.
+- Release assets: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` and `SHA256SUMS.txt`.
 
 ## Release 0.5.1
 

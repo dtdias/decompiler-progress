@@ -16,10 +16,10 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
-  <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="Release v0.5.1" />
+  <img src="https://img.shields.io/badge/release-v0.5.2-047857" alt="Release v0.5.2" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-695%20(23%20ignorados)-047857" alt="695 testes" />
+  <img src="https://img.shields.io/badge/testes-712%20(23%20ignorados)-047857" alt="712 testes" />
 </p>
 
 <p align="center">
@@ -193,7 +193,7 @@ Na aplicação desktop, executável e versão do OpenEdge ficam nas configuraç�
 ### Gerar o instalador
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.1
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.2
 ```
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
@@ -207,7 +207,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão (release 0.5.1): `Ran 695 tests in 129.903s`, `OK (skipped=23)`, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 695 tests in 334.974s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão (release 0.5.2, `stage/47-release-0.5.2`; badge acima): `Ran 712 tests in 128.787s`, `OK (skipped=23)` local, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. CI do PR #112 (release 0.5.2, `windows-latest`, sem `referencias/`, código `aa6459b`, run `46894511936`): `Ran 712 tests`, `OK (skipped=51)`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 712 tests in 342.060s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Histórico da release 0.5.1: `Ran 695 tests`, `OK (skipped=23)`. Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -221,10 +221,20 @@ Suíte padrão (release 0.5.1): `Ran 695 tests in 129.903s`, `OK (skipped=23)`, 
 
 - [`PRD.md`](PRD.md): escopo, fases e gates do produto.
 - [`PROGRESSO.md`](PROGRESSO.md): estado atual e plano por etapas.
+- [`docs/guia-de-uso.md`](docs/guia-de-uso.md): guia de uso (instalação, pasta de saída, leitura dos resultados, linha de comando e limites).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): histórico com evidências e hashes.
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
 - [`docs/format-observations.md`](docs/format-observations.md): observações sobre o formato R-code.
 - [`AGENTS.md`](AGENTS.md): regras operacionais do repositório.
+
+## Release 0.5.2
+
+- Versão no `progress-r-inspector.exe` portátil: FileVersion e ProductVersion vêm de `pyproject.toml` (fonte única), conferidos por `packaging\verify_release.py --product-exe`. O instalador usa a mesma versão.
+- Guia de uso: [`docs/guia-de-uso.md`](docs/guia-de-uso.md) (pt-BR) e [`docs/user-guide.md`](docs/user-guide.md) (en), linkados neste README.
+- CI: `.github/workflows/ci.yml` em `windows-latest`, Python 3.13, em push e PR para `dev` e `main`: compileall, suíte padrão e `git diff --check`. Build e instalador não rodam no CI; são verificados localmente pelo `build_release.ps1`.
+- Decoder v14 e métricas iguais à 0.5.x: 452 procedures e 20 funções decodificadas no corpus; gate `gate-product-v14` (3317 unidades, 390 `.r`): 2420 SAME, 0 DIFF. Unidades `same`: 252 = 28 com lógica observável + 224 sem lógica observável.
+- Limites (iguais à 0.5.1): `APPLY` sem validação comportamental; multi-`APPLY`, evento variável e alvo FRAME estático continuam recusados; `CASE` decodificado só quando vazio; programas de tela bloqueados no escopo global de variáveis de módulo; mensagens não são comparadas; testado apenas em Windows 11 (Sandbox, build 26100); binários não assinados (SmartScreen); gate de descompilação funcional geral não atingido: o produto é um reconstrutor parcial.
+- Assets da release: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` e `SHA256SUMS.txt`.
 
 ## Release 0.5.1
 

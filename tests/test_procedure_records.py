@@ -1,6 +1,10 @@
 from pathlib import Path
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 
 from progress_decompiler.procedure_records import (
     extract_proc_records,
@@ -48,6 +52,7 @@ class ProcedureRecordTests(unittest.TestCase):
         self.assertEqual((), records[0].parameters)
         self.assertEqual(["1 missing-fields"], list(records[0].malformed_fields))
 
+    @requires_reference("matador.r")
     def test_matador_has_twelve_records_and_nineteen_parameters(self) -> None:
         records = extract_proc_records(REPO_ROOT / "referencias" / "matador.r")
 
@@ -55,6 +60,7 @@ class ProcedureRecordTests(unittest.TestCase):
         self.assertEqual(19, sum(len(record.parameters) for record in records))
         self.assertTrue(all(record.rule == "proc_signature_record_v1" for record in records))
 
+    @requires_reference("matador.r", "matador.w")
     def test_source_signature_oracle_extracts_matador_parameters(self) -> None:
         signatures = source_procedure_parameters(REPO_ROOT / "referencias" / "matador.w")
 
