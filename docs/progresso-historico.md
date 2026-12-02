@@ -1,7 +1,8 @@
 # Progresso — histórico de sessões
 
-## 2026-12-02 — stage/47-release-0.5.2 — release v0.5.2 (Fase 1, sem commit, sem tag, sem release)
+## 2026-12-02 — stage/47-release-0.5.2 — release v0.5.2 (publicada: PR #112 → `dev`, PR #113 `dev` → `main`, tag `v0.5.2`, release `latest`, não prerelease)
 
+- Publicação (2026-12-02, após supervisor `APROVADO COM RESSALVAS` e autorização do usuário): PR #112 `stage/47-release-0.5.2` → `dev` mesclado em 13:56:36Z; PR #113 `dev` → `main` ("release: v0.5.2 (Etapas 46 e 47)") mesclado em 13:58:58Z; tag anotada `v0.5.2` em `origin` (objeto da tag `79f35cb`); GitHub release `v0.5.2` publicada em 13:59:31Z, `Latest`, não prerelease. Verificado com `gh pr list`, `gh release list` e `git ls-remote --tags origin v0.5.2`.
 - Branch `stage/47-release-0.5.2` a partir de `dev` 6f9d593 (PR #111 mesclado). Versão 0.5.2 em `pyproject.toml` (fonte única), `packaging/installer.iss` (fallback `AppVersion`, exigido por `verify_release.py`) e `src/progress_decompiler/gui/main_window.py` (texto "Sobre"; teste `test_gui_about_text_uses_pyproject_version` novo). `build_release.ps1` não tem literal de versão.
 - Decoder v14 e `gate-product-v14` inalterados; métricas iguais à 0.5.1 (452 procedures + 20 funções; 2420 SAME, 0 DIFF; 252 `same` = 28 + 224).
 - Verificações: suíte padrão `Ran 712 tests in 128.787s`, `OK (skipped=23)`; opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`) `Ran 712 tests in 342.060s`, `OK (skipped=1)`; `compileall` exit 0; `build_release.ps1` exit 0 com `Product version verified ... = 0.5.2`; `FileVersion`/`ProductVersion` do `progress-r-inspector.exe` = `0.5.2`; `ProductVersion` do setup = `0.5.2`; smoke: `--self-test` `pass`, CLI em `referencias/dvac01a.r` exit 0 (`.p` CP850 estrito, sem `BEHAVIOUR`/`unvalidated`); homologação Windows Sandbox `status: pass`, `wsb list --raw` vazio antes e depois.
