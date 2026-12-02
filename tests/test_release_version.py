@@ -23,6 +23,11 @@ class VersionResourceTests(unittest.TestCase):
             declared = tomllib.load(stream)["project"]["version"]
         self.assertEqual(declared, version_info.read_project_version(ROOT / "pyproject.toml"))
 
+    def test_gui_about_text_uses_pyproject_version(self) -> None:
+        declared = version_info.read_project_version(ROOT / "pyproject.toml")
+        source = (ROOT / "src" / "progress_decompiler" / "gui" / "main_window.py").read_text(encoding="utf-8")
+        self.assertIn(f'"Progress R Inspector v{declared}\\n\\n"', source)
+
     def test_rejects_non_semver_pyproject_version(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             pyproject = Path(temporary_directory) / "pyproject.toml"
