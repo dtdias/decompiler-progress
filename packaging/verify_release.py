@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from pathlib import Path
+import re
 import sys
 
 from version_info import read_project_version
@@ -19,11 +20,22 @@ ALLOWED_SPEC_VERSION = 'version=str(ROOT / "build" / "version-info.txt")'
 ALLOWED_INSTALLER_SOURCE = 'Source: "..\\dist\\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion'
 FORBIDDEN_TERMS = ("referencias", "graphify-out", ".venv", "build", "installer-output")
 VERSION_KEYS = ("FileVersion", "ProductVersion", "ProductName", "CompanyName", "FileDescription")
+INSTALLER_APP_VERSION = re.compile(r'^#define AppVersion "([^"]+)"', re.MULTILINE)
+
+
+def check_installer_fallback_version(installer_text: str, expected: str) -> None:
+    """Fail closed unless the Inno Setup AppVersion fallback equals the pyproject version."""
+    match = INSTALLER_APP_VERSION.search(installer_text)
+    if match is None:
+        raise ValueError("installer.iss has no #define AppVersion fallback")
+    if match.group(1) != expected:
+        raise ValueError(f"installer.iss AppVersion {match.group(1)!r} differs from pyproject version {expected!r}")
 
 
 def verify_release_manifest(root: Path) -> None:
     spec = (root / "packaging" / "progress_r_inspector.spec").read_text(encoding="utf-8")
     installer = (root / "packaging" / "installer.iss").read_text(encoding="utf-8")
+    check_installer_fallback_version(installer, read_project_version(root / "pyproject.toml"))
     if ALLOWED_SPEC_DATA not in spec:
         raise ValueError("PyInstaller data manifest differs from the approved profile-only allowlist")
     if ALLOWED_SPEC_VERSION not in spec:
