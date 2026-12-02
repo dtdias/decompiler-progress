@@ -190,6 +190,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
 
+**CI build artifacts (internal testing):** the `build` job in `.github/workflows/ci.yml` runs on `windows-latest` after the tests, on push and PR to `dev` and `main`. It builds the same `.exe` and installer, runs the `.exe` `--self-test` on a synthetic input, and uploads `progress-r-inspector-ci-<sha>` (with `SHA256SUMS.txt`) as an Actions artifact for 7 days. These artifacts are for internal testing only: they are not releases, are not signed, and their hashes differ from the local build (the build is not reproducible). The release stays manual, after audit. Build dependencies are pinned in `packaging\build-requirements.txt`.
+
 ## Quality
 
 ```powershell
