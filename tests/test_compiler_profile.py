@@ -1,6 +1,10 @@
 """Regression tests for the frozen controlled header observations."""
 
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 from pathlib import Path
 
 from progress_decompiler.compiler_profile import RULE_SHA256, classify_compiler_header
@@ -20,6 +24,7 @@ class CompilerProfileTests(unittest.TestCase):
                 self.assertEqual(result["provenance"]["length"], 3)
         self.assertEqual(classify_compiler_header(bytes(18))["profile"], "unknown")
 
+    @requires_reference("matador.r")
     def test_real_corpus_signature_distribution(self):
         root = Path(__file__).resolve().parents[1] / "referencias"
         files = list(root.rglob("*.r"))
@@ -27,6 +32,7 @@ class CompilerProfileTests(unittest.TestCase):
         self.assertTrue(all(classify_compiler_header(p.read_bytes())["profile"] == "12.2"
                             for p in files))
 
+    @requires_reference("matador.r")
     def test_reports_propagate_the_observed_signature(self):
         root = Path(__file__).resolve().parents[1] / "referencias"
         report = build_inspection_report(root / "matador.r")

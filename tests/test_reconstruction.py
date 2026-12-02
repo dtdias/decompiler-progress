@@ -3,6 +3,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 from unittest.mock import patch
 
 from progress_decompiler import cli
@@ -490,6 +494,7 @@ class ReconstructionTests(unittest.TestCase):
         self.assertIn("WARNINGS", source)
         self.assertIn(reason, source)
 
+    @requires_reference("matador.r")
     def test_refused_assign_family_reason_differs_for_a_real_non_family_r_code(self) -> None:
         matador = REPO_ROOT / "referencias" / "matador.r"
         with tempfile.TemporaryDirectory() as temporary_directory:

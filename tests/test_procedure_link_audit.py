@@ -4,6 +4,10 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 
 from progress_decompiler.procedure_link_audit import audit_retained_procedure_links
 from progress_decompiler.segments import RCODE_MAGIC
@@ -48,6 +52,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
             "runs": runs,
         }
 
+    @requires_reference("matador.r")
     def test_audits_hash_pinned_matador_artifact(self) -> None:
         r_code = REPO_ROOT / "referencias" / "matador.r"
         data = r_code.read_bytes()
@@ -82,6 +87,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
         self.assertEqual({"12": 1}, result["coverage"]["procedure_record_count_by_run"])
         self.assertEqual(12, len(result["run_reports"][0]["procedure_code_links"]))
 
+    @requires_reference("matador.r")
     def test_hash_mismatch_blocks_admission(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         source_report = {
@@ -112,6 +118,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
         self.assertTrue(any(item["reason"] == "r-code-sha256-mismatch" for item in result["errors"]))
         self.assertEqual({}, result["coverage"]["link_status_counts"])
 
+    @requires_reference("matador.r")
     def test_declared_contract_rejects_missing_slot(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         source_report = self._declared_report(
@@ -133,6 +140,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
         self.assertTrue(any(item["reason"] == "declared-slots-missing" for item in result["errors"]))
         self.assertTrue(any(item["reason"] == "declared-slots-not-admitted" for item in result["errors"]))
 
+    @requires_reference("matador.r")
     def test_declared_contract_rejects_duplicate_slot_and_excludes_it_from_coverage(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         run = self._declared_run(data)
@@ -165,6 +173,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
         self.assertEqual({"expected": 1, "checked": 0, "admitted": 0, "rejected": 0}, result["runs"])
         self.assertTrue(any(item["reason"] == "declared-slots-missing" for item in result["errors"]))
 
+    @requires_reference("matador.r")
     def test_invalid_declared_contract_fails_closed_and_excludes_coverage(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         source_report = self._declared_report([self._declared_run(data)], ["matador"])
@@ -192,6 +201,7 @@ class ProcedureLinkAuditTests(unittest.TestCase):
             )
         )
 
+    @requires_reference("matador.r")
     def test_size_mismatch_blocks_admission_and_coverage(self) -> None:
         data = (REPO_ROOT / "referencias" / "matador.r").read_bytes()
         source_report = {

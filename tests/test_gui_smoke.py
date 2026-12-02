@@ -194,7 +194,9 @@ class GuiSmokeTests(unittest.TestCase):
                 window._start_analysis()
                 self.assertIsNone(window._thread)
                 QTimer.singleShot(320, lambda: timer_fired.append(True))
-                QTest.qWait(330)
+                # The lookup sleeps 0.45 s from ~0.30 s (debounce). Wait 420 ms, not 330 ms: Windows timer
+                # ticks (~16 ms) on loaded runners delivered the 320 ms timer after 330 ms (CI run 46869580593).
+                QTest.qWait(420)
                 QApplication.processEvents()
                 self.assertTrue(timer_fired, "UI timer event did not run during background lookup")
                 started = time.monotonic()

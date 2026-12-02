@@ -593,7 +593,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Sobre — Progress R Inspector",
-            "Progress R Inspector v0.5.1\n\n"
+            "Progress R Inspector v0.5.2\n\n"
             "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
             "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
             "• Privacidade: O produto final não inclui nem exige corpus de referência interno.\n"
