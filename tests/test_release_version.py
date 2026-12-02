@@ -51,6 +51,25 @@ class VersionResourceTests(unittest.TestCase):
             version_info.render_version_file("0.5.1rc1")
 
 
+class InstallerFallbackVersionTests(unittest.TestCase):
+    def test_matching_fallback_passes(self) -> None:
+        verify_release.check_installer_fallback_version('#define AppVersion "0.5.1"\r\n', "0.5.1")
+
+    def test_mismatched_fallback_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "AppVersion '0.4.0' differs"):
+            verify_release.check_installer_fallback_version('#define AppVersion "0.4.0"\n', "0.5.1")
+
+    def test_missing_fallback_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no #define AppVersion"):
+            verify_release.check_installer_fallback_version("[Setup]\n", "0.5.1")
+
+    def test_repository_installer_matches_pyproject(self) -> None:
+        installer = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
+        verify_release.check_installer_fallback_version(
+            installer, version_info.read_project_version(ROOT / "pyproject.toml")
+        )
+
+
 class ProductVersionCheckTests(unittest.TestCase):
     def test_matching_versions_pass(self) -> None:
         verify_release.check_product_version({"FileVersion": "0.5.1", "ProductVersion": "0.5.1"}, "0.5.1")
