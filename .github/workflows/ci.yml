@@ -1,0 +1,54 @@
+name: CI
+
+# Tests only. Build, PyInstaller and Inno Setup are not run here (next step: Windows build job).
+# referencias/ is git-ignored, so it is absent on runners; corpus-dependent tests skip with a reason.
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (windows-latest, Python 3.13)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONPATH: src
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install project with desktop extra
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[desktop]"
+
+      - name: Compile sources, tests and packaging scripts
+        run: python -m compileall -q src tests packaging
+
+      - name: Run test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Check whitespace errors in the pull request
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          git diff --check "origin/${{ github.base_ref }}...HEAD"

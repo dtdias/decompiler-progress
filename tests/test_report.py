@@ -1,6 +1,10 @@
 from pathlib import Path
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 from unittest.mock import patch
 
 from progress_decompiler.assign_decoder import decode_assign_literals
@@ -16,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReportTests(unittest.TestCase):
+    @requires_reference("matador.r")
     def test_report_keeps_metadata_claim_and_provenance(self) -> None:
         report = build_inspection_report(
             REPO_ROOT / "referencias" / "matador.r",
@@ -125,6 +130,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual("partial-non-compilable", report["reconstruction"]["result_class"])
         self.assertNotIn("provenance", report["reconstruction"])
 
+    @requires_reference("matador.r")
     def test_refused_assign_family_serializes_checks_without_inventing_abl(self) -> None:
         """Three distinct `_unknown` call sites (assign_decoder.py:156, 159, 203), each with
         its own `reason`, serialize the decoder's `checks` verbatim and never fabricate

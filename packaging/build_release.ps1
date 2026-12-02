@@ -2,7 +2,7 @@
 param(
     [string]$Python = "python",
     [string]$Iscc = "iscc",
-    [string]$Version = "0.5.1"
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +35,24 @@ if ($parseFailures.Count -gt 0) {
     throw ("PowerShell syntax errors:`n" + ($parseFailures -join "`n"))
 }
 
+# The release version lives only in pyproject.toml [project].version; -Version may repeat it but never change it.
+$VersionScript = Join-Path $Root "packaging\version_info.py"
+$ProjectVersion = (& $Python $VersionScript --print-version).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $ProjectVersion) {
+    throw "Cannot read release version from pyproject.toml"
+}
+if (-not $Version) {
+    $Version = $ProjectVersion
+}
+if ($Version -ne $ProjectVersion) {
+    throw "-Version $Version differs from pyproject.toml version $ProjectVersion; change pyproject.toml instead"
+}
+$VersionResource = Join-Path $Build "version-info.txt"
+& $Python $VersionScript --output $VersionResource
+if ($LASTEXITCODE -ne 0) {
+    throw "Version resource generation failed with exit code $LASTEXITCODE"
+}
+
 & $Python -m PyInstaller --noconfirm --clean `
     --distpath $Dist `
     --workpath $Build `
@@ -43,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
 
-& $Python (Join-Path $Root "packaging\verify_release.py") --artifact $Executable
+& $Python (Join-Path $Root "packaging\verify_release.py") --artifact $Executable --product-exe $Executable
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller artifact verification failed with exit code $LASTEXITCODE"
 }
