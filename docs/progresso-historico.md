@@ -1,5 +1,12 @@
 # Progresso — histórico de sessões
 
+## 2026-12-02 — stage/47-release-0.5.2 — release v0.5.2 (Fase 1, sem commit, sem tag, sem release)
+
+- Branch `stage/47-release-0.5.2` a partir de `dev` 6f9d593 (PR #111 mesclado). Versão 0.5.2 em `pyproject.toml` (fonte única), `packaging/installer.iss` (fallback `AppVersion`, exigido por `verify_release.py`) e `src/progress_decompiler/gui/main_window.py` (texto "Sobre"; teste `test_gui_about_text_uses_pyproject_version` novo). `build_release.ps1` não tem literal de versão.
+- Decoder v14 e `gate-product-v14` inalterados; métricas iguais à 0.5.1 (452 procedures + 20 funções; 2420 SAME, 0 DIFF; 252 `same` = 28 + 224).
+- Verificações: suíte padrão `Ran 712 tests in 128.787s`, `OK (skipped=23)`; opt-in (`PROGRESS_R_EVIDENCE_GATE=1`, `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`) `Ran 712 tests in 342.060s`, `OK (skipped=1)`; `compileall` exit 0; `build_release.ps1` exit 0 com `Product version verified ... = 0.5.2`; `FileVersion`/`ProductVersion` do `progress-r-inspector.exe` = `0.5.2`; `ProductVersion` do setup = `0.5.2`; smoke: `--self-test` `pass`, CLI em `referencias/dvac01a.r` exit 0 (`.p` CP850 estrito, sem `BEHAVIOUR`/`unvalidated`); homologação Windows Sandbox `status: pass`, `wsb list --raw` vazio antes e depois.
+- Evidência: `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.5.2\` (`timeline.txt`, logs brutos, `assets\`, `smoke\`, `homologation\`, `release-manifest.json`).
+
 ## 2026-12-02 — stage/46-product-polish — Etapa 46 (Fase 4 do PRD, itens sem dependência externa; PR #111 para `dev`, sem merge)
 
 - Branch `stage/46-product-polish` a partir de `dev` 79b3bdb. Commits, em ordem: `ab654b7` `build(packaging): embed version resource in portable exe`; `5fa59fa` `docs(guide): add user guide in pt-BR and en`; `71951cd` `ci: run tests on windows`; `2d87754` `test: skip corpus-dependent tests without referencias`; `a2c4e1d` `test(gui): widen timer margin in slow DLC lookup test`; `00750de` `docs(progress): record stage 46`; `a3e779e` `docs(guide): correct WRKDIR description`; `46378cb` `docs(progress): correct sandbox evidence wording`; `93efae4` `test(packaging): fail closed when installer AppVersion differs from pyproject`; e o commit de alinhamento de evidências (`docs(progress): align stage 46 evidence`). Push de `stage/46-product-polish` e PR #111 para `dev` abertos (`gh pr create`); nenhum merge, nenhuma tag, nenhuma release.
