@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   tests:
-    name: Tests (windows-latest, Python 3.13)
-    runs-on: windows-latest
+    name: Tests (windows-2025, Python 3.13)
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
@@ -55,9 +55,9 @@ jobs:
           git diff --check "origin/${{ github.base_ref }}...HEAD"
 
   build:
-    name: Build artifacts (windows-latest, Python 3.13)
+    name: Build artifacts (windows-2025, Python 3.13)
     needs: tests
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
