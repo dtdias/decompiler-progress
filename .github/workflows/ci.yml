@@ -83,7 +83,7 @@ jobs:
           $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
           if (-not $iscc) { throw "Inno Setup 6 ISCC.exe not found on the runner image" }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "ISCC=$iscc" -Encoding utf8
-          Write-Output "Inno Setup compiler: $iscc (file version $((Get-Item -LiteralPath $iscc).VersionInfo.FileVersion))"
+          Write-Output "Inno Setup compiler: $iscc (engine version is printed by ISCC in the build step)"
 
       - name: Record build tool versions
         shell: pwsh
