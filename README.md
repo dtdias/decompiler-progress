@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/release-v0.5.1-047857" alt="Release v0.5.1" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-695%20(23%20ignorados)-047857" alt="695 testes" />
+  <img src="https://img.shields.io/badge/testes-707%20(23%20ignorados)-047857" alt="707 testes" />
 </p>
 
 <p align="center">
@@ -221,6 +221,7 @@ Suíte padrão (release 0.5.1): `Ran 695 tests in 129.903s`, `OK (skipped=23)`, 
 
 - [`PRD.md`](PRD.md): escopo, fases e gates do produto.
 - [`PROGRESSO.md`](PROGRESSO.md): estado atual e plano por etapas.
+- [`docs/guia-de-uso.md`](docs/guia-de-uso.md): guia de uso (instalação, pasta de saída, leitura dos resultados, linha de comando e limites).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): histórico com evidências e hashes.
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
 - [`docs/format-observations.md`](docs/format-observations.md): observações sobre o formato R-code.
