@@ -2,6 +2,10 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 
 from progress_decompiler.binary_reader import BinaryBoundsError
 from progress_decompiler.segments import (
@@ -64,6 +68,7 @@ class SegmentParserTests(unittest.TestCase):
 
         self.assertEqual((), result.segments)
 
+    @requires_reference("matador.r")
     def test_parses_matador_segments(self) -> None:
         matador_path = REPO_ROOT / "referencias" / "matador.r"
         res = extract_segments(matador_path)
@@ -83,6 +88,7 @@ class SegmentParserTests(unittest.TestCase):
             self.assertGreater(seg.size, 0)
             self.assertLessEqual(seg.offset + seg.size, res.total_file_size)
 
+    @requires_reference("matador.r")
     def test_all_referencias_corpus_files_parse_cleanly(self) -> None:
         corpus_files = list((REPO_ROOT / "referencias").rglob("*.r"))
         self.assertGreaterEqual(len(corpus_files), 12)
@@ -129,11 +135,13 @@ class SegmentParserTests(unittest.TestCase):
                 )
             )
 
+    @requires_reference("matador.r")
     def test_rejects_oversized_file(self) -> None:
         matador_path = REPO_ROOT / "referencias" / "matador.r"
         with self.assertRaises(BinaryBoundsError):
             extract_segments(matador_path, max_file_bytes=100)
 
+    @requires_reference("matador.r")
     def test_segment_byte_evidence_hashes_verified_ranges(self) -> None:
         evidence = segment_byte_evidence((REPO_ROOT / "referencias" / "matador.r").read_bytes())
 

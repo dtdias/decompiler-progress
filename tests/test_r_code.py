@@ -1,6 +1,10 @@
 from pathlib import Path
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 
 from progress_decompiler.binary_reader import BinaryBoundsError
 from progress_decompiler.r_code import (
@@ -97,6 +101,7 @@ class RCodeEvidenceTests(unittest.TestCase):
         self.assertEqual(256, report["hex_preview"]["byte_count"])
         self.assertTrue(report["hex_preview"]["truncated"])
 
+    @requires_reference("matador.r")
     def test_matador_report_contains_bounded_binary_evidence(self) -> None:
         report = build_inspection_report(REPO_ROOT / "referencias" / "matador.r")
         metadata = report["r_code_metadata"]
