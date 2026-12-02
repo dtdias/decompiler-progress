@@ -4,6 +4,10 @@ import io
 import json
 import tempfile
 import unittest
+try:
+    from reference_corpus import requires_reference
+except ImportError:  # imported as tests.<module>
+    from tests.reference_corpus import requires_reference
 from unittest.mock import patch
 
 from progress_decompiler.corpus import (
@@ -75,6 +79,7 @@ class CorpusTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_pair_manifest(root, files)
 
+    @requires_reference("matador.r")
     def test_matador_has_twelve_structural_procedure_names(self) -> None:
         procedures = extract_procedures(REPO_ROOT / "referencias" / "matador.r")
 
@@ -113,6 +118,7 @@ class CorpusTests(unittest.TestCase):
 
         self.assertEqual(["First-Procedure"], procedures)
 
+    @requires_reference("matador.r")
     def test_matador_source_oracle_confirms_all_r_code_markers(self) -> None:
         report = inspect_corpus(REPO_ROOT / "referencias")
         matador = next(
@@ -127,6 +133,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual([], matador["source_names_without_marker"])
         self.assertEqual([], matador["marker_names_without_source"])
 
+    @requires_reference("matador.r")
     def test_inspection_exposes_honest_coverage_summary(self) -> None:
         report = inspect_corpus(REPO_ROOT / "referencias")
         files = index_corpus(REPO_ROOT / "referencias")
