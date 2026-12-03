@@ -1,5 +1,13 @@
 # Progresso — histórico de sessões
 
+## 2026-12-03 — stage/50-closeout — relatório final do projeto (fechamento; só docs)
+
+- Relatório: `docs/relatorio-final.md` (pt-BR) e `docs/final-report.md` (en). Compara o produto com PRD §6, §11, §12 e §14, com status, evidência e limite por item; origem de cada número em PROGRESSO §1/§3/§4, histórico, testes e `gh release list`.
+- Classe final: inspetor com reconstrutor parcial. Gate de descompilação funcional (PRD §11) atingido só no subconjunto testado (`dvbb01`, `dvcs05b`, `dvcs05c`, `dvpd01t`). Alegação de "descompilador" não permitida (PRD §14).
+- Releases conferidas com `gh release list`: v0.1.1 (pre-release, 2026-11-12), v0.2.0 (2026-11-13), v0.2.1 (2026-11-26), v0.3.0 (2026-11-26), v0.4.0 (2026-11-27), v0.5.0 (2026-11-27), v0.5.1 (2026-12-02), v0.5.2 (`latest`, 2026-12-02 13:59Z). v0.1.0 foi retirada (falsa tradução).
+- Etapa 49 fechada: PR #115 aprovado pelo supervisor com ressalvas; resíduo final do exe CI corrigido nos números (118 928 bytes; run `47096126333`); PR mesclado em `dev` (merge commit `1acd2f9`), branch local e remota apagadas.
+- Pendências que dependem do usuário: teste em Windows 10; assinatura digital; homologação por usuários; utilitários de banco OpenEdge 12.2 (opcional).
+
 ## 2026-12-03 — stage/49-ci-hardening — atribuição do exe do CI, actions por SHA, hashes pip (PR #115 aberto, sem merge)
 
 - Escopo: pendências R2 e R4 da Etapa 48 (§4 do PROGRESSO). Sem mudança de código do produto; sem release; sem merge.

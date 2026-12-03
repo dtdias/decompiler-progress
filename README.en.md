@@ -214,6 +214,7 @@ Default suite (release 0.5.2, `stage/47-release-0.5.2`; badge above): `Ran 712 t
 ## Documentation
 
 - [`PRD.md`](PRD.md): product scope, phases and gates (Portuguese).
+- [`docs/final-report.md`](docs/final-report.md): final project report (status of each PRD requirement, limits, pending user actions). Portuguese version: [`docs/relatorio-final.md`](docs/relatorio-final.md).
 - [`PROGRESSO.md`](PROGRESSO.md): current state and staged plan (Portuguese).
 - [`docs/user-guide.md`](docs/user-guide.md): user guide (install, output folder, reading results, command line and limits). Portuguese version: [`docs/guia-de-uso.md`](docs/guia-de-uso.md).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): history with evidence and hashes (Portuguese).
