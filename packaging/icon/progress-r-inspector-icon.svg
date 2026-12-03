@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="8" y1="8" x2="248" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0e93b0"/>
+      <stop offset="1" stop-color="#123f52"/>
+    </linearGradient>
+  </defs>
+  <title>progress-r-inspector-icon</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="bg" d="M62 8 L194 8 C223.823 8 248 32.177 248 62 L248 194 C248 223.823 223.823 248 194 248 L62 248 C32.177 248 8 223.823 8 194 L8 62 C8 32.177 32.177 8 62 8 Z" fill="url(#linear-gradient-1)"/>
+    <path id="doc" d="M66 40 L140 40 L176 76 L176 186 C176 192.667 172.667 196 166 196 L66 196 C59.333 196 56 192.667 56 186 L56 50 C56 43.333 59.333 40 66 40 Z" fill="#ffffff"/>
+    <path id="fold" d="M140 40 L140 66 C140 72.667 143.333 76 150 76 L176 76 Z" fill="#bfdbe5"/>
+    <path id="lt" d="M100 98 L78 118 L100 138" fill="none" stroke="#0e7490" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="slash" d="M124 92 L110 144" fill="none" stroke="#0e7490" stroke-width="13" stroke-linecap="round" stroke-miterlimit="10"/>
+    <path id="gt" d="M134 98 L156 118 L134 138" fill="none" stroke="#0e7490" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="halo" d="M124 174 C124 146.386 146.386 124 174 124 C201.614 124 224 146.386 224 174 C224 201.614 201.614 224 174 224 C146.386 224 124 201.614 124 174 Z" fill="#14455a"/>
+    <path id="glass" d="M140 174 C140 155.222 155.222 140 174 140 C192.778 140 208 155.222 208 174 C208 192.778 192.778 208 174 208 C155.222 208 140 192.778 140 174 Z" fill="#e6f6fb" stroke="#f59e0b" stroke-width="14" stroke-miterlimit="10"/>
+    <path id="handle" d="M200 200 L221 221" fill="none" stroke="#f59e0b" stroke-width="20" stroke-linecap="round" stroke-miterlimit="10"/>
+  </g>
+</svg>

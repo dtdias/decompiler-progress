@@ -1,5 +1,13 @@
 # Progresso — histórico de sessões
 
+## 2026-12-03 — stage/52-app-icon — ícone do aplicativo + preparação da v0.5.4
+
+- Ícone (quadrado arredondado azul-petróleo, documento branco com `</>`, lupa âmbar) aplicado ao `.exe` (PyInstaller `icon=`), ao instalador (`SetupIconFile`, `UninstallDisplayIcon`) e à janela Qt (`gui/app_icon.py`). Fonte editável: `packaging/icon/progress-r-inspector-icon.vectorcraft`; exportação `packaging/icon/progress-r-inspector-icon.svg`.
+- `packaging/make_icon.py` (stdlib) gera o `.ico` multi-resolução (16, 24, 32, 48, 64, 128, 256) a partir dos PNGs; versionados `packaging/icon/progress-r-inspector.ico` e a cópia em `src/progress_decompiler/assets/`. Testes em `tests/test_app_icon.py`.
+- `verify_release.py` e spec: allowlist mínima com o `.ico`; `pyproject.toml` package-data `assets/*.ico`.
+- Versão 0.5.4 (`pyproject.toml`, `installer.iss` fallback, texto "Sobre"); READMEs (badge, seção Ícone, seção Release 0.5.4); `docs/relatorio-final.md` e `docs/final-report.md` (linha v0.5.4 com publicação prevista nesta etapa); PROGRESSO §1 Etapa 52.
+- Verificações (logs brutos e manifesto em `progress-r-evidence\stage52-icon\` e `release-0.5.4\`): suíte padrão `Ran 720 tests in 131.891s`, `OK (skipped=23)`; compileall exit 0; `git diff --check` exit 0; build local exit 0; exe e setup com ícone verificado por `RT_GROUP_ICON`/`RT_ICON` (bytes idênticos aos PNGs); `--self-test` `status pass`; Sandbox `status: pass` no instalador 0.5.4.
+
 ## 2026-12-03 — stage/51-release-0.5.3 — release v0.5.3 (publicada: PR #118 → `dev`, PR `dev` → `main`, tag `v0.5.3`, release `latest`, não prerelease)
 
 - Produto igual à 0.5.2: só a versão mudou (`pyproject.toml` 0.5.3 como fonte única; `packaging/installer.iss` `AppVersion` 0.5.3; `gui/main_window.py` texto "Sobre" com `v0.5.3`). Teste `test_gui_about_text_uses_pyproject_version` confere o texto contra o pyproject.
