@@ -28,19 +28,20 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.13"
+          python-version: "3.13.3"
 
-      - name: Install project with desktop extra
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[desktop]"
+      - name: Install pinned desktop test dependencies (hashed)
+        run: python -m pip install --require-hashes -r packaging/test-requirements.txt
+
+      - name: Install project with desktop extra (dependencies already pinned)
+        run: python -m pip install --no-deps ".[desktop]"
 
       - name: Compile sources, tests and packaging scripts
         run: python -m compileall -q src tests packaging
@@ -63,15 +64,15 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.13"
+          python-version: "3.13.3"
 
-      - name: Install pinned build dependencies
-        run: python -m pip install -r packaging/build-requirements.txt
+      - name: Install pinned build dependencies (hashed)
+        run: python -m pip install --require-hashes -r packaging/build-requirements.txt
 
       - name: Locate Inno Setup 6 compiler on the runner image
         shell: pwsh
@@ -92,9 +93,35 @@ jobs:
           python -m pip show pyinstaller pyside6 shiboken6 | Select-String -Pattern '^(Name|Version):'
           python -m pip freeze
 
+      - name: Record OpenSSL DLLs visible on PATH and the Qt TLS backends (diagnostic)
+        shell: pwsh
+        run: |
+          foreach ($d in ($env:PATH -split ';')) {
+            if (-not $d) { continue }
+            foreach ($n in @('libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libcrypto-3.dll', 'libssl-3.dll')) {
+              $p = Join-Path $d $n
+              if (Test-Path -LiteralPath $p -PathType Leaf) {
+                Write-Output ("PATH OpenSSL: {0}  size={1}  version={2}" -f $p, (Get-Item -LiteralPath $p).Length, (Get-Item -LiteralPath $p).VersionInfo.FileVersion)
+              }
+            }
+          }
+          python -c "from PySide6.QtNetwork import QSslSocket as Q; print('Qt TLS backends:', Q.availableBackends(), 'sslLibraryVersionNumber:', hex(Q.sslLibraryVersionNumber()))"
+
       - name: Build portable executable and installer
         shell: pwsh
         run: |
+          # Keep runner PATH entries that ship OpenSSL DLLs (e.g. Git for Windows) away from PyInstaller:
+          # local build has none; the Qt openssl backend would otherwise make hook-PySide6.QtNetwork bundle them.
+          $kept = @()
+          foreach ($d in ($env:PATH -split ';')) {
+            if (-not $d) { continue }
+            $hasSsl = $false
+            foreach ($n in @('libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libcrypto-3.dll', 'libssl-3.dll')) {
+              if (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf) { $hasSsl = $true }
+            }
+            if ($hasSsl) { Write-Output "PATH entry removed for build (OpenSSL DLLs): $d" } else { $kept += $d }
+          }
+          $env:PATH = $kept -join ';'
           & .\packaging\build_release.ps1 -Python python -Iscc $env:ISCC
           if ($LASTEXITCODE -ne 0) { throw "build_release.ps1 failed with exit code $LASTEXITCODE" }
 
@@ -135,7 +162,7 @@ jobs:
           Get-Content -LiteralPath (Join-Path $stage "SHA256SUMS.txt")
 
       - name: Upload build artifacts (internal test only, 7 days)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: progress-r-inspector-ci-${{ github.sha }}
           path: ci-artifacts/
