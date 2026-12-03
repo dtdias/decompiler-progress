@@ -1,0 +1,16 @@
+# Pins for the desktop test job (PySide6 family), used by .github/workflows/ci.yml (job tests).
+# Hashes: Windows x64, CPython 3.13 wheels (same method as packaging/build-requirements.txt, Etapa 49).
+# Versions pinned to the build environment (PySide6 6.9.0); previously unpinned (PySide6>=6.7).
+# Install with `pip install --require-hashes -r packaging/test-requirements.txt`.
+
+PySide6==6.9.0 \
+    --hash=sha256:0103e5d161696db40d75bfbf4e4b7d4f3372903c1b400c4e3379377b62c50290
+
+PySide6-Addons==6.9.0 \
+    --hash=sha256:8cf54065b3d1b4698448fad825378a25c10ef52017d9dff48cead03200636d8d
+
+PySide6-Essentials==6.9.0 \
+    --hash=sha256:94a0096d6bb1d3e5cef29ca4a5366d0f229d42480fbb17aa25ad85d72b1b7947
+
+shiboken6==6.9.0 \
+    --hash=sha256:121ea290ed1afa5ad6abf690b377612693436292b69c61b0f8e10b1f0850f935

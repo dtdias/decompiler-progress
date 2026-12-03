@@ -190,7 +190,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Produces `dist\progress-r-inspector.exe` and `installer-output\progress-r-inspector-setup.exe`, verified by `packaging\verify_release.py`.
 
-**CI build artifacts (internal testing):** the `build` job in `.github/workflows/ci.yml` runs on `windows-2025` after the tests, on push and PR to `dev` and `main`. It builds the same `.exe` and installer, runs the `.exe` `--self-test` on a synthetic input, and uploads `progress-r-inspector-ci-<sha>` (with `SHA256SUMS.txt`) as an Actions artifact for 7 days. These artifacts are for internal testing only: they are not releases, are not signed, and their hashes differ from the local build (the build is not reproducible). The release stays manual, after audit. Build dependencies are pinned in `packaging\build-requirements.txt`.
+**CI build artifacts (internal testing):** the `build` job in `.github/workflows/ci.yml` runs on `windows-2025` after the tests, on push and PR to `dev` and `main`. It builds the same `.exe` and installer, runs the `.exe` `--self-test` on a synthetic input, and uploads `progress-r-inspector-ci-<sha>` (with `SHA256SUMS.txt`) as an Actions artifact for 7 days. These artifacts are for internal testing only: they are not releases, are not signed, and their hashes differ from the local build (the build is not reproducible). The release stays manual, after audit. Build dependencies are pinned by version and hash in `packaging\build-requirements.txt` (`pip install --require-hashes`); the CI uses Python 3.13.3 (same as the local build); actions are pinned by commit SHA. The CI `.exe` differs from the local one by 118,928 bytes (Stage 49); the origin of that residue is not proven.
 
 ## Quality
 
