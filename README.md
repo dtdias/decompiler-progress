@@ -198,7 +198,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
 
-**Artefatos do CI (teste interno):** o job `build` de `.github/workflows/ci.yml` roda em `windows-2025` depois dos testes, em push e PR para `dev` e `main`. Ele gera o mesmo `.exe` e o instalador, roda o `--self-test` do `.exe` numa entrada sintética e publica `progress-r-inspector-ci-<sha>` (com `SHA256SUMS.txt`) como artefato de Actions por 7 dias. Esses artefatos são só para teste interno: não são releases, não são assinados e os hashes não coincidem com os do build local (o build não é reprodutível). A release continua manual, após auditoria. Dependências de build fixadas em `packaging\build-requirements.txt`.
+**Artefatos do CI (teste interno):** o job `build` de `.github/workflows/ci.yml` roda em `windows-2025` depois dos testes, em push e PR para `dev` e `main`. Ele gera o mesmo `.exe` e o instalador, roda o `--self-test` do `.exe` numa entrada sintética e publica `progress-r-inspector-ci-<sha>` (com `SHA256SUMS.txt`) como artefato de Actions por 7 dias. Esses artefatos são só para teste interno: não são releases, não são assinados e os hashes não coincidem com os do build local (o build não é reprodutível). A release continua manual, após auditoria. Dependências de build fixadas por versão e hash em `packaging\build-requirements.txt` (`pip install --require-hashes`); CI com Python 3.13.3 (igual ao build local); actions fixadas por SHA de commit. O `.exe` do CI difere do local por cerca de 0,12 MB, resíduo de runtime do sistema do runner (Etapa 49).
 
 ## Qualidade
 
