@@ -30,6 +30,7 @@ Fonte: `gh release list` (2026-12-03) e `docs/progresso-historico.md`.
 | v0.5.0 | 2026-11-27 | release | Decoder v14 (452 procedures). Gate: 2420 SAME, 0 DIFF. | `gh release list`; PROGRESSO §1 Etapa 40 |
 | v0.5.1 | 2026-12-02 | release | Saída mais limpa (aviso "não validado" removido da aba `.p`, mantido no JSON). | `gh release list`; PROGRESSO §1 Etapa 42/45 |
 | v0.5.2 | 2026-12-02 13:59Z | `latest`, não pre-release | Versão no `.exe` portátil; guia de uso pt-BR/en; CI de testes e build. | `gh release view v0.5.2`; PROGRESSO §1 Etapa 47 |
+| v0.5.3 | não publicada (PR da Etapa 51 aberto; aguarda autorização do usuário) | — | Mesmo produto da 0.5.2 (só versão); relatório final e CI com build. | PROGRESSO §1 Etapa 51 |
 
 Assets da v0.5.2 (`gh release view v0.5.2`): `progress-r-inspector-setup.exe` (47 888 192 B, sha256 `8c452429366e065697bd79b758488d02541b170319d3f5bc475c23f19e024539`); `progress-r-inspector.exe` (45 995 049 B, sha256 `3550a0ee7223cb8bd5d66d813076d961ba34222d4b68e90556a41c2716e881d3`); `SHA256SUMS.txt`.
 

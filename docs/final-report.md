@@ -30,6 +30,7 @@ Source: `gh release list` (2026-12-03) and `docs/progresso-historico.md`.
 | v0.5.0 | 2026-11-27 | release | Decoder v14 (452 procedures). Gate: 2420 SAME, 0 DIFF. | `gh release list`; PROGRESSO §1 Stage 40 |
 | v0.5.1 | 2026-12-02 | release | Cleaner output (the "not validated" notice removed from the `.p` tab, kept in the JSON). | `gh release list`; PROGRESSO §1 Stages 42/45 |
 | v0.5.2 | 2026-12-02 13:59Z | `latest`, not pre-release | Version in the portable `.exe`; user guide pt-BR/en; CI for tests and build. | `gh release view v0.5.2`; PROGRESSO §1 Stage 47 |
+| v0.5.3 | not published (Stage 51 PR open; awaiting user authorisation) | — | Same product as 0.5.2 (version only); final report and CI with build. | PROGRESSO §1 Stage 51 |
 
 v0.5.2 assets (`gh release view v0.5.2`): `progress-r-inspector-setup.exe` (47,888,192 B, sha256 `8c452429366e065697bd79b758488d02541b170319d3f5bc475c23f19e024539`); `progress-r-inspector.exe` (45,995,049 B, sha256 `3550a0ee7223cb8bd5d66d813076d961ba34222d4b68e90556a41c2716e881d3`); `SHA256SUMS.txt`.
 

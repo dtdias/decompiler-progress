@@ -1,5 +1,17 @@
 # Progresso — histórico de sessões
 
+## 2026-12-03 — stage/51-release-0.5.3 — release v0.5.3 (PR para `dev` aberto; sem merge, tag ou release)
+
+- Produto igual à 0.5.2: só a versão mudou (`pyproject.toml` 0.5.3 como fonte única; `packaging/installer.iss` `AppVersion` 0.5.3; `gui/main_window.py` texto "Sobre" com `v0.5.3`). Teste `test_gui_about_text_uses_pyproject_version` confere o texto contra o pyproject.
+- Docs: READMEs (badge, comando `build_release.ps1 -Version 0.5.3`, suíte, seção Release 0.5.3 com o link do relatório final); `docs/relatorio-final.md` e `docs/final-report.md` com a linha `v0.5.3` marcada como não publicada (o "último release" continua v0.5.2 até a publicação); PROGRESSO §1 Etapa 51.
+- Verificações (logs brutos e manifesto em `C:\Users\daniel_trajano\Documents\progress-r-evidence\release-0.5.3\`): suíte padrão `Ran 712 tests in 155.863s`, `OK (skipped=23)`; opt-in `Ran 712 tests in 342.949s`, `OK (skipped=1)`; `compileall` exit 0; `git diff --check` exit 0; grep de imports de rede em `src`, `tests`, `packaging`: sem imports (só o nome de variável `requests` em `inspection_service.py`).
+- Build local: `build_release.ps1 -Python ... -Iscc C:\PROGRA~2\INNOSE~1\ISCC.exe` exit 0; `Product version verified ... = 0.5.3`; setup `Successful compile`, Inno Setup 6.5.4. Versões lidas do `VersionInfo`: exe FileVersion/ProductVersion `0.5.3`; setup ProductVersion `0.5.3`.
+- Assets (`release-0.5.3\assets\`): setup 47 886 314 B sha256 `d1d46c398e71068696bfff8bfa918ee7ac3dbec9bb6368ee09a6387393fcd064`; exe 45 993 507 B sha256 `8cf72a7925d8ef297eea21fadcdc913311efe2dde2346267b76345723c9f1dd2`; `SHA256SUMS.txt` no formato da v0.5.2 (`<sha>  <nome>`).
+- Smoke: `--self-test` do exe (`assets\progress-r-inspector.exe`) `status pass`, `result_class metadata`, `source_encoding cp850`; CLI `python -m progress_decompiler.cli --r-code referencias\dvac01a.r`: exit 0, `.p` de 115 071 B, CP850 estrito, sem `BEHAVIOUR`/`unvalidated`, `Result: PARTIAL NON-COMPILABLE`.
+- Homologação Windows Sandbox do instalador (`packaging\sandbox\Invoke-Homologation.ps1`, timeout 1 500 000 ms): exit 0, `status: pass`, Windows 11 Enterprise build 26100, `python_on_path: false`; `wsb list --raw` com `WindowsSandboxEnvironments: []` antes e depois.
+- Incidente de execução (sem efeito no repo): a primeira chamada da suíte passou `-p "test_*.py"` com aspas literais e rodou `Ran 0 tests` (exit 5); reexecutada com `-p test_*.py`. O log da primeira tentativa foi sobrescrito (a tentativa de renomeá-lo falhou); ficou registrado no manifesto.
+- Pendências: as da 0.5.2 (Windows 10, assinatura digital, homologação por usuários). Sem merge, tag ou release sem autorização do usuário.
+
 ## 2026-12-03 — stage/50-closeout — relatório final do projeto (fechamento; só docs)
 
 - Relatório: `docs/relatorio-final.md` (pt-BR) e `docs/final-report.md` (en). Compara o produto com PRD §6, §11, §12 e §14, com status, evidência e limite por item; origem de cada número em PROGRESSO §1/§3/§4, histórico, testes e `gh release list`.
