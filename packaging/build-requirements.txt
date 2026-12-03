@@ -1,0 +1,46 @@
+# Pins for building the release binaries (PyInstaller bundle + Inno Setup input).
+# Versions = local build environment of the 0.5.2 release (Python 3.13.3, Windows 11).
+# Used by .github/workflows/ci.yml (job build). Change only with a new local build and evidence.
+# Hashes: Windows x64, CPython 3.13 wheels, downloaded with `pip download --no-deps --only-binary=:all:
+# --platform win_amd64 --python-version 3.13` and cross-checked against the PyPI JSON digests (Etapa 49).
+# Install with `pip install --require-hashes -r packaging/build-requirements.txt`.
+# setuptools: altgraph 0.17.4 imports pkg_resources when PyInstaller loads (CI build failed without it).
+
+setuptools==80.3.1 \
+    --hash=sha256:ea8e00d7992054c4c592aeb892f6ad51fe1b4d90cc6947cc45c45717c40ec537
+
+pyinstaller==6.13.0 \
+    --hash=sha256:8d4296236b85aae570379488c2da833b28828b17c57c2cc21fccd7e3811fe372
+
+pyinstaller-hooks-contrib==2025.4 \
+    --hash=sha256:6c2d73269b4c484eb40051fc1acee0beb113c2cfb3b37437b8394faae6f0d072
+
+altgraph==0.17.4 \
+    --hash=sha256:642743b4750de17e655e6711601b077bc6598dbfa3ba5fa2b2a35ce12b508dff
+
+pefile==2023.2.7 \
+    --hash=sha256:da185cd2af68c08a6cd4481f7325ed600a88f6a813bad9dea07ab3ef73d8d8d6
+
+pywin32==312 \
+    --hash=sha256:c53e878d15a1c44788082bfe712a905433473aa38f86375b7cf8b45e3acbaaf9
+
+pywin32-ctypes==0.2.3 \
+    --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8
+
+packaging==25.0 \
+    --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484
+
+numpy==2.4.6 \
+    --hash=sha256:c4fc99836233ea196540b17ab0983aff60ed07941751930f5f4d05bc3b3b7359
+
+PySide6==6.9.0 \
+    --hash=sha256:0103e5d161696db40d75bfbf4e4b7d4f3372903c1b400c4e3379377b62c50290
+
+PySide6-Addons==6.9.0 \
+    --hash=sha256:8cf54065b3d1b4698448fad825378a25c10ef52017d9dff48cead03200636d8d
+
+PySide6-Essentials==6.9.0 \
+    --hash=sha256:94a0096d6bb1d3e5cef29ca4a5366d0f229d42480fbb17aa25ad85d72b1b7947
+
+shiboken6==6.9.0 \
+    --hash=sha256:121ea290ed1afa5ad6abf690b377612693436292b69c61b0f8e10b1f0850f935

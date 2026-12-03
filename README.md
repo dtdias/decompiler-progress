@@ -198,6 +198,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
 
+**Artefatos do CI (teste interno):** o job `build` de `.github/workflows/ci.yml` roda em `windows-2025` depois dos testes, em push e PR para `dev` e `main`. Ele gera o mesmo `.exe` e o instalador, roda o `--self-test` do `.exe` numa entrada sintética e publica `progress-r-inspector-ci-<sha>` (com `SHA256SUMS.txt`) como artefato de Actions por 7 dias. Esses artefatos são só para teste interno: não são releases, não são assinados e os hashes não coincidem com os do build local (o build não é reprodutível). A release continua manual, após auditoria. Dependências de build fixadas por versão e hash em `packaging\build-requirements.txt` (`pip install --require-hashes`); CI com Python 3.13.3 (igual ao build local); actions fixadas por SHA de commit. O `.exe` do CI difere do local em 118 928 bytes (Etapa 49); a origem desse resíduo não foi provada.
+
 ## Qualidade
 
 ```powershell
@@ -220,6 +222,7 @@ Suíte padrão (release 0.5.2, `stage/47-release-0.5.2`; badge acima): `Ran 712 
 ## Documentação
 
 - [`PRD.md`](PRD.md): escopo, fases e gates do produto.
+- [`docs/relatorio-final.md`](docs/relatorio-final.md): relatório final do projeto (status de cada requisito do PRD, limites, pendências do usuário).
 - [`PROGRESSO.md`](PROGRESSO.md): estado atual e plano por etapas.
 - [`docs/guia-de-uso.md`](docs/guia-de-uso.md): guia de uso (instalação, pasta de saída, leitura dos resultados, linha de comando e limites).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): histórico com evidências e hashes.
@@ -231,7 +234,7 @@ Suíte padrão (release 0.5.2, `stage/47-release-0.5.2`; badge acima): `Ran 712 
 
 - Versão no `progress-r-inspector.exe` portátil: FileVersion e ProductVersion vêm de `pyproject.toml` (fonte única), conferidos por `packaging\verify_release.py --product-exe`. O instalador usa a mesma versão.
 - Guia de uso: [`docs/guia-de-uso.md`](docs/guia-de-uso.md) (pt-BR) e [`docs/user-guide.md`](docs/user-guide.md) (en), linkados neste README.
-- CI: `.github/workflows/ci.yml` em `windows-latest`, Python 3.13, em push e PR para `dev` e `main`: compileall, suíte padrão e `git diff --check`. Build e instalador não rodam no CI; são verificados localmente pelo `build_release.ps1`.
+- CI: `.github/workflows/ci.yml` em `windows-2025`, Python 3.13, em push e PR para `dev` e `main`: compileall, suíte padrão e `git diff --check`. Desde a Etapa 48, o job `build` gera instalador e exe como artefatos de teste interno (7 dias, não assinados, hashes diferentes do build local); a release continua manual, a partir do build local auditado.
 - Decoder v14 e métricas iguais à 0.5.x: 452 procedures e 20 funções decodificadas no corpus; gate `gate-product-v14` (3317 unidades, 390 `.r`): 2420 SAME, 0 DIFF. Unidades `same`: 252 = 28 com lógica observável + 224 sem lógica observável.
 - Limites (iguais à 0.5.1): `APPLY` sem validação comportamental; multi-`APPLY`, evento variável e alvo FRAME estático continuam recusados; `CASE` decodificado só quando vazio; programas de tela bloqueados no escopo global de variáveis de módulo; mensagens não são comparadas; testado apenas em Windows 11 (Sandbox, build 26100); binários não assinados (SmartScreen); gate de descompilação funcional geral não atingido: o produto é um reconstrutor parcial.
 - Assets da release: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` e `SHA256SUMS.txt`.
