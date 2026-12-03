@@ -8,7 +8,7 @@ a = Analysis(
     [str(ROOT / "packaging" / "desktop_entry.py")],
     pathex=[str(ROOT / "src")],
     binaries=[],
-    datas=[(str(ROOT / "src" / "progress_decompiler" / "profiles"), "progress_decompiler/profiles")],
+    datas=[(str(ROOT / "src" / "progress_decompiler" / "profiles"), "progress_decompiler/profiles"), (str(ROOT / "src" / "progress_decompiler" / "assets" / "progress-r-inspector.ico"), "progress_decompiler/assets")],
     hiddenimports=["PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets"],
     hookspath=[],
     hooksconfig={},
@@ -31,5 +31,6 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    icon=str(ROOT / "packaging" / "icon" / "progress-r-inspector.ico"),
     version=str(ROOT / "build" / "version-info.txt"),
 )

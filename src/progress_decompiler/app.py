@@ -22,9 +22,11 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as error:
         raise RuntimeError("PySide6 is required; install the desktop extra") from error
 
+    from .gui.app_icon import load_app_icon
     from .gui.main_window import MainWindow
 
     application = QApplication(argv if argv is not None else sys.argv)
+    application.setWindowIcon(load_app_icon())
     window = MainWindow(load_config())
     window.show()
     return application.exec()

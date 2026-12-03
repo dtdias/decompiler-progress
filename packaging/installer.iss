@@ -1,7 +1,7 @@
 ; Inno Setup installer for the metadata-only desktop MVP.
 
 #define AppName "Progress R Inspector"
-#define AppVersion "0.5.3"
+#define AppVersion "0.5.4"
 #define AppPublisher "Progress R Inspector"
 #define AppExeName "progress-r-inspector.exe"
 
@@ -17,6 +17,8 @@ AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\Progress R Inspector
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+SetupIconFile=icon\progress-r-inspector.ico
+UninstallDisplayIcon={app}\{#AppExeName}
 PrivilegesRequired=lowest
 OutputDir=..\installer-output
 OutputBaseFilename=progress-r-inspector-setup
