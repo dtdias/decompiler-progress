@@ -1,5 +1,23 @@
 # Progresso — histórico de sessões
 
+## 2026-12-03 — stage/49-ci-hardening — atribuição do exe do CI, actions por SHA, hashes pip (PR #115 aberto, sem merge)
+
+- Escopo: pendências R2 e R4 da Etapa 48 (§4 do PROGRESSO). Sem mudança de código do produto; sem release; sem merge.
+- Commits da branch (ordem): `e8acd73 ci: pin actions by SHA and hash-lock CI dependencies`; `a4eb347 ci: keep OpenSSL DLLs from runner PATH out of the build`; `f141992 ci: pin CI Python to 3.13.3 (same as local build)`; e o commit de docs (ver PR #115).
+- Atribuição (evidência em `stage49-ci-hardening\`: `pyi_toc.log`, `pyi_diff.log`, `inspect_ssl3.log`, `analyze_B2.log`, `analyze_C.log`, `qt_ssl_probe.out`, `grep_qt_ssl.out`):
+  - exe CI `dev` (run `46909646451`, sha256 `1ff06e0c8e65c25d45f5807c44d195cc65d251e968bafbc5afc49b614177a2c0`, 49 096 978 bytes) × exe local (`738f950a2ffcfef185f24e632c9fd79bf43a31c1d42b71f4929c09b8f5ba2483`, 45 994 294 bytes).
+  - Diferença por entrada (PyInstaller `CArchiveReader`): `libcrypto-3-x64.dll` (CI only, OpenSSL 3.5.9) e `libssl-3-x64.dll` (CI only) somam ~2,65 MB comprimidos; `libcrypto-3.dll` 3.0.16 → 3.5.9 (+0,23 MB clen); `python313.dll` 3.13.3 → 3.13.17; `VCRUNTIME140.dll` 14.42 → 14.51; `ucrtbase.dll` e `api-ms-win-*` do SO do runner.
+  - Origem das DLLs OpenSSL: `PATH` do runner (step de diagnóstico do run `47093160995`, `analyze_B2.log`): `C:\Program Files\MySQL\MySQL Server 8.4\bin`, `C:\Program Files\OpenSSL\bin` (3.6.5), `Microsoft Service Fabric`, `C:\Program Files\Git\ucrt64\bin`, `c:\tools\php`, `AWSCLIV2`. Qt no runner expõe backend `openssl` (`['cert-only','openssl','schannel']`); no local só `schannel` (`qt_ssl_probe.out`). O hook PySide6 QtNetwork do PyInstaller coleta essas DLLs quando o backend existe.
+  - Correção 1 (branch, run `47093160995`): build remove do `PATH` as entradas que contêm `libcrypto/libssl` (`-x64` ou não); exe 46 443 156 bytes.
+  - Correção 2 (run `47094241755`): `python-version: "3.13.3"` nos dois jobs; exe 46 112 882 bytes (diferença 118 588 bytes = 0,26%, `ucrtbase.dll` e `api-ms-win-*` do SO do runner). Não corrigido.
+  - Decisão: Python 3.13.3 no CI (igual ao local). Custo: patch de segurança 3.13.3 no CI de teste.
+- Actions: `actions/checkout@11d5960a326750d5838078e36cf38b85af677262` (v4), `actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065` (v5), `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` (v4). Resolvido por `gh api repos/.../git/ref/tags/<tag>` (tags leves).
+- Hashes: `packaging/build-requirements.txt` (13 wheels, `win_amd64`/cp313, sha256 em `wheel-hashes.json`, 13/13 conferidos com o JSON do PyPI) e `packaging/test-requirements.txt` (PySide6 6.9.0, Addons, Essentials, shiboken6). Download só com `pip download` para pasta temporária; nada instalado na máquina local.
+- Incidente (sem efeito no repo): variável `%EV%` não expandida em comando `cmd` criou pasta literal `%EV%` dentro do repo (conteúdo: 3 logs e a pasta `ci-dev-46909646451` com 3 arquivos; todos movidos); conteúdo movido para a pasta de evidência por `fix_mishap.py` e pasta removida; `git status` limpo depois. Regra adotada: caminhos absolutos sempre.
+- Graphify: `graphify query` e `graphify explain` sem resultado para os termos testados (`No matching nodes found`); navegação feita com grep/glob. `graphify-out/` anterior a `dev` (report 02/12); não atualizado (`graphify update` não executado).
+- Verificações locais: `Ran 712 tests in 144.882s`, `OK (skipped=23)` (suíte padrão); compileall exit 0; `git diff --check` exit 0; grep de rede: 0 ocorrências em `src`, `tests`, `packaging`.
+- CI (PR #115): runs `47093160995` (head `a4eb347`) e `47094241755` (head `f141992`): success nos dois jobs; `Ran 712 tests`, `OK (skipped=51)`; self-test `status=pass result_class=metadata source_encoding=cp850`.
+
 ## 2026-12-02 — stage/48-ci-build — CI gera instalador e exe portátil como artefatos internos (PR #114 mesclado em `dev`, merge commit)
 
 - Fase 2 (após supervisor `APROVADO COM RESSALVAS` no PR #114; autorização do usuário para ajustes, push, merge em `dev` e limpeza de branch; sem dev→main, sem tag, sem release):
