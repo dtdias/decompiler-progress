@@ -93,9 +93,35 @@ jobs:
           python -m pip show pyinstaller pyside6 shiboken6 | Select-String -Pattern '^(Name|Version):'
           python -m pip freeze
 
+      - name: Record OpenSSL DLLs visible on PATH and the Qt TLS backends (diagnostic)
+        shell: pwsh
+        run: |
+          foreach ($d in ($env:PATH -split ';')) {
+            if (-not $d) { continue }
+            foreach ($n in @('libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libcrypto-3.dll', 'libssl-3.dll')) {
+              $p = Join-Path $d $n
+              if (Test-Path -LiteralPath $p -PathType Leaf) {
+                Write-Output ("PATH OpenSSL: {0}  size={1}  version={2}" -f $p, (Get-Item -LiteralPath $p).Length, (Get-Item -LiteralPath $p).VersionInfo.FileVersion)
+              }
+            }
+          }
+          python -c "from PySide6.QtNetwork import QSslSocket as Q; print('Qt TLS backends:', Q.availableBackends(), 'sslLibraryVersionNumber:', hex(Q.sslLibraryVersionNumber()))"
+
       - name: Build portable executable and installer
         shell: pwsh
         run: |
+          # Keep runner PATH entries that ship OpenSSL DLLs (e.g. Git for Windows) away from PyInstaller:
+          # local build has none; the Qt openssl backend would otherwise make hook-PySide6.QtNetwork bundle them.
+          $kept = @()
+          foreach ($d in ($env:PATH -split ';')) {
+            if (-not $d) { continue }
+            $hasSsl = $false
+            foreach ($n in @('libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libcrypto-3.dll', 'libssl-3.dll')) {
+              if (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf) { $hasSsl = $true }
+            }
+            if ($hasSsl) { Write-Output "PATH entry removed for build (OpenSSL DLLs): $d" } else { $kept += $d }
+          }
+          $env:PATH = $kept -join ';'
           & .\packaging\build_release.ps1 -Python python -Iscc $env:ISCC
           if ($LASTEXITCODE -ne 0) { throw "build_release.ps1 failed with exit code $LASTEXITCODE" }
 
