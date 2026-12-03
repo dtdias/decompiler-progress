@@ -622,7 +622,7 @@ Fechamento (Etapa 50): status por requisito, critério e fase em `docs/relatorio
 
 Fases:
 0: evidência estrutural avançada; semântica ainda em investigação.
-1: desktop metadata-only implementado; homologação limpa pendente.
+1: atendida com ressalvas (Etapa 26: gate auditado como APROVADO COM RESSALVAS em 2026-11-13; homologação Sandbox Windows 11 `pass`). Pendências do usuário: Windows 10 e assinatura digital (`docs/relatorio-final.md` §9). Ressalvas: codepage de entrada pode ser desconhecida; cancelamento só entre fases.
 2: reconstrução funcional restrita às famílias comprovadas; ampliação bloqueada
    pela prova de instruções/operandos fora delas.
 3: ampliação encerrada por decisão da Etapa 45 (ganho zero sucessivo, Etapas 34–44); retomada só com holdout novo e prova (§1, Etapa 45).
