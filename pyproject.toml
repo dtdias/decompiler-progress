@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "progress-r-inspector"
-version = "0.5.3"
+version = "0.5.4"
 description = "Evidence-first inspector for Progress/OpenEdge R-code"
 requires-python = ">=3.12"
 
@@ -23,4 +23,4 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-progress_decompiler = ["profiles/*.json"]
+progress_decompiler = ["profiles/*.json", "assets/*.ico"]

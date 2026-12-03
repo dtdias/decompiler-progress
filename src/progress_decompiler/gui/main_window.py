@@ -37,6 +37,7 @@ from ..inspection_service import collect_r_code_inputs, validate_output_director
 from ..models import InputCollection, InspectionProgress, InspectionResult
 from ..openedge import OpenEdgeConfig
 from ..report import write_json_report
+from .app_icon import load_app_icon
 from .input_model import InputListModel
 from .workers import InspectionWorker
 
@@ -101,6 +102,7 @@ class MainWindow(QMainWindow):
         self._settings = self._config_result.settings
         self._config_path = self._config_result.path
         self.setWindowTitle("Progress R Inspector")
+        self.setWindowIcon(load_app_icon())
         self.resize(1120, 760)
         self.setAcceptDrops(True)
         self._model = InputListModel(self)
@@ -593,7 +595,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Sobre — Progress R Inspector",
-            "Progress R Inspector v0.5.3\n\n"
+            "Progress R Inspector v0.5.4\n\n"
             "Ferramenta de inspeção estrutural e recuperação baseada em evidência de binários R-code Progress OpenEdge ABL.\n\n"
             "• Leitura segura: Arquivos .r são tratados estritamente como dados binários não-confiáveis e nunca são executados.\n"
             "• Privacidade: O produto final não inclui nem exige corpus de referência interno.\n"
