@@ -15,7 +15,11 @@ import sys
 from version_info import read_project_version
 
 
-ALLOWED_SPEC_DATA = 'datas=[(str(ROOT / "src" / "progress_decompiler" / "profiles"), "progress_decompiler/profiles")]'
+ALLOWED_SPEC_DATA = (
+    'datas=[(str(ROOT / "src" / "progress_decompiler" / "profiles"), "progress_decompiler/profiles"), '
+    '(str(ROOT / "src" / "progress_decompiler" / "assets" / "progress-r-inspector.ico"), "progress_decompiler/assets")]'
+)
+ALLOWED_SPEC_ICON = 'icon=str(ROOT / "packaging" / "icon" / "progress-r-inspector.ico")'
 ALLOWED_SPEC_VERSION = 'version=str(ROOT / "build" / "version-info.txt")'
 ALLOWED_INSTALLER_SOURCE = 'Source: "..\\dist\\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion'
 FORBIDDEN_TERMS = ("referencias", "graphify-out", ".venv", "build", "installer-output")
@@ -38,6 +42,8 @@ def verify_release_manifest(root: Path) -> None:
     check_installer_fallback_version(installer, read_project_version(root / "pyproject.toml"))
     if ALLOWED_SPEC_DATA not in spec:
         raise ValueError("PyInstaller data manifest differs from the approved profile-only allowlist")
+    if ALLOWED_SPEC_ICON not in spec:
+        raise ValueError("PyInstaller spec does not embed the application icon")
     if ALLOWED_SPEC_VERSION not in spec:
         raise ValueError("PyInstaller spec does not embed the generated version resource")
     source_lines = [line.strip() for line in installer.splitlines() if line.strip().startswith("Source:")]
