@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/release-v0.5.4-047857" alt="Release v0.5.4" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
-  <img src="https://img.shields.io/badge/testes-712%20(23%20ignorados)-047857" alt="712 testes" />
+  <img src="https://img.shields.io/badge/testes-720%20(23%20ignorados)-047857" alt="720 testes" />
 </p>
 
 <p align="center">
@@ -198,13 +198,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
 
+**Artefatos do CI (teste interno):** o job `build` de `.github/workflows/ci.yml` roda em `windows-2025` depois dos testes, em push e PR para `dev` e `main`. Ele gera o mesmo `.exe` e o instalador, roda o `--self-test` do `.exe` numa entrada sintética e publica `progress-r-inspector-ci-<sha>` (com `SHA256SUMS.txt`) como artefato de Actions por 7 dias. Esses artefatos são só para teste interno: não são releases, não são assinados e os hashes não coincidem com os do build local (o build não é reprodutível). A release continua manual, após auditoria. Dependências de build fixadas por versão e hash em `packaging\build-requirements.txt` (`pip install --require-hashes`); CI com Python 3.13.3 (igual ao build local); actions fixadas por SHA de commit. O `.exe` do CI difere do local em 118 928 bytes (Etapa 49); a origem desse resíduo não foi provada.
+
 ## Ícone
 
 - Ícone do aplicativo: quadrado arredondado azul-petróleo, documento branco com `</>` e lupa âmbar. Aplicado ao `.exe` (PyInstaller), ao instalador (Inno Setup, `SetupIconFile` e ícone de desinstalação) e à janela Qt.
 - Fonte editável: `packaging\icon\progress-r-inspector-icon.vectorcraft` (VectorCraft); exportação vetorial: `packaging\icon\progress-r-inspector-icon.svg`. PNGs `packaging\icon\icon-<tamanho>.png` (16 a 256 px, RGBA).
 - `packaging\icon\progress-r-inspector.ico` e a cópia em `src\progress_decompiler\assets\` são gerados por `python packaging\make_icon.py` (stdlib; ICO com PNGs embutidos). Edite o fonte, exporte os PNGs e regere; `python packaging\make_icon.py --check` falha se os `.ico` estiverem desatualizados. `tests\test_app_icon.py` confere estrutura e bytes.
-
-**Artefatos do CI (teste interno):** o job `build` de `.github/workflows/ci.yml` roda em `windows-2025` depois dos testes, em push e PR para `dev` e `main`. Ele gera o mesmo `.exe` e o instalador, roda o `--self-test` do `.exe` numa entrada sintética e publica `progress-r-inspector-ci-<sha>` (com `SHA256SUMS.txt`) como artefato de Actions por 7 dias. Esses artefatos são só para teste interno: não são releases, não são assinados e os hashes não coincidem com os do build local (o build não é reprodutível). A release continua manual, após auditoria. Dependências de build fixadas por versão e hash em `packaging\build-requirements.txt` (`pip install --require-hashes`); CI com Python 3.13.3 (igual ao build local); actions fixadas por SHA de commit. O `.exe` do CI difere do local em 118 928 bytes (Etapa 49); a origem desse resíduo não foi provada.
 
 ## Qualidade
 
