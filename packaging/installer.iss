@@ -1,7 +1,7 @@
 ; Inno Setup installer for the metadata-only desktop MVP.
 
 #define AppName "Progress R Inspector"
-#define AppVersion "0.5.2"
+#define AppVersion "0.5.3"
 #define AppPublisher "Progress R Inspector"
 #define AppExeName "progress-r-inspector.exe"
 

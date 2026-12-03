@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
   <img src="https://img.shields.io/badge/Sa%C3%ADda-CP850-164e63" alt="Saída CP850" />
-  <img src="https://img.shields.io/badge/release-v0.5.2-047857" alt="Release v0.5.2" />
+  <img src="https://img.shields.io/badge/release-v0.5.3-047857" alt="Release v0.5.3" />
   <img src="https://img.shields.io/badge/procedures%20decodificadas-452%20(corpus)-047857" alt="452 procedures decodificadas no corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuosos)%20%2F%200%20DIFF-047857" alt="Gate corpus v14: 2420 SAME (78 vacuosos), 0 DIFF" />
   <img src="https://img.shields.io/badge/testes-712%20(23%20ignorados)-047857" alt="712 testes" />
@@ -193,7 +193,7 @@ Na aplicação desktop, executável e versão do OpenEdge ficam nas configuraç�
 ### Gerar o instalador
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.2
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_release.ps1 -Version 0.5.3
 ```
 
 Gera `dist\progress-r-inspector.exe` e `installer-output\progress-r-inspector-setup.exe`, verificados por `packaging\verify_release.py`.
@@ -209,7 +209,7 @@ python -m compileall -q src tests packaging
 git diff --check
 ```
 
-Suíte padrão (release 0.5.2, `stage/47-release-0.5.2`; badge acima): `Ran 712 tests in 128.787s`, `OK (skipped=23)` local, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. CI do PR #112 (release 0.5.2, `windows-latest`, sem `referencias/`, código `aa6459b`, run `46894511936`): `Ran 712 tests`, `OK (skipped=51)`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 712 tests in 342.060s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Histórico da release 0.5.1: `Ran 695 tests`, `OK (skipped=23)`. Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
+Suíte padrão (release 0.5.3, `stage/51-release-0.5.3`; badge acima): `Ran 712 tests in 155.863s`, `OK (skipped=23)` local, sem `PROGRESS_R_EVIDENCE_GATE` nem `PROGRESS_R_OPENEDGE_DLC`. Execução opt-in com `PROGRESS_R_EVIDENCE_GATE=1` e `PROGRESS_R_OPENEDGE_DLC=C:\Progress\DLC122`: `Ran 712 tests in 342.949s`; `OK (skipped=1)` (skip: teste de sintaxe PowerShell, opt-in com `PROGRESS_R_TEST_POWERSHELL=1`). Histórico da release 0.5.2: `Ran 712 tests in 128.787s`, `OK (skipped=23)`; CI do PR #112 (`windows-latest`, sem `referencias/`): `Ran 712 tests`, `OK (skipped=51)`. Histórico da release 0.5.1: `Ran 695 tests`, `OK (skipped=23)`. Igualdade opt-in do decoder v11 (regra congelada `expr-29`, evidência local) e testes controlados de HANDLE dependem de evidências em `%USERPROFILE%\Documents\progress-r-evidence`, não versionadas. Testes que exigem evidências locais ou OpenEdge real dependem dessas configurações; para OpenEdge, `PROGRESS_R_OPENEDGE_DLC` deve apontar para instalação válida. No VS Code há configurações F5 para as suítes e para a aplicação desktop.
 
 ## Privacidade e operação
 
@@ -229,6 +229,15 @@ Suíte padrão (release 0.5.2, `stage/47-release-0.5.2`; badge acima): `Ran 712 
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
 - [`docs/format-observations.md`](docs/format-observations.md): observações sobre o formato R-code.
 - [`AGENTS.md`](AGENTS.md): regras operacionais do repositório.
+
+## Release 0.5.3
+
+- Produto igual à 0.5.2: mesmo código em `src/` (decoder v14, regra congelada e gate `gate-product-v14` inalterados). Muda a versão, para os binários se distinguirem: `pyproject.toml` 0.5.3 (fonte única), `progress-r-inspector.exe` e instalador com FileVersion/ProductVersion 0.5.3.
+- Novidades: relatório final do projeto, [`docs/relatorio-final.md`](docs/relatorio-final.md) (pt-BR) e [`docs/final-report.md`](docs/final-report.md) (en), com o status de cada requisito do PRD, os limites e as pendências que dependem do usuário.
+- CI: o job `build` gera instalador e `.exe` só como artefatos internos de teste (Etapas 48 e 49). Dependências de build fixadas por hash, Python 3.13.3, actions por SHA de commit. Nenhuma release é publicada pelo CI.
+- Métricas iguais à 0.5.2: 452 procedures e 20 funções decodificadas; gate `gate-product-v14` (3317 unidades, 390 `.r`): 2420 SAME, 0 DIFF; unidades `same`: 252 = 28 com lógica observável + 224 sem lógica observável.
+- Limites iguais à 0.5.2: produto é inspetor com reconstrutor parcial, não descompilador geral; testado só em Windows 11 (Sandbox, build 26100); binários não assinados (SmartScreen); pendências do usuário no relatório final.
+- Assets da release: `progress-r-inspector-setup.exe`, `progress-r-inspector.exe` e `SHA256SUMS.txt`.
 
 ## Release 0.5.2
 

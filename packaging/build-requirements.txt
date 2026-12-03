@@ -1,5 +1,5 @@
 # Pins for building the release binaries (PyInstaller bundle + Inno Setup input).
-# Versions = local build environment of the 0.5.2 release (Python 3.13.3, Windows 11).
+# Pins of the release build environment (Python 3.13.3, Windows 11); see PROGRESSO.md.
 # Used by .github/workflows/ci.yml (job build). Change only with a new local build and evidence.
 # Hashes: Windows x64, CPython 3.13 wheels, downloaded with `pip download --no-deps --only-binary=:all:
 # --platform win_amd64 --python-version 3.13` and cross-checked against the PyPI JSON digests (Etapa 49).
