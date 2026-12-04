@@ -198,6 +198,7 @@ class OutputAcceptanceTests(unittest.TestCase):
 
             reports = []
             sources = []
+            texts = []
             for output_name, hash_seed in (("first", "1"), ("second", "2")):
                 output = root / output_name
                 output.mkdir()
@@ -228,6 +229,7 @@ class OutputAcceptanceTests(unittest.TestCase):
                 self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
                 reports.append((output / "report.json").read_bytes())
                 sources.append((output / "source.p").read_bytes())
+                texts.append((output / "source.textos.txt").read_bytes())
 
             # No fields normalized: both processes inspect same immutable input path;
             # output paths are not serialized. Compare all JSON values and bytes.
@@ -235,6 +237,7 @@ class OutputAcceptanceTests(unittest.TestCase):
             self.assertEqual(json.loads(reports[0]), json.loads(reports[1]))
             self.assertEqual(reports[0], reports[1])
             self.assertEqual(sources[0], sources[1])
+            self.assertEqual(texts[0], texts[1])
             self.assertEqual(hashlib.sha256(sources[0]).hexdigest(), hashlib.sha256(sources[1]).hexdigest())
 
     def test_rf06_emitted_source_keeps_accented_characters_as_cp850_bytes(self) -> None:
@@ -248,11 +251,14 @@ class OutputAcceptanceTests(unittest.TestCase):
             )
 
             self.assertEqual("completed", result.status)
-            emitted = result.source_path.read_bytes()
+            source_bytes = result.source_path.read_bytes()
+            emitted = result.text_path.read_bytes()
+            self.assertNotIn(b"caf" + bytes([0x82]), source_bytes)
             self.assertIn(b"caf" + bytes([0x82]), emitted)
             self.assertNotIn(b"caf?", emitted)
             self.assertIn("café", emitted.decode("cp850"))
             self.assertEqual(emitted, emitted.decode("cp850").encode("cp850"))
+            self.assertEqual(source_bytes, source_bytes.decode("cp850").encode("cp850"))
 
 
 if __name__ == "__main__":

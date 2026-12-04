@@ -24,6 +24,7 @@ from .openedge import OpenEdgeConfig
 from .report import build_inspection_report, write_json_report
 from .reconstruction import DEFAULT_LINE_ENDING, write_documentary_reconstruction
 from .samples import assert_safe_output_directory
+from .text_candidates import TEXT_FILE_SUFFIX, record_text_candidates, write_text_candidates
 
 
 class InspectionCancelled(RuntimeError):
@@ -76,7 +77,12 @@ def plan_output_paths(paths: Iterable[Path], policy: ConflictPolicy) -> tuple[Pa
     if existing is None:
         return requested
     if policy == "fail":
-        label = "report" if existing.name.endswith(".relatorio.json") else "source"
+        if existing.name.endswith(".relatorio.json"):
+            label = "report"
+        elif existing.name.endswith(TEXT_FILE_SUFFIX):
+            label = "text"
+        else:
+            label = "source"
         raise OutputConflictError(f"{label} already exists: {existing}")
     index = 2
     while True:
@@ -157,6 +163,7 @@ class InspectionService:
         """Inspect one item; validation or I/O errors become item-local results."""
         report_path = None
         source_path = None
+        text_path = None
         try:
             self._raise_if_cancelled(cancel_event)
             input_path = request.input_path.expanduser().resolve()
@@ -194,18 +201,26 @@ class InspectionService:
                 if corpus_directory is not None:
                     assert_safe_output_directory(target_directory, corpus_directory)
                 target_directory.mkdir(parents=True, exist_ok=True)
-                requested_paths: list[Path] = []
+                named_paths: list[tuple[str, Path]] = []
                 if request.write_report:
-                    requested_paths.append(target_directory / f"{input_path.stem}.relatorio.json")
+                    named_paths.append(("report", target_directory / f"{input_path.stem}.relatorio.json"))
                 if request.write_source:
-                    requested_paths.append(target_directory / f"{input_path.stem}.p")
-                planned_paths = plan_output_paths(requested_paths, request.conflict_policy)
-                if request.write_report:
-                    report_path = planned_paths[0]
-                if request.write_source:
-                    source_path = planned_paths[-1]
+                    named_paths.append(("source", target_directory / f"{input_path.stem}.p"))
+                    named_paths.append(("text", target_directory / f"{input_path.stem}{TEXT_FILE_SUFFIX}"))
+                planned = dict(
+                    zip(
+                        (name for name, _ in named_paths),
+                        plan_output_paths([path for _, path in named_paths], request.conflict_policy),
+                    )
+                )
+                report_path = planned.get("report")
+                source_path = planned.get("source")
+                text_path = planned.get("text")
                 if source_path is not None:
                     write_documentary_reconstruction(source_path, report, line_ending=request.line_ending)
+                    if text_path is not None:
+                        text_record = write_text_candidates(text_path, report, line_ending=request.line_ending)
+                        report = record_text_candidates(report, text_record)
                     if request.openedge_config is not None:
                         validation = validate_generated_source(source_path, request.openedge_config)
                         report = promote_result_class(report, validation)
@@ -218,6 +233,7 @@ class InspectionService:
                 report=report,
                 report_path=report_path,
                 source_path=source_path,
+                text_path=text_path,
             )
         except InspectionCancelled:
             return InspectionResult(
@@ -231,6 +247,7 @@ class InspectionService:
                 status="failed",
                 report_path=report_path,
                 source_path=source_path,
+                text_path=text_path,
                 error=str(error),
             )
 

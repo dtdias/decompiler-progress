@@ -13,6 +13,7 @@ from progress_decompiler import cli
 from progress_decompiler.config import AppConfig, save_config
 from progress_decompiler.report import build_inspection_report
 from progress_decompiler.reconstruction import write_documentary_reconstruction
+from progress_decompiler.text_candidates import write_text_candidates
 
 try:  # works under both `unittest discover -s tests` and `unittest tests.test_reconstruction`
     from assign_fixture import _fake_ranges, build as build_assign_family
@@ -90,9 +91,14 @@ class ReconstructionTests(unittest.TestCase):
                 self.assertEqual(0, cli.main())
 
             source = source_path.read_bytes().decode("cp850")
+            companion = (root / "sample.textos.txt").read_bytes()
+            report = json.loads(report_path.read_text(encoding="utf-8"))
 
         self.assertIn("PROCEDURE Sample:", source)
-        self.assertIn("raw_hex=63616682", source)
+        self.assertIn("TEXT CANDIDATES: 2 extracted to the companion .textos.txt", source)
+        self.assertNotIn("caf", source)
+        self.assertIn(b"caf" + bytes([0x82]), companion)
+        self.assertEqual("sample.textos.txt", report["reconstruction"]["text_candidates_path"])
 
     def test_cli_suffixes_json_and_source_as_one_output_pair(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -209,11 +215,19 @@ class ReconstructionTests(unittest.TestCase):
 
             reconstruction = write_documentary_reconstruction(output, report)
             source = output.read_bytes().decode("cp850")
+            companion = write_text_candidates(root / "sample.textos.txt", report, line_ending="crlf")
+            companion_bytes = (root / "sample.textos.txt").read_bytes()
+            data = r_code.read_bytes()
 
         self.assertEqual("partial-non-compilable", reconstruction.metadata["result_class"])
         self.assertIn("PROCEDURE MinhaRotina:", source)
-        self.assertIn("raw_hex=63616682", source)
-        self.assertIn("caf", source)
+        self.assertNotIn("caf", source)
+        self.assertIn(b"caf" + bytes([0x82]), companion_bytes)
+        self.assertEqual(2, companion["count"])
+        item = next(entry for entry in report["r_code_metadata"]["text_evidence"] if entry["value"] == "café")
+        self.assertEqual(data.index(b"caf\x82"), item["offset"])
+        self.assertEqual(item["offset"] + 4, item["end_offset"])
+        self.assertEqual("63616682", item["raw_hex"])
         self.assertEqual(
             ["ASSIGN-literal family reconstruction refused: " + report["assign_family_decode"]["reason"]],
             reconstruction.metadata["warnings"],
@@ -229,9 +243,14 @@ class ReconstructionTests(unittest.TestCase):
 
             reconstruction = write_documentary_reconstruction(output, report)
             source = output.read_bytes().decode("cp850")
+            companion = write_text_candidates(root / "euro.textos.txt", report, line_ending="crlf")
+            companion_text = (root / "euro.textos.txt").read_bytes().decode("cp850")
 
-        self.assertIn("raw_hex=4575726f20e282ac", source)
-        self.assertIn(r"\u20ac", source)
+        self.assertNotIn(r"€", source)
+        self.assertIn("raw_hex=4575726f20e282ac", companion_text)
+        self.assertEqual(1, companion["escaped_count"])
+        self.assertTrue(any("outside CP850" in warning for warning in companion["warnings"]))
+        self.assertIn("u20ac", companion_text)
         self.assertTrue(reconstruction.metadata["warnings"])
 
     def test_documentary_source_defaults_to_crlf_line_endings(self) -> None:
