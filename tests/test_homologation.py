@@ -44,6 +44,7 @@ def passing_report() -> dict:
             "source_encoding": "cp850",
             "result_class": "metadata",
             "source_sha256": SOURCE_DIGEST,
+            "text_candidates": {"path": "sample.textos.txt", "sha256": SOURCE_DIGEST, "count": 2, "encoding": "cp850"},
         },
     }
 
@@ -112,6 +113,10 @@ class HomologationReportTests(unittest.TestCase):
             ("result_class", "compilable"),
             ("source_sha256", "short"),
         ):
+            payload = passing_report()
+            payload["self_test"][field] = value
+            self.assertIn("not a passing metadata-only CP850", "".join(report_module.validate_homologation(payload)), field)
+        for field, value in (("text_candidates", None), ("text_candidates", {"encoding": "cp850", "sha256": "short"})):
             payload = passing_report()
             payload["self_test"][field] = value
             self.assertIn("not a passing metadata-only CP850", "".join(report_module.validate_homologation(payload)), field)

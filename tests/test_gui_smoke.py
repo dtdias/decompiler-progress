@@ -429,6 +429,44 @@ class GuiSmokeTests(unittest.TestCase):
 
             window.close()
 
+    def test_export_writes_companion_text_file_and_points_the_exported_report_at_it(self) -> None:
+        report = {
+            "r_code": "exp.r",
+            "r_code_metadata": {
+                "sha256": "1" * 64,
+                "size": 1,
+                "text_evidence": [
+                    {"value": "Nome do cliente", "offset": 10, "end_offset": 25, "encoding": "ascii",
+                     "confidence": "observed", "raw_hex": "4e6f6d6520646f20636c69656e7465"},
+                ],
+            },
+            "procedures": [],
+            "functions": {"items": []},
+            "procedure_reconstruction": {"items": []},
+            "reconstruction": {"line_ending": "crlf", "text_evidence_count": 1, "warnings": []},
+        }
+        from PySide6.QtWidgets import QFileDialog
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            r_path = root / "exp.r"
+            r_path.write_bytes(b"r-code")
+            window = MainWindow(ConfigLoadResult(AppConfig.defaults(root / "install"), root / "config.json"))
+            result = InspectionResult(input_path=r_path, status="completed", result_class="metadata", report=report)
+            target = root / "exported" / "relatorio.json"
+            target.parent.mkdir()
+            window._selected_result = lambda: result
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "JSON (*.json)")):
+                window._export_report()
+            window.close()
+            exported = json.loads(target.read_text(encoding="utf-8"))
+            companion = target.with_name("relatorio.textos.txt")
+            companion_bytes = companion.read_bytes()
+
+        self.assertIn(b"Nome do cliente", companion_bytes)
+        self.assertEqual("relatorio.textos.txt", exported["reconstruction"]["text_candidates_path"])
+        self.assertEqual(1, exported["reconstruction"]["text_candidates_count"])
+
     def test_code_tab_shows_reconstructed_p_without_validation_notice(self) -> None:
         from progress_decompiler.reconstruction import build_documentary_reconstruction
 
