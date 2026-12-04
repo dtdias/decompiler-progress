@@ -12,6 +12,20 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/dtdias/decompiler-progress/releases/latest/download/progress-r-inspector-setup.exe"><img src="https://img.shields.io/badge/Baixar%20instalador%20para%20Windows-16a34a?style=for-the-badge&logo=windows&logoColor=white" height="56" alt="Baixar instalador para Windows (versão mais recente)" /></a>
+</p>
+
+<p align="center">
+  <sub>
+    <a href="https://github.com/dtdias/decompiler-progress/releases/latest/download/progress-r-inspector.exe">Executável portátil (.exe)</a> &nbsp;·&nbsp;
+    <a href="https://github.com/dtdias/decompiler-progress/releases/latest/download/SHA256SUMS.txt">SHA256SUMS</a> &nbsp;·&nbsp;
+    <a href="https://github.com/dtdias/decompiler-progress/releases/latest">Notas da versão</a>
+    <br />
+    Requer login no GitHub com acesso ao repositório. Instalador não assinado: o SmartScreen pode pedir confirmação. Testado no Windows 11.
+  </sub>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?logo=python&logoColor=white" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/Desktop-PySide6-41cd52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/OpenEdge-12.2-0e7490" alt="OpenEdge 12.2" />
@@ -23,8 +37,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dtdias/decompiler-progress/releases/latest/download/progress-r-inspector-setup.exe"><img src="https://img.shields.io/badge/Download-instalador-2563eb?logo=windows" alt="Download instalador" /></a>
-  &nbsp;·&nbsp;
   <a href="https://github.com/dtdias/decompiler-progress/releases/latest">Página da release</a>
   &nbsp;·&nbsp;
   <a href="#início-rápido">Início rápido</a>
