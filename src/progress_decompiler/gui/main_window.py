@@ -37,6 +37,8 @@ from ..inspection_service import collect_r_code_inputs, validate_output_director
 from ..models import InputCollection, InspectionProgress, InspectionResult
 from ..openedge import OpenEdgeConfig
 from ..report import write_json_report
+from ..reconstruction import DEFAULT_LINE_ENDING
+from ..text_candidates import TEXT_FILE_SUFFIX, record_text_candidates, write_text_candidates
 from .app_icon import load_app_icon
 from .input_model import InputListModel
 from .workers import InspectionWorker
@@ -499,6 +501,8 @@ class MainWindow(QMainWindow):
                 self._log(f"Relatório: {result.report_path}")
             if result.source_path:
                 self._log(f"Fonte documental CP850: {result.source_path}")
+            if result.text_path:
+                self._log(f"Textos candidatos CP850: {result.text_path}")
         self._log(
             f"Lote finalizado: {sum(item.status == 'completed' for item in results)} concluído(s), "
             f"{sum(item.status == 'failed' for item in results)} falha(s), "
@@ -672,6 +676,7 @@ class MainWindow(QMainWindow):
                 f"Marcadores de procedure: {segments.get('procedure_marker_count', 0)}",
                 f"Fonte documental: {result.source_path or 'não gravada'}",
                 f"Textos candidatos: {(report.get('reconstruction') or {}).get('text_evidence_count', 0)}",
+                f"Arquivo de textos: {result.text_path or 'não gravado'}",
                 "O corpus interno é usado apenas no desenvolvimento e não participa desta análise.",
                 *(
                     f"Diagnóstico estrutural: {item}"
@@ -791,12 +796,21 @@ class MainWindow(QMainWindow):
         target, _ = QFileDialog.getSaveFileName(self, "Exportar relatório", "relatorio.json", "JSON (*.json)")
         if not target:
             return
+        target_path = Path(target)
+        text_path = target_path.with_name(f"{target_path.stem}{TEXT_FILE_SUFFIX}")
         try:
-            write_json_report(Path(target), result.report)
+            if text_path.exists():
+                raise ValueError(f"arquivo de textos já existe, nada foi sobrescrito: {text_path}")
+            reconstruction = result.report.get("reconstruction")
+            line_ending = reconstruction.get("line_ending", DEFAULT_LINE_ENDING) if isinstance(reconstruction, dict) else DEFAULT_LINE_ENDING
+            text_record = write_text_candidates(text_path, result.report, line_ending=str(line_ending))
+            report = record_text_candidates(result.report, text_record)
+            write_json_report(target_path, report)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Falha ao exportar", str(error))
             return
         self._log(f"Relatório exportado: {target}")
+        self._log(f"Textos candidatos exportados (CP850): {text_path}")
 
     def _selected_result(self) -> InspectionResult | None:
         selected = self.input_table.selectionModel().selectedRows()

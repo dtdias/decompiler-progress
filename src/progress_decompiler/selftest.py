@@ -105,6 +105,24 @@ def run_self_test(
     if "DOCUMENTARY RECONSTRUCTION" not in text:
         return _fail(output_directory, input_path, "source lacks the documentary marker", stderr)
 
+    if result.text_path is None:
+        return _fail(output_directory, input_path, "text candidates file was not produced", stderr)
+    reconstruction = report.get("reconstruction")
+    reconstruction = reconstruction if isinstance(reconstruction, dict) else {}
+    try:
+        text_raw = result.text_path.read_bytes()
+        text_body = text_raw.decode("cp850", errors="strict")
+        if text_body.encode("cp850", errors="strict") != text_raw:
+            raise ValueError("CP850 round trip changed the bytes")
+    except (OSError, ValueError) as error:
+        return _fail(output_directory, input_path, f"text candidates file is not valid CP850: {error}", stderr)
+    if "TEXTOS EXTRAIDOS" not in text_body:
+        return _fail(output_directory, input_path, "text candidates file lacks its header", stderr)
+    if reconstruction.get("text_candidates_path") != result.text_path.name:
+        return _fail(output_directory, input_path, "report does not point at the text candidates file", stderr)
+    if reconstruction.get("text_candidates_sha256") != sha256(text_raw).hexdigest():
+        return _fail(output_directory, input_path, "report text_candidates_sha256 does not match the file", stderr)
+
     payload: dict[str, object] = {
         "schema": SCHEMA,
         "status": "pass",
@@ -114,6 +132,12 @@ def run_self_test(
         "result_class": result.result_class,
         "source_encoding": "cp850",
         "source_sha256": sha256(raw).hexdigest(),
+        "text_candidates": {
+            "path": str(result.text_path),
+            "sha256": sha256(text_raw).hexdigest(),
+            "count": reconstruction.get("text_candidates_count"),
+            "encoding": "cp850",
+        },
         "claim": "structural inspection with documentary source; functional reconstruction only for the proven subset, refused otherwise",
     }
     _write_result(output_directory, payload)

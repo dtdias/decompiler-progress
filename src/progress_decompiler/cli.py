@@ -12,6 +12,7 @@ from .report import build_inspection_report, write_json_report
 from .samples import compare_compiled_samples, write_controlled_samples
 from .samples import assert_safe_output_directory
 from .reconstruction import write_documentary_reconstruction
+from .text_candidates import TEXT_FILE_SUFFIX, record_text_candidates, write_text_candidates
 from .inspection_service import plan_output_paths
 from .validation import CompilerConfigurationError, validate_controlled_samples
 from .binary_diff import diff_r_code
@@ -999,6 +1000,7 @@ def main() -> int:
     r_code = args.r_code[0]
     report = build_inspection_report(r_code, corpus_root=args.corpus, line_ending=line_ending)
     source_output = args.source_output or args.output.parent / f"{r_code.stem}.p"
+    text_output = source_output.with_name(f"{source_output.stem}{TEXT_FILE_SUFFIX}")
     conflict_policy = args.conflict_policy or settings.conflict_policy
     openedge_config = None
     if args.openedge_executable is not None and args.openedge_dlc is not None and args.openedge_wrkdir is not None:
@@ -1010,12 +1012,14 @@ def main() -> int:
             version=args.openedge_version,
         )
     try:
-        output_path, source_output = plan_output_paths(
-            (args.output, source_output),
+        output_path, source_output, text_output = plan_output_paths(
+            (args.output, source_output, text_output),
             conflict_policy,
         )
         assert_safe_output_directory(source_output.parent, research_corpus)
         write_documentary_reconstruction(source_output, report, line_ending=line_ending)
+        text_record = write_text_candidates(text_output, report, line_ending=line_ending)
+        report = record_text_candidates(report, text_record)
         if openedge_config is not None:
             validation = validate_generated_source(source_output, openedge_config)
             report = promote_result_class(report, validation)
@@ -1024,7 +1028,7 @@ def main() -> int:
         parser.error(str(error))
     print(
         f"Wrote {output_path}: {len(report['procedures'])} structural procedure names; "
-        f"documentary source {source_output}"
+        f"documentary source {source_output}; text candidates {text_output} ({text_record['count']})"
     )
     return 0
 

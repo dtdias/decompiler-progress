@@ -92,6 +92,10 @@ try {
         if ($code -ne 0) { throw "self-test exit code $code" }
         $result = Get-Content -LiteralPath (Join-Path $out "self-test.json") -Raw | ConvertFrom-Json
         if ($result.status -ne "pass") { throw "self-test result status is $($result.status)" }
+        $textFile = Get-ChildItem -LiteralPath $out -Filter "*.textos.txt" -File | Select-Object -First 1
+        if (-not $textFile) { throw "text candidates file (*.textos.txt) missing from self-test output" }
+        $textHash = (Get-FileHash -LiteralPath $textFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($result.text_candidates.sha256 -ne $textHash) { throw "text candidates sha256 does not match the file" }
         $script:SelfTest = $result
         Copy-Item -LiteralPath $out -Destination (Join-Path $ResultDirectory "self-test-out") -Recurse
         "exit code 0; source_sha256=$($result.source_sha256)"

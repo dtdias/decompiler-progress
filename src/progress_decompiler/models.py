@@ -90,6 +90,7 @@ class InspectionResult:
     report_path: Path | None = None
     source_path: Path | None = None
     error: str | None = None
+    text_path: Path | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -98,6 +99,7 @@ class InspectionResult:
             "result_class": self.result_class,
             "report_path": str(self.report_path) if self.report_path else None,
             "source_path": str(self.source_path) if self.source_path else None,
+            "text_path": str(self.text_path) if self.text_path else None,
             "error": self.error,
             "report": self.report,
         }
