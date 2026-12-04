@@ -6,8 +6,10 @@ from dataclasses import dataclass
 import re
 from pathlib import Path
 
+from .abl_format import AblFormatError, format_abl
 from .config import DEFAULT_OUTPUT_ENCODING
 from .encoding import write_reconstructed_source
+from .text_candidates import TEXT_FILE_SUFFIX, valid_text_candidates
 
 
 RECONSTRUCTION_SCHEMA = "progress-r-documentary-reconstruction-v1"
@@ -41,16 +43,20 @@ def _cp850_metadata(value: object) -> str:
         return text.encode("unicode_escape").decode("ascii")
 
 
-def _cp850_display(value: str, raw_hex: str, warnings: list[str], offset: int) -> str:
+def _formatted_abl_lines(item: dict, label: str, warnings: list[str], stats: dict[str, object]) -> list[str]:
+    """Classic-indented ABL lines for one recovered unit; original text kept (with a warning) if refused."""
+    abl = item["abl"]
+    abl.encode("cp850", errors="strict")
     try:
-        value.encode("cp850", errors="strict")
-        return value
-    except UnicodeEncodeError:
-        escaped = value.encode("unicode_escape").decode("ascii")
-        warnings.append(
-            f"text at offset {offset} uses characters outside CP850; display escaped; raw_hex preserved: {raw_hex}"
-        )
-        return escaped
+        formatted = format_abl(abl)
+    except AblFormatError as error:
+        warnings.append(f"ABL indentation kept as recovered for {label} {item.get('name', '?')}: {error}")
+        stats["refused"].append(str(item.get("name", "?")))
+        formatted = abl.replace("\r\n", "\n")
+    else:
+        stats["formatted"] = int(stats["formatted"]) + 1
+    formatted.encode("cp850", errors="strict")
+    return formatted.split("\n")
 
 
 def _detect_source_hint(
@@ -253,6 +259,7 @@ def build_documentary_reconstruction(
     for name, dependencies in sorted(missing_run_dependencies.items(), key=lambda pair: pair[0].casefold()):
         warnings.append(f"Procedure {name} has missing RUN dependencies: {', '.join(dependencies)}")
 
+    abl_stats: dict[str, object] = {"formatted": 0, "refused": []}
     lines = [
         "/* =====================================================================",
         " * PROGRESS R-CODE DOCUMENTARY RECONSTRUCTION",
@@ -288,9 +295,7 @@ def build_documentary_reconstruction(
                 lines.append(header[:-1] + " FORWARD.")
         lines.append("")
         for item in decoded_functions:
-            abl = item["abl"]
-            abl.encode("cp850", errors="strict")
-            lines.extend(abl.replace("\r\n", "\n").split("\n"))
+            lines.extend(_formatted_abl_lines(item, "function", warnings, abl_stats))
         lines.append("")
 
     if decoded_procedures:
@@ -299,11 +304,9 @@ def build_documentary_reconstruction(
             f"(rule sha256 {_cp850_metadata(proc_decode.get('rule_sha256', '?'))}); source offsets are absolute procedure code bases. */"
         )
         for item in decoded_procedures:
-            abl = item["abl"]
-            abl.encode("cp850", errors="strict")
             lines.append(f"/* PROCEDURE provenance: offset={item['block_offset']} rule={_cp850_metadata(proc_decode.get('rule_id', '?'))} sha256={_cp850_metadata(proc_decode.get('rule_sha256', '?'))}. */")
             lines.extend(_type_provenance_comments(item))
-            lines.extend(abl.replace("\r\n", "\n").split("\n"))
+            lines.extend(_formatted_abl_lines(item, "procedure", warnings, abl_stats))
             lines.append("")
 
     if procedures:
@@ -351,39 +354,15 @@ def build_documentary_reconstruction(
             ]
         )
 
+    # Text candidates live in the companion TEXT_FILE_SUFFIX file and in the JSON report (full provenance).
+    text_count = len(valid_text_candidates(report))
     lines.extend(
         [
-            "/* OBSERVED TEXT CANDIDATES",
-            " * Each entry preserves source offset, byte interval, encoding and raw bytes.",
-            " * The displayed value is not proof of execution order or source role.",
-            " */",
             "",
+            f"/* TEXT CANDIDATES: {text_count} extracted to the companion {TEXT_FILE_SUFFIX} file "
+            "(heuristic reading aid; not source code). */",
         ]
     )
-    for item in text_evidence:
-        if not isinstance(item, dict):
-            continue
-        value = item.get("value")
-        raw_hex = item.get("raw_hex")
-        offset = item.get("offset")
-        if not isinstance(value, str) or not isinstance(raw_hex, str) or not isinstance(offset, int):
-            continue
-        display = _cp850_display(value, raw_hex, warnings, offset)
-        lines.append(
-            (
-                f"/* offset={offset} end_offset={item.get('end_offset', '?')} "
-                f"encoding={_cp850_metadata(item.get('encoding', 'unknown'))} "
-                f"confidence={_cp850_metadata(item.get('confidence', 'unknown'))} "
-                f"raw_hex={raw_hex} */"
-            )
-        )
-        if decoded_functions or decoded_procedures:
-            lines.append(f"/* {_comment_text(display)} */")
-        else:
-            lines.append(f"// {display}")
-        lines.append("")
-    if not text_evidence:
-        lines.append("/* No displayable text candidate was identified. */")
 
     source_hint, source_hint_evidence = _detect_source_hint(text_evidence)
     if source_hint == SOURCE_HINT_W_REFERENCED:
@@ -426,6 +405,12 @@ def build_documentary_reconstruction(
             "procedure_type_provenance": _procedure_type_provenance_report(decoded_procedures),
             "procedure_count": len(procedures),
             "text_evidence_count": len(text_evidence),
+            "abl_format": {
+                "status": "applied" if not abl_stats["refused"] else "partial",
+                "formatted_units": abl_stats["formatted"],
+                "refused_units": abl_stats["refused"],
+                "rule": "classic-4-space-v1",
+            },
             "source_hint": source_hint,
             "source_hint_evidence": source_hint_evidence,
             "warnings": warnings,
