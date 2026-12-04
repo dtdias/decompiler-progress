@@ -1,7 +1,7 @@
 # Relatório final do projeto — Progress R-Code Decompiler
 
 - **Data-base:** 2026-12-03 (Etapa 50, fechamento; atualizado nas Etapas 51 e 52).
-- **Release mais recente:** ver `gh release view` ou a página de releases; na preparação da Etapa 52, v0.5.4 (prevista; ver a linha da tabela).
+- **Release mais recente:** ver `gh release view` ou a página de releases; v0.5.4 publicada na Etapa 52, em 2026-12-03 (ver a linha da tabela).
 - **Histórico de `dev` e CI:** PROGRESSO §1 e `docs/progresso-historico.md`.
 - **Versão em inglês:** `docs/final-report.md`.
 
@@ -13,7 +13,7 @@ Este relatório compara o estado do produto com o PRD (`PRD.md`) e separa o que 
 - **O que entrega:** inspeção estática de `.r` (SHA-256, offsets, strings); nomes e assinaturas de procedures; `.p` em CP850 para um subconjunto de procedures e FUNCTIONs do OpenEdge 12.2, com proveniência e marcação de não compilabilidade.
 - **O que não entrega:** descompilação geral; FOR EACH, FIND com WHERE, buffers, transações e RUN externo/dinâmico (recusados); validação com banco de dados.
 - **Estado:** gate de descompilação funcional atendido só no subconjunto testado. Fases 0, 1 e 2 atendidas (com ressalvas ou no subconjunto testado); Fase 3 não atendida e encerrada; Fase 4 parcial.
-- **Releases:** ver §2. A v0.5.4 tem publicação prevista na Etapa 52; se abortar, a linha volta a ser "não publicada".
+- **Releases:** ver §2. A v0.5.4 foi publicada na Etapa 52 (tag `v0.5.4`, release `latest`, 2026-12-03).
 - **Limite-chave:** o PRD §14 proíbe a alegação de "descompilador de `.r` para `.p`". Não use essa alegação.
 - **Pendências do usuário:** teste em Windows 10, assinatura digital e homologação por usuários; opcionais: utilitários de banco e diagnóstico para suporte (§9).
 
@@ -67,7 +67,7 @@ Fonte: `gh release list` (2026-12-03) e `docs/progresso-historico.md`.
 | v0.5.3 | 2026-12-03 | `latest`, não pre-release | Relatório final e CI; programa igual à v0.5.2. | `gh release view v0.5.3`; PROGRESSO §1 Etapa 51 |
 | v0.5.4 | 2026-12-03 | `latest`, não pre-release (ver nota 1) | Ícone do programa no `.exe`, no instalador e na janela; programa igual à v0.5.3. | `gh release view v0.5.4`; PROGRESSO §1 Etapa 52 |
 
-Nota 1: a v0.5.4 tem publicação prevista na Etapa 52. Se abortar, a linha volta a ser "não publicada".
+Nota 1: a v0.5.4 foi publicada em 2026-12-03 (tag `v0.5.4`; PRs #120 e #121).
 
 Assets da v0.5.2 (`gh release view v0.5.2`):
 
@@ -347,7 +347,7 @@ Validação com banco exige utilitários de banco OpenEdge 12.2 e base de teste 
 | Decoder | Módulo que interpreta o R-code e recupera a representação do código. Tem versão numerada (ex.: v14). |
 | IR | Representação intermediária usada para gerar o `.p`. |
 | Gate | Critério de aceite verificável que precisa ser cumprido antes de avançar. |
-| SAME / DIFF | Resultado da comparação com o oráculo: SAME = resultado igual; DIFF = resultado diferente. |
+| SAME / DIFF | Resultado da comparação com a referência (oráculo): SAME = igual; DIFF = diferente. |
 | Oráculo | Referência independente (par `.p`/`.w` ou comportamento compilado) usada para validar. |
 | Holdout | Conjunto de amostras separado, não usado para ajustar a regra, para testar a generalização. |
 | Proveniência | Registro de origem de cada elemento recuperado: offset, regra e confiança. |
