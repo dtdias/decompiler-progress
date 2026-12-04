@@ -1,7 +1,7 @@
 # Final project report — Progress R-Code Decompiler
 
 - **Data as of:** 2026-12-03 (Stage 50, closeout; updated in Stages 51 and 52).
-- **Latest release:** see `gh release view` or the releases page; while preparing Stage 52, v0.5.4 (planned; see the table row).
+- **Latest release:** see `gh release view` or the releases page; v0.5.4 published in Stage 52, on 2026-12-03 (see the table row).
 - **`dev` and CI history:** PROGRESSO §1 and `docs/progresso-historico.md`.
 - **Portuguese version:** `docs/relatorio-final.md`.
 
@@ -13,7 +13,7 @@ This report compares the product with the PRD (`PRD.md`) and separates what is p
 - **What it delivers:** static inspection of `.r` (SHA-256, offsets, strings); procedure names and signatures; CP850 `.p` for a subset of procedures and FUNCTIONs of OpenEdge 12.2, with provenance and non-compilability markers.
 - **What it does not deliver:** general decompilation; FOR EACH, FIND with WHERE, buffers, transactions and external/dynamic RUN (refused); validation with a database.
 - **Status:** the functional decompilation gate is met only for the tested subset. Phases 0, 1 and 2 are met (with caveats or on the tested subset); Phase 3 is not met and closed; Phase 4 is partial.
-- **Releases:** see §2. The v0.5.4 publication is planned for Stage 52; if it aborts, the row reverts to "not published".
+- **Releases:** see §2. v0.5.4 was published in Stage 52 (tag `v0.5.4`, `latest` release, 2026-12-03).
 - **Key limit:** PRD §14 forbids the claim of a `.r` to `.p` decompiler. Do not use that claim.
 - **Pending user items:** Windows 10 test, digital signature and user homologation; optional: database utilities and support diagnostics (§9).
 
@@ -67,7 +67,7 @@ Source: `gh release list` (2026-12-03) and `docs/progresso-historico.md`.
 | v0.5.3 | 2026-12-03 | `latest`, not pre-release | Final report and CI; product same as v0.5.2. | `gh release view v0.5.3`; PROGRESSO §1 Stage 51 |
 | v0.5.4 | 2026-12-03 | `latest`, not pre-release (see note 1) | Application icon on the `.exe`, the installer and the window; product same as v0.5.3. | `gh release view v0.5.4`; PROGRESSO §1 Stage 52 |
 
-Note 1: the v0.5.4 publication is planned for Stage 52. If it aborts, the row reverts to "not published".
+Note 1: v0.5.4 was published on 2026-12-03 (tag `v0.5.4`; PRs #120 and #121).
 
 Assets of v0.5.2 (`gh release view v0.5.2`):
 
@@ -347,7 +347,7 @@ Database validation requires OpenEdge 12.2 database utilities and a test databas
 | Decoder | Module that interprets R-code and recovers the code representation. Has a numbered version (e.g. v14). |
 | IR | Intermediate representation used to generate the `.p`. |
 | Gate | Verifiable acceptance criterion that must be met before moving on. |
-| SAME / DIFF | Result of the comparison with the oracle: SAME = same result; DIFF = different result. |
+| SAME / DIFF | Result of the comparison against the reference (oracle): SAME = same; DIFF = different. |
 | Oracle | Independent reference (`.p`/`.w` pair or compiled behaviour) used for validation. |
 | Holdout | Set of samples kept apart, not used to tune a rule, to test generalisation. |
 | Provenance | Record of the origin of each recovered element: offset, rule and confidence. |
