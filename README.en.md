@@ -228,9 +228,7 @@ Default suite (release 0.5.4, `stage/52-app-icon`; badge above): `Ran 720 tests 
 
 ## Documentation
 
-- [`PRD.md`](PRD.md): product scope, phases and gates (Portuguese).
 - [`docs/final-report.md`](docs/final-report.md): final project report (status of each PRD requirement, limits, pending user actions). Portuguese version: [`docs/relatorio-final.md`](docs/relatorio-final.md).
-- [`PROGRESSO.md`](PROGRESSO.md): current state and staged plan (Portuguese).
 - [`docs/user-guide.md`](docs/user-guide.md): user guide (install, output folder, reading results, command line and limits). Portuguese version: [`docs/guia-de-uso.md`](docs/guia-de-uso.md).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): history with evidence and hashes (Portuguese).
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): Phase 1 verification.
