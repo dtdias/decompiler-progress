@@ -103,6 +103,10 @@ def validate_homologation(payload: object, *, expected_installer_sha256: str | N
                 and self_test.get("result_class") == "metadata"
                 and isinstance(self_test.get("source_sha256"), str)
                 and bool(_SHA256.match(self_test["source_sha256"]))
+                and isinstance(self_test.get("text_candidates"), dict)
+                and self_test["text_candidates"].get("encoding") == "cp850"
+                and isinstance(self_test["text_candidates"].get("sha256"), str)
+                and bool(_SHA256.match(self_test["text_candidates"]["sha256"]))
             )
             if not self_test_ok:
                 errors.append("self_test is not a passing metadata-only CP850 self-test result")

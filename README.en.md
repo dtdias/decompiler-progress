@@ -33,7 +33,6 @@
   <img src="https://img.shields.io/badge/release-v0.5.4-047857" alt="v0.5.4 release" />
   <img src="https://img.shields.io/badge/procedures%20decoded-452%20(corpus)-047857" alt="452 procedures decoded in the corpus; 2420 SAME, 0 DIFF" />
   <img src="https://img.shields.io/badge/corpus-2420%20SAME%20(78%20vacuous)%20%2F%200%20DIFF-047857" alt="Corpus gate v14: 2420 SAME (78 vacuous), 0 DIFF" />
-  <img src="https://img.shields.io/badge/tests-720%20(23%20skipped)-047857" alt="720 tests" />
 </p>
 
 <p align="center">
