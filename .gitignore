@@ -191,3 +191,7 @@ AGENTS.md
 
 # Loose raw test output at repo root (agent evidence, not versioned)
 /result_full.txt
+
+# Local-only planning docs (not versioned)
+/PRD.md
+/PROGRESSO.md
