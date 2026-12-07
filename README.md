@@ -238,9 +238,7 @@ Suíte padrão (release 0.5.4, `stage/52-app-icon`; badge acima): `Ran 720 tests
 
 ## Documentação
 
-- [`PRD.md`](PRD.md): escopo, fases e gates do produto.
 - [`docs/relatorio-final.md`](docs/relatorio-final.md): relatório final do projeto (status de cada requisito do PRD, limites, pendências do usuário).
-- [`PROGRESSO.md`](PROGRESSO.md): estado atual e plano por etapas.
 - [`docs/guia-de-uso.md`](docs/guia-de-uso.md): guia de uso (instalação, pasta de saída, leitura dos resultados, linha de comando e limites).
 - [`docs/progresso-historico.md`](docs/progresso-historico.md): histórico com evidências e hashes.
 - [`docs/phase-1-verification.md`](docs/phase-1-verification.md): verificação da Fase 1.
